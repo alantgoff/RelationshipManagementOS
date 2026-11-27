@@ -338,8 +338,12 @@ export async function lastAgentRun(userId: string, before: Date): Promise<Stored
 
 /**
  * Messages that never reached the owner since `since`, oldest first, unless
- * superseded: the owner wrote again afterwards and got a reply that did reach
- * them. Parts and drafts of the same reply never supersede each other.
+ * superseded: a later answer (a turn's reply or draft, a command or system
+ * reply; anything but a brief, which nobody asked for) did reach them. Re-sent
+ * then, it would land after an answer written with it marked undelivered, even
+ * one to a message the owner sent before it. Parts and drafts of the same reply
+ * never supersede each other: once one part fails, every later one is recorded
+ * undelivered too (see sendOut).
  */
 export async function undeliveredReplies(userId: string, since: Date): Promise<StoredMessage[]> {
   const rows = await getDb()
@@ -352,11 +356,9 @@ export async function undeliveredReplies(userId: string, since: Date): Promise<S
         eq(channelMessages.error, NOT_DELIVERED),
         gte(channelMessages.createdAt, since),
         sql`not exists (
-          select 1 from channel_messages owner_msg
-          join channel_messages answer on answer.user_id = owner_msg.user_id
-            and answer.direction = 'out' and answer.error is null and answer.created_at > owner_msg.created_at
-          where owner_msg.user_id = ${userId} and owner_msg.direction = 'in' and owner_msg.kind <> 'reaction'
-            and owner_msg.created_at > ${channelMessages.createdAt}
+          select 1 from channel_messages answer
+          where answer.user_id = ${userId} and answer.direction = 'out' and answer.error is null
+            and answer.kind <> 'brief' and answer.created_at > ${channelMessages.createdAt}
         )`,
       ),
     )

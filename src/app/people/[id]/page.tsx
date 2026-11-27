@@ -67,7 +67,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
         {p.notes && <p className="whitespace-pre-wrap text-sm border-t border-border pt-3">{p.notes}</p>}
       </header>
 
-      <NextStepCard personId={p.id} personName={p.fullName} steps={steps} features={f} people={picker} />
+      <NextStepCard personId={p.id} personName={p.fullName} steps={steps} features={f} people={picker} currentStage={p.lpStage} />
 
       <div className="grid gap-6 md:grid-cols-[2fr_1fr]">
         <section aria-labelledby="timeline" className="grid content-start gap-3">
@@ -88,7 +88,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
                   <ul className="mt-1 grid gap-1 border-t border-border pt-2">
                     {i.followUps.map((fu) => (
                       <li key={fu.id} className="flex items-start justify-between gap-2">
-                        <FollowUpCheckbox id={fu.id} done={fu.completedAt != null} label={fu.description} />
+                        <FollowUpCheckbox id={fu.id} done={fu.completedAt != null} label={fu.description} readOnly={!f.followUps} />
                         <span className="text-xs text-muted">{relativeDue(fu.dueAt)}</span>
                       </li>
                     ))}
@@ -117,7 +117,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
             <h2 id="open-fu" className="text-sm font-semibold mb-2">Open follow-ups ({openFollowUps.length})</h2>
             {openFollowUps.length === 0 ? <p className="text-sm text-muted">None.</p> : (
               <ul className="grid gap-1">
-                {openFollowUps.map((fu) => <li key={fu.id}><FollowUpCheckbox id={fu.id} done={false} label={fu.description} /></li>)}
+                {openFollowUps.map((fu) => <li key={fu.id}><FollowUpCheckbox id={fu.id} done={false} label={fu.description} readOnly={!f.followUps} /></li>)}
               </ul>
             )}
           </section>
@@ -130,7 +130,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
                 {openReminders.map((r) => (
                   <li key={r.id} className="flex items-center justify-between gap-2">
                     <span>{r.reason} <span className="text-muted">· {relativeDue(r.dueAt)}</span></span>
-                    <ReminderControls id={r.id} />
+                    <ReminderControls id={r.id} readOnly={!f.reminders} />
                   </li>
                 ))}
               </ul>

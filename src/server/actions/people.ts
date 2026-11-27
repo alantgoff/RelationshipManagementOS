@@ -1,9 +1,10 @@
 "use server";
 
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { z } from "zod";
 import { getDb } from "@/db/client";
 import { interactions, people, personTags, reminders } from "@/db/schema";
-import type { DealSourceQuality, LpStage } from "@/domain/enums";
+import { LP_STAGES, type DealSourceQuality, type LpStage, type Role } from "@/domain/enums";
 import { requireUserId } from "@/server/auth";
 import { normalizePerson, upsertTags, type Executor } from "@/server/people-helpers";
 import { getCadenceOverrides } from "@/server/queries/settings";
@@ -46,6 +47,14 @@ export async function updatePerson(id: string, raw: PersonInput): Promise<void> 
   revalidateApp([`/people/${id}`]);
 }
 
+/** Any LP stage makes someone a prospective LP (unless already an LP); committed adds committed_lp. */
+function withLpRoles(current: Role[], stage: LpStage | null): Role[] {
+  const roles = [...current];
+  if (stage && !roles.includes("prospective_lp") && !roles.includes("committed_lp")) roles.push("prospective_lp");
+  if (stage === "committed" && !roles.includes("committed_lp")) roles.push("committed_lp");
+  return roles;
+}
+
 /**
  * Set a person's LP stage, and optionally their commitment in whole USD.
  * Setting a stage on someone without an LP role adds `prospective_lp`;
@@ -63,19 +72,57 @@ export async function setLpStage(id: string, stage: LpStage | null, commitmentUs
     .from(people)
     .where(and(eq(people.id, id), eq(people.userId, userId)));
   if (!row) throw new Error("Person not found");
-  const roles = [...row.roles];
-  if (stage && !roles.includes("prospective_lp") && !roles.includes("committed_lp")) roles.push("prospective_lp");
-  if (stage === "committed" && !roles.includes("committed_lp")) roles.push("committed_lp");
   await db
     .update(people)
     .set({
       lpStage: stage,
-      roles,
+      roles: withLpRoles(row.roles, stage),
       ...(commitmentUsd !== undefined ? { lpCommitmentUsd: commitmentUsd === null ? null : Math.round(commitmentUsd) } : {}),
       updatedAt: new Date(),
     })
     .where(and(eq(people.id, id), eq(people.userId, userId)));
   revalidateApp([`/people/${id}`]);
+}
+
+/** Stages a one-tap step never moves anyone out of: their raise is settled. */
+const SETTLED_LP_STAGES: readonly LpStage[] = ["committed", "passed"];
+const lpStageInput = z.enum(LP_STAGES);
+
+/**
+ * The next step's one-tap "Move to <stage>" (spec 0004). Moves the person from
+ * `from` to `to` only while their stage is still `from`, so a tap on a stale
+ * page (another tab, or the agent, already moved them) changes nothing; and it
+ * never moves anyone out of committed or passed. Roles follow setLpStage's rules.
+ * Returns whether this call moved them and the stage they are at now.
+ */
+export async function advanceLpStage(
+  id: string,
+  from: LpStage,
+  to: LpStage,
+): Promise<{ moved: boolean; stage: LpStage | null }> {
+  const userId = await requireUserId();
+  uuid.parse(id);
+  const fromStage = lpStageInput.parse(from);
+  const toStage = lpStageInput.parse(to);
+  const owned = and(eq(people.id, id), eq(people.userId, userId));
+  const result = await getDb().transaction(async (tx) => {
+    const [row] = await tx
+      .select({ roles: people.roles, lpStage: people.lpStage })
+      .from(people)
+      .where(owned)
+      .for("update");
+    if (!row) throw new Error("Person not found");
+    if (row.lpStage !== fromStage || SETTLED_LP_STAGES.includes(fromStage) || fromStage === toStage) {
+      return { moved: false, stage: row.lpStage };
+    }
+    await tx
+      .update(people)
+      .set({ lpStage: toStage, roles: withLpRoles(row.roles, toStage), updatedAt: new Date() })
+      .where(and(owned, eq(people.lpStage, fromStage)));
+    return { moved: true, stage: toStage };
+  });
+  if (result.moved) revalidateApp([`/people/${id}`]);
+  return result;
 }
 
 export async function setDealSourceQuality(id: string, quality: DealSourceQuality | null): Promise<void> {

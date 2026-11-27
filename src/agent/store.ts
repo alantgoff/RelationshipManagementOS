@@ -336,6 +336,17 @@ export async function lastAgentRun(userId: string, before: Date): Promise<Stored
   return rows.map(toStored);
 }
 
+/** The bodies of the agent's latest `limit` messages that reached the owner before `before`, newest first. */
+export async function deliveredOutboundBefore(userId: string, before: Date, limit: number): Promise<string[]> {
+  const rows = await getDb()
+    .select()
+    .from(channelMessages)
+    .where(and(eq(channelMessages.userId, userId), eq(channelMessages.direction, "out"), isNull(channelMessages.error), lt(channelMessages.createdAt, before)))
+    .orderBy(desc(channelMessages.createdAt), desc(channelMessages.id))
+    .limit(limit);
+  return rows.map((r) => toStored(r).body);
+}
+
 /**
  * Messages that never reached the owner since `since`, oldest first, unless
  * superseded: a later answer (a turn's reply or draft, a command or system

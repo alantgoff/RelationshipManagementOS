@@ -10,7 +10,9 @@ import { splitMessage } from "./text";
  * draft it quotes. Anything less certain (a 👍 that may answer a question, a
  * "sent" after the conversation moved on, "yes", "looks good") goes to the
  * model, which sees the drafts waiting and can ask or call resolve_draft.
- * Other tapbacks and emoji are reactions and get no reply.
+ * Other tapbacks on the agent's messages, and emoji, are reactions and get no
+ * reply. Text shaped like a tapback whose quote opens nothing the agent sent
+ * ("Loved ‘Sapiens’", "Liked “the pitch…") is a request for the model.
  */
 
 export type Command =
@@ -38,6 +40,11 @@ export interface CommandContext {
   shownDraft: DraftRef | null;
   /** True when the agent's latest delivered message asked the owner something. */
   lastOutboundAsked: boolean;
+  /**
+   * The agent's recent messages that reached the owner before this one, newest
+   * first (each stored part is one bubble). Only read for tapback-shaped text.
+   */
+  recentOutbound: string[];
 }
 
 const MAX_PAUSE_MINUTES = 14 * 24 * 60;
@@ -47,9 +54,13 @@ const QUOTE = `["“”'‘’]`;
  * iMessage tapbacks relayed as text: Liked “…”, or on newer iOS: Reacted 👍 to “…”.
  * The whole message is the quote, so it must end with the closing quote (or the
  * ellipsis of a cut-off one); `Loved "Sapiens" - remind me to thank Dana` is a request.
+ * The quote may hold any characters (the agent's own texts quote things), so
+ * what it quotes decides whether it's a tapback at all (see parseCommand).
  */
-const TAPBACK = new RegExp(`^(liked|loved|disliked|emphasized|laughed at|questioned)\\s+${QUOTE}([^“”"]*?)(?:${QUOTE}|…)$`, "iu");
-const REACTED = new RegExp(`^reacted\\s+(\\S+)\\s+to\\s+${QUOTE}([^“”"]*?)(?:${QUOTE}|…)$`, "iu");
+const TAPBACK = new RegExp(`^(liked|loved|disliked|emphasized|laughed at|questioned)\\s+${QUOTE}([\\s\\S]*?)(?:${QUOTE}|…)$`, "iu");
+const REACTED = new RegExp(`^reacted\\s+(\\S+)\\s+to\\s+${QUOTE}([\\s\\S]*?)(?:${QUOTE}|…)$`, "iu");
+/** Shorter quotes must match a whole message: as a prefix they'd open too much by chance. */
+const MIN_PREFIX_QUOTE = 6;
 
 const SKIN = "[\\u{1F3FB}-\\u{1F3FF}]?";
 const THUMBS_UP = new RegExp(`^(?:👍${SKIN}|✅)+$`, "u");
@@ -81,26 +92,62 @@ const normQuote = (s: string) =>
     .trim()
     .toLowerCase();
 
-/** Where a tapback quote can start: the draft, any of its lines, and each bubble it was sent as. */
+/** Where a tapback quote can start: the message, any of its lines, and each bubble it was sent as. */
 function quoteStarts(body: string): string[] {
   const lines = body.split("\n");
   return [...lines.map((_, i) => lines.slice(i).join(" ")), ...splitMessage(body)].map(normQuote);
 }
 
 /**
- * The pending draft a tapback quotes, if exactly one matches. iMessage quotes
- * the start of the bubble, sometimes truncated, so the quote must open the
- * draft, one of its lines (a draft may start with a "Subject:" line), or one of
- * the bubbles a long draft was split into. Drafts sharing an opening are
- * ambiguous: returns "ambiguous" and the model asks which.
+ * Whether a normalized quote opens a message. iMessage quotes the start of the
+ * bubble, sometimes truncated, so the quote must open the message, one of its
+ * lines (a draft may start with a "Subject:" line), or one of the bubbles a
+ * long message was split into; a short quote must be the whole message.
+ */
+function opens(q: string, body: string): boolean {
+  if (!q) return false;
+  if (q.length < MIN_PREFIX_QUOTE) return normQuote(body) === q;
+  return quoteStarts(body).some((start) => start.startsWith(q));
+}
+
+/**
+ * The pending draft a tapback quotes, if exactly one matches (see `opens`).
+ * Drafts sharing an opening are ambiguous: returns "ambiguous" and the model
+ * asks which.
  */
 export function draftQuotedBy(quote: string, drafts: DraftRef[]): DraftRef | "ambiguous" | null {
   const q = normQuote(quote);
-  if (q.length < 6) return null;
-  const hits = drafts.filter((d) => quoteStarts(d.body).some((start) => start.startsWith(q)));
+  const hits = drafts.filter((d) => opens(q, d.body));
   if (hits.length > 1) return "ambiguous";
   return hits[0] ?? null;
 }
+
+/** A tapback relayed as text: its verb (or emoji) and the quote, if the message has that shape. */
+function parseTapback(text: string): { verb: string; quote: string } | null {
+  const tap = TAPBACK.exec(text);
+  if (tap) return { verb: tap[1].toLowerCase(), quote: tap[2] };
+  const reacted = REACTED.exec(text);
+  return reacted ? { verb: reacted[1], quote: reacted[2] } : null;
+}
+
+/**
+ * What a tapback-shaped message means, by what it quotes: a pending draft (a
+ * 👍/❤️ or 👎 resolves it; several drafts opening alike go to the model), any
+ * other message the agent sent recently (a reaction), or nothing the agent
+ * sent (null: it's the owner's own words, for the model).
+ */
+function tapbackCommand(verb: string, quote: string, ctx: CommandContext): Command | null {
+  const positive = verb === "liked" || verb === "loved" || /^(👍|❤️|❤|✅)/u.test(verb);
+  const negative = verb === "disliked" || /^👎/u.test(verb);
+  const draft = draftQuotedBy(quote, ctx.drafts);
+  if (draft === "ambiguous") return positive || negative ? null : { kind: "reaction" };
+  if (draft) return positive ? { kind: "approve", draftId: draft.id } : negative ? { kind: "reject", draftId: draft.id } : { kind: "reaction" };
+  const q = normQuote(quote);
+  return ctx.recentOutbound.some((body) => opens(q, body)) ? { kind: "reaction" } : null;
+}
+
+/** Cheap pre-check, so callers fetch `recentOutbound` only for text that could be a tapback. */
+export const isTapbackShaped = (raw: string): boolean => parseTapback(raw.trim()) !== null;
 
 /** iMessage relays an un-tap as text, e.g. Removed a like from “…”. */
 const REMOVED_TAPBACK = new RegExp(`^removed\\s+(?:a|an)\\s+\\S+(?:\\s+\\S+)?\\s+from\\s+${QUOTE}`, "iu");
@@ -123,20 +170,9 @@ export function parseCommand(raw: string, ctx: CommandContext): Command | null {
     if (minutes) return { kind: "pause", minutes };
   }
 
-  // Tapbacks quote the message they react to: act only on a quoted draft.
-  const tap = TAPBACK.exec(text);
-  const reacted = tap ? null : REACTED.exec(text);
-  if (tap || reacted) {
-    const verb = tap ? tap[1].toLowerCase() : reacted![1];
-    const quote = tap ? tap[2] : reacted![2];
-    const positive = verb === "liked" || verb === "loved" || /^(👍|❤️|❤|✅)/u.test(verb);
-    const negative = verb === "disliked" || /^👎/u.test(verb);
-    const draft = positive || negative ? draftQuotedBy(quote, ctx.drafts) : null;
-    if (draft === "ambiguous") return null;
-    if (draft && positive) return { kind: "approve", draftId: draft.id };
-    if (draft && negative) return { kind: "reject", draftId: draft.id };
-    return { kind: "reaction" };
-  }
+  // Tapbacks quote the message they react to: only one the agent sent makes this a tapback.
+  const tap = parseTapback(text);
+  if (tap) return tapbackCommand(tap.verb, tap.quote, ctx);
   if (REMOVED_TAPBACK.test(text)) return { kind: "reaction" };
 
   const shown = ctx.shownDraft;

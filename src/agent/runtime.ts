@@ -4,11 +4,12 @@ import { agentActions, agentTurns } from "@/db/schema";
 import type { ChannelAdapter, InboundMessage } from "@/channels/types";
 import { runAsOwner } from "@/server/auth";
 import { briefIsEmpty, composeBrief, gatherBriefData, renderBriefFallback } from "./brief";
-import { HELP_TEXT, parseCommand, type Command } from "./commands";
+import { HELP_TEXT, isTapbackShaped, parseCommand, type Command } from "./commands";
 import { approveDraft, rejectDraft, type ResolvedDraft } from "./drafts";
 import { chat, type ChatRequest, type ChatResult } from "./llm";
 import { composeInboundText, defaultMediaDeps, MEDIA_BUDGET_MS, processMedia, storableMedia, type MediaDeps } from "./media";
 import {
+  deliveredOutboundBefore,
   findOwnerByPhone,
   getAgentPrefs,
   getBinding,
@@ -227,6 +228,9 @@ export async function drainQueue(deps: AgentDeps, userId: string, to: string, de
   });
 }
 
+/** How many of the agent's latest delivered messages (bubbles) a tapback may quote. */
+const TAPBACK_LOOKBACK = 30;
+
 /** What a message means as a command, given what the owner had seen when they sent it. */
 async function commandFor(userId: string, m: StoredMessage): Promise<Command | null> {
   if (m.media.length) return null; // attachments always go to the model
@@ -238,7 +242,9 @@ async function commandFor(userId: string, m: StoredMessage): Promise<Command | n
   const shownIds = new Set(run.filter((o) => o.kind === "draft" && o.refId).map((o) => o.refId));
   const shownDraft = lastOut?.kind === "draft" && lastOut.refId && shownIds.size === 1 ? (drafts.find((d) => d.id === lastOut.refId) ?? null) : null;
   const lastOutboundAsked = lastOut?.kind === "chat" && /\?\s*$/.test(lastOut.body);
-  return parseCommand(m.body, { drafts, shownDraft, lastOutboundAsked });
+  // A tapback is one only if it quotes something the agent sent (otherwise it's the owner's words).
+  const recentOutbound = isTapbackShaped(m.body) ? await deliveredOutboundBefore(userId, m.createdAt, TAPBACK_LOOKBACK) : [];
+  return parseCommand(m.body, { drafts, shownDraft, lastOutboundAsked, recentOutbound });
 }
 
 /** Handle the next unit of work: one command, or one run of consecutive chat messages. Returns false to stop. */

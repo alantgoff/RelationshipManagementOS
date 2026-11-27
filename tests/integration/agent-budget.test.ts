@@ -254,6 +254,19 @@ describe("tool-call markup written as text", () => {
     expect(await getDb().select().from(agentActions)).toHaveLength(0);
   });
 
+  it("isn't retried when the markup is too long to send back within the limit: the honest fallback instead", async () => {
+    // A runaway text answer (past its maxTokens in our estimate) full of tool-call markup.
+    const markup = `<tool_call>{"name": "remember", "arguments": {"fact": "${"Dana prefers quarterly updates. ".repeat(3_000)}"}}</tool_call>`;
+    expect(estimateTokens(markup)).toBeGreaterThan(LOOP_TOKEN_LIMIT);
+    const { line, model, deps } = await setup([say(markup), say("Logged it.")]);
+    await text(deps, "remember that Dana prefers quarterly updates");
+    expect(model.requests).toHaveLength(1);
+    for (const req of model.requests) expect(promptTokens(req)).toBeLessThanOrEqual(LOOP_TOKEN_LIMIT);
+    expect((await turnRow()).contextTokens).toBeLessThanOrEqual(LOOP_TOKEN_LIMIT);
+    expect(line.texts()).toEqual(["I didn't manage to answer that, and nothing was saved. Could you say it another way?"]);
+    expect(await getDb().select().from(memoryFacts)).toHaveLength(0);
+  });
+
   it("strips stray markup from an otherwise plain reply that ran no tools", () => {
     expect(cleanReply("Done.<tool_call></tool_call>")).toBe("Done.");
   });

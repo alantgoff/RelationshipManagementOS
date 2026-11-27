@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { splitMessage, type AgentDeps } from "@/agent/runtime";
+import { receiveInbound, splitMessage, type AgentDeps } from "@/agent/runtime";
 import { createBindingCode, NOT_DELIVERED, RESENT } from "@/agent/store";
 import { runBriefTick } from "@/agent/tick";
 import { shortId } from "@/agent/tools";
@@ -10,12 +10,13 @@ import { decrypt, encrypt } from "@/lib/crypto";
 import { createPerson } from "@/server/actions/people";
 import { updateSettings } from "@/server/actions/settings";
 import { actAs, resetDb, teardownDb } from "./helpers";
-import { FakeLine, makeDeps, OWNER_PHONE, say, scriptedModel, text, toolCall } from "./agent-harness";
+import { FakeLine, inbound, makeDeps, OWNER_PHONE, say, scriptedModel, text, toolCall } from "./agent-harness";
 
 /**
  * Redelivery: the tick re-sends, once and in order, whatever the provider failed
- * to deliver (a reply's parts and its drafts), unless the owner has since written
- * again and been answered. A re-send becomes a new message dated when it arrived.
+ * to deliver (a reply's parts and its drafts), unless a later answer reached the
+ * owner (anything delivered since but a brief). A re-send becomes a new message
+ * dated when it arrived.
  */
 
 const OWNER = "owner-redelivery";
@@ -67,11 +68,11 @@ async function msg(id: string) {
 }
 
 /** An outbound row an earlier run left `minutes` ago: undelivered unless `error` is null. */
-async function sentEarlier(body: string, minutes: number, error: string | null = NOT_DELIVERED): Promise<string> {
+async function sentEarlier(body: string, minutes: number, error: string | null = NOT_DELIVERED, kind = "chat"): Promise<string> {
   const at = minutesAgo(minutes);
   const [r] = await getDb()
     .insert(channelMessages)
-    .values({ userId: OWNER, provider: "test", providerMessageId: error ? null : `early-${minutes}`, direction: "out", kind: "chat", bodyEnc: encrypt(body), readyAt: at, processedAt: at, createdAt: at, error })
+    .values({ userId: OWNER, provider: "test", providerMessageId: error ? null : `early-${minutes}`, direction: "out", kind, bodyEnc: encrypt(body), readyAt: at, processedAt: at, createdAt: at, error })
     .returning({ id: channelMessages.id });
   return r.id;
 }
@@ -134,14 +135,59 @@ describe("the tick re-sends replies the provider failed to deliver", () => {
     expect(await msg(after)).toMatchObject({ error: RESENT });
   });
 
-  it("a later message the owner didn't ask for (another part, a draft, a brief) doesn't supersede a reply", async () => {
+  it("a brief delivered since (nobody asked for it) doesn't supersede a reply", async () => {
     const { line, deps } = await setup([]);
     await ageEverything();
     await sentEarlier("Logged coffee with Priya.", 10);
-    await sentEarlier("Good morning. Thursday's brief: 1 draft waiting.", 8, null);
+    await sentEarlier("Good morning. Thursday's brief: 1 draft waiting.", 8, null, "brief");
 
     expect(await runBriefTick(deps)).toEqual([{ ...TICK, redelivered: 1 }]);
     expect(line.texts()).toEqual(["Logged coffee with Priya."]);
+  });
+
+  it("any later answer that reached the owner supersedes a reply, even one to a message sent before it", async () => {
+    const { line, deps } = await setup([]);
+    await ageEverything();
+    // The owner's second message was queued while the first reply was being written.
+    await ownerWroteEarlier("did that save?", 11);
+    const superseded = await sentEarlier("Logged coffee with Priya.", 10);
+    await sentEarlier("Yes: coffee with Priya is logged.", 8, null);
+
+    expect(await runBriefTick(deps)).toEqual([TICK]);
+    expect(line.sent).toEqual([]);
+    expect(await msg(superseded)).toMatchObject({ error: NOT_DELIVERED });
+  });
+
+  it("a failed reply isn't re-sent after the answer to a message the owner sent while it was being written", async () => {
+    const line = new FlakyLine();
+    const FIRST = "Logged coffee with Priya.";
+    const SECOND = "Yes, coffee with Priya is logged (my last message may not have reached you).";
+    line.failWhen = (b) => b === FIRST;
+    const { model, deps } = await setup([say(FIRST), say(SECOND)], { line });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    // The owner texts again while the first turn is still running.
+    let queued = false;
+    const llm: AgentDeps["llm"] = async (req) => {
+      if (!queued) {
+        queued = true;
+        expect((await receiveInbound(deps, inbound("did that save?"))).status).toBe("accepted");
+      }
+      return model.llm(req);
+    };
+    await text({ ...deps, llm }, "Had coffee with Priya");
+    expect(line.texts()).toEqual([SECOND]);
+    // The second turn answered knowing the first reply never arrived.
+    const replay = model.requests[1].messages.map((m) => String(m.content)).join("\n");
+    expect(replay).toContain(`[NOT delivered: the owner never saw this]\n${FIRST}`);
+
+    line.failWhen = () => false;
+    const tried = line.tried.length;
+    expect(await runBriefTick(deps)).toEqual([TICK]);
+    // Re-sent now, the first reply would land after the answer that replaced it.
+    expect(line.tried.slice(tried)).toEqual([]);
+    expect(line.texts()).toEqual([SECOND]);
+    const [first] = (await outboundRows()).filter((r) => decrypt(r.bodyEnc) === FIRST);
+    expect(first.error).toBe(NOT_DELIVERED);
   });
 
   it("doesn't re-send a reply older than 30 minutes", async () => {

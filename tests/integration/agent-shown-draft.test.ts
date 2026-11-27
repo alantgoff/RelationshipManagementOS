@@ -296,9 +296,9 @@ describe("an interrupted run whose 👍 has since become a reaction", () => {
     expect(await interactionCount()).toBe(1);
 
     const waiting = { id: d.id, body: LEO_BODY };
-    expect(parseCommand("👍", { drafts: [waiting], shownDraft: null, lastOutboundAsked: false })).toBeNull();
+    expect(parseCommand("👍", { drafts: [waiting], shownDraft: null, lastOutboundAsked: false, recentOutbound: [] })).toBeNull();
     await getDb().update(pendingActions).set({ status: "approved", resolvedAt: new Date() }).where(eq(pendingActions.id, d.id));
-    expect(parseCommand("👍", { drafts: [], shownDraft: null, lastOutboundAsked: false })).toEqual({ kind: "reaction" });
+    expect(parseCommand("👍", { drafts: [], shownDraft: null, lastOutboundAsked: false, recentOutbound: [] })).toEqual({ kind: "reaction" });
     return { ...s, a, b };
   }
 

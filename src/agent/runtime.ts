@@ -4,11 +4,12 @@ import { agentActions, agentTurns } from "@/db/schema";
 import type { ChannelAdapter, InboundMessage } from "@/channels/types";
 import { runAsOwner } from "@/server/auth";
 import { briefIsEmpty, composeBrief, gatherBriefData, renderBriefFallback } from "./brief";
-import { HELP_TEXT, parseCommand, type Command } from "./commands";
+import { HELP_TEXT, isTapbackShaped, parseCommand, type Command } from "./commands";
 import { approveDraft, rejectDraft, type ResolvedDraft } from "./drafts";
 import { chat, type ChatRequest, type ChatResult } from "./llm";
 import { composeInboundText, defaultMediaDeps, MEDIA_BUDGET_MS, processMedia, storableMedia, type MediaDeps } from "./media";
 import {
+  deliveredOutboundBefore,
   findOwnerByPhone,
   getAgentPrefs,
   getBinding,
@@ -61,14 +62,23 @@ export function defaultAgentDeps(adapter: ChannelAdapter): AgentDeps {
  * (APP_URL, else Vercel's production domain) and the cron secret. Per-deployment
  * VERCEL_URL hosts sit behind Vercel's deployment protection, so they're used
  * only with a protection bypass secret. Redirects are refused, so the bearer
- * secret never follows one and a login page never counts as success.
+ * secret never follows one and a login page never counts as success. A
+ * malformed base URL means no hand-off (the tick picks queues up), never a
+ * throw: this runs for every webhook, tick and drain.
  */
 export function drainHandOffFromEnv(env: NodeJS.ProcessEnv = process.env): AgentDeps["handOff"] {
   const secret = env.CRON_SECRET;
   const bypass = env.VERCEL_AUTOMATION_BYPASS_SECRET;
   const host = env.APP_URL || (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : "") || (bypass && env.VERCEL_URL ? `https://${env.VERCEL_URL}` : "");
   if (!secret || !host) return undefined;
-  const url = new URL("/api/cron/drain", host);
+  const url = drainUrl(host);
+  if (!url) {
+    if (!reportedBadHosts.has(host)) {
+      reportedBadHosts.add(host);
+      console.error(`[agent] queue hand-off disabled: APP_URL (or the Vercel URL) is not a valid http(s) URL: ${JSON.stringify(host)}`);
+    }
+    return undefined;
+  }
   return async (userId) => {
     const res = await fetch(url, {
       method: "POST",
@@ -83,6 +93,18 @@ export function drainHandOffFromEnv(env: NodeJS.ProcessEnv = process.env): Agent
     });
     if (res.status !== 202) throw new Error(`drain hand-off failed: ${res.status}`);
   };
+}
+
+/** Base URLs already reported as malformed, so a misconfiguration is logged once per process, not per request. */
+const reportedBadHosts = new Set<string>();
+
+function drainUrl(host: string): URL | null {
+  try {
+    const url = new URL("/api/cron/drain", host);
+    return url.protocol === "https:" || url.protocol === "http:" ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -206,6 +228,9 @@ export async function drainQueue(deps: AgentDeps, userId: string, to: string, de
   });
 }
 
+/** How many of the agent's latest delivered messages (bubbles) a tapback may quote. */
+const TAPBACK_LOOKBACK = 30;
+
 /** What a message means as a command, given what the owner had seen when they sent it. */
 async function commandFor(userId: string, m: StoredMessage): Promise<Command | null> {
   if (m.media.length) return null; // attachments always go to the model
@@ -217,7 +242,9 @@ async function commandFor(userId: string, m: StoredMessage): Promise<Command | n
   const shownIds = new Set(run.filter((o) => o.kind === "draft" && o.refId).map((o) => o.refId));
   const shownDraft = lastOut?.kind === "draft" && lastOut.refId && shownIds.size === 1 ? (drafts.find((d) => d.id === lastOut.refId) ?? null) : null;
   const lastOutboundAsked = lastOut?.kind === "chat" && /\?\s*$/.test(lastOut.body);
-  return parseCommand(m.body, { drafts, shownDraft, lastOutboundAsked });
+  // A tapback is one only if it quotes something the agent sent (otherwise it's the owner's words).
+  const recentOutbound = isTapbackShaped(m.body) ? await deliveredOutboundBefore(userId, m.createdAt, TAPBACK_LOOKBACK) : [];
+  return parseCommand(m.body, { drafts, shownDraft, lastOutboundAsked, recentOutbound });
 }
 
 /** Handle the next unit of work: one command, or one run of consecutive chat messages. Returns false to stop. */
@@ -253,10 +280,10 @@ async function processNext(deps: AgentDeps, userId: string, to: string, ready: S
   const run = [first];
   let chars = first.body.length;
   for (const m of ready.slice(1)) {
-    // Keep one turn's input bounded; the rest is answered next.
-    if (chars + m.body.length > MAX_TURN_INPUT_CHARS || (await commandFor(userId, m))) break;
+    // Keep one turn's input bounded, counting the newline turnInput joins them with; the rest is answered next.
+    if (chars + 1 + m.body.length > MAX_TURN_INPUT_CHARS || (await commandFor(userId, m))) break;
     run.push(m);
-    chars += m.body.length;
+    chars += 1 + m.body.length;
   }
   const ids = run.map((m) => m.id);
   ids.forEach((id) => attempted.add(id));

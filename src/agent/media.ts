@@ -179,10 +179,22 @@ export function composeInboundText(text: string, media: ProcessedMedia[], maxCha
   const full = [text.trim(), media.length ? mediaToText(media) : ""].filter(Boolean).join("\n");
   if (full.length <= maxChars) return full;
   const close = "…\n</attachment>";
-  let cut = full.slice(0, maxChars - close.length);
-  // Attachment text is escaped, so a "<" with no ">" after it is a tag the cut split: drop the fragment.
-  const lt = cut.lastIndexOf("<");
-  if (lt >= 0 && !cut.includes(">", lt)) cut = cut.slice(0, lt);
+  let cut = full.slice(0, Math.max(0, maxChars - close.length));
+  const partial = partialTagAt(cut);
+  if (partial >= 0) cut = cut.slice(0, partial);
   const open = (cut.match(/<attachment\b/g) ?? []).length - (cut.match(/<\/attachment>/g) ?? []).length;
   return open > 0 ? `${cut.trimEnd()}${close}` : `${cut.trimEnd()}…`;
+}
+
+/**
+ * Where the cut split an attachment tag ('<att', '<attachment type="ima',
+ * '</attach'), or -1. Only the trailing fragment is a tag: owner text and voice
+ * transcripts aren't escaped, so a "<" in them ("valuation <$40M") is kept.
+ */
+function partialTagAt(cut: string): number {
+  const lt = cut.lastIndexOf("<");
+  if (lt < 0) return -1;
+  const tail = cut.slice(lt);
+  if (tail.includes(">")) return -1;
+  return "<attachment".startsWith(tail) || "</attachment>".startsWith(tail) || /^<attachment\s/.test(tail) ? lt : -1;
 }

@@ -1,5 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { HELP_TEXT } from "@/agent/commands";
 import type { ChatMessage } from "@/agent/llm";
 import { createBindingCode } from "@/agent/store";
 import { runBriefTick } from "@/agent/tick";
@@ -220,6 +221,28 @@ describe("reactions and wording feedback (findings 5 and 29)", () => {
     expect(await statuses()).toEqual({ [leo]: "pending" });
     expect(await interactionCount()).toBe(0);
     expect((await inboundRows()).at(-1)?.kind).toBe("reaction");
+  });
+
+  it("a tapback on the agent's own text with quotes in it (help, pause) is a reaction; quoting anything else goes to the model", async () => {
+    const { line, model, deps } = await setup(() => [say("Got it: Sapiens, recommended by Dana."), say("Noted the pitch.")]);
+    await text(deps, "help");
+    await text(deps, "pause 2h");
+    const [help, paused] = line.texts().slice(-2);
+    expect(help).toBe(HELP_TEXT);
+    expect(paused).toContain('"start"');
+    const sent = line.sent.length;
+    await text(deps, `Liked “${HELP_TEXT}”`);
+    await text(deps, `Reacted 👍 to “${paused.slice(0, 30)}…”`);
+    expect(line.sent).toHaveLength(sent);
+    expect(model.requests).toHaveLength(0);
+    expect((await inboundRows()).slice(-2).map((r) => r.kind)).toEqual(["reaction", "reaction"]);
+
+    // The owner's own words in tapback shape: single or curly quotes, a trailing "…".
+    await text(deps, "Loved ‘Sapiens’");
+    await text(deps, "Liked “the pitch Acme sent over…");
+    expect(line.texts().slice(-2)).toEqual(["Got it: Sapiens, recommended by Dana.", "Noted the pitch."]);
+    expect(model.requests).toHaveLength(2);
+    expect((await inboundRows()).slice(-2).map((r) => r.kind)).toEqual(["chat", "chat"]);
   });
 
   it("👍 with no drafts waiting is a reaction: no reply and no model call", async () => {

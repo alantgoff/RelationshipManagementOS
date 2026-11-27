@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { asc, eq, sql } from "drizzle-orm";
@@ -16,8 +17,9 @@ import { FakeLine, makeDeps, say, scriptedModel, text, THURSDAY_11AM_NY, toolCal
 /**
  * Regression tests for eb6fdd7: audit rows never keep draft text or long free
  * text from bad calls, `why` explains the brief, find_people only matches word
- * prefixes, recall says when older facts are hidden, and migration 0003 closes
- * stale inbound rows and scrubs draft bodies from old audit rows.
+ * prefixes, recall says when older facts are hidden, migration 0003 closes
+ * stale inbound rows and scrubs draft bodies from old audit rows, and 0005
+ * scrubs the rest of the free text old audit rows kept.
  */
 
 const OWNER = "owner-audit-search";
@@ -91,6 +93,7 @@ describe("audit rows keep no draft text or long free text", () => {
     const { outcome, row } = await audited("draft_message", { person_id: shortId(leo.id), channel: "imessage", intent: "Congratulate on the launch", body });
     expect(outcome.ok, outcome.text).toBe(true);
     expect(row.input).toEqual({ person_id: shortId(leo.id), channel: "imessage", intent: "Congratulate on the launch", body: hidden(body) });
+    expect(row.summary).toBe("Drafted a imessage message to Leo Park: Congratulate on the launch");
     // The body lives only in encrypted storage.
     const [draft] = await getDb().select().from(pendingActions);
     expect(draft.bodyEnc).not.toContain("Congrats");
@@ -105,6 +108,9 @@ describe("audit rows keep no draft text or long free text", () => {
     expect(outcome.ok, outcome.text).toBe(true);
     expect(row.input).toEqual({ person_id: shortId(leo.id), channel: "email", intent: hidden(intent), body: hidden(SECRET) });
     expect(JSON.stringify(row.input)).not.toMatch(/Halcyon|oversubscribed/);
+    // The summary is plaintext too: it says who the draft is for, not the long intent.
+    expect(row.summary).toBe("Drafted a email message to Leo Park");
+    expect(outcome.summary).toBe(row.summary);
   });
 
   it("a valid draft_message does not keep long draft text the model put under an extra key", async () => {
@@ -129,6 +135,15 @@ describe("audit rows keep no draft text or long free text", () => {
     const { outcome, row } = await audited("log_interaction", args);
     expect(outcome.ok, outcome.text).toBe(true);
     expect(row).toMatchObject({ tool: "log_interaction", ok: true, input: args });
+  });
+
+  it("a valid call keeps only the arguments its tool accepts, not extra keys the model added", async () => {
+    const priya = await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"] });
+    const args = { person_id: shortId(priya.id), type: "call", summary: "Quick call", message_to_send: SECRET, follow_ups: [{ description: "Send the deck", draft: SECRET }] };
+    const { outcome, row } = await audited("log_interaction", args);
+    expect(outcome.ok, outcome.text).toBe(true);
+    expect(row.input).toEqual({ person_id: shortId(priya.id), type: "call", summary: "Quick call", follow_ups: [{ description: "Send the deck" }] });
+    expect(JSON.stringify(row.input)).not.toContain("oversubscribed");
   });
 });
 
@@ -172,6 +187,19 @@ describe("why after the brief", () => {
     expect(await send("called Priya")).toEqual(["Logged your call with Priya."]);
     expect(await send("why")).toEqual(["My last answer was based on:\n- Logged call with Priya Patel: Quick call"]);
     expect(model.remaining()).toBe(0);
+  });
+
+  it("once a command reply follows the brief, the brief is no longer the last message", async () => {
+    const priya = await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"] });
+    const { send } = await connect([
+      toolCall("remember", { person_id: shortId(priya.id), fact: "Prefers morning calls" }),
+      say("Noted: Priya prefers morning calls."),
+      say("Morning! Priya Patel has never heard from you; ask how her week is going."),
+    ]);
+    expect(await send("Priya prefers morning calls")).toEqual(["Noted: Priya prefers morning calls."]);
+    expect(await send("brief")).toHaveLength(1);
+    expect(await send("pause 2h")).toEqual([expect.stringMatching(/^Paused for 2 hours\./)]);
+    expect(await send("why")).toEqual(["My last answer was based on:\n- Remembered about Priya Patel: Prefers morning calls"]);
   });
 
   it("a brief that was never delivered is not passed off as the last message", async () => {
@@ -266,16 +294,18 @@ describe("recall shows the newest 20 facts and says when older ones exist", () =
   });
 });
 
-describe("migration 0003", () => {
-  const MIGRATION = fileURLToPath(new URL("../../src/db/migrations/0003_agent_queue_fixes.sql", import.meta.url));
+describe("migrations 0003 and 0005", () => {
+  const migration = (file: string) => fileURLToPath(new URL(`../../src/db/migrations/${file}`, import.meta.url));
+  const M0003 = "0003_agent_queue_fixes.sql";
+  const M0005 = "0005_agent_audit_scrub.sql";
 
-  /** The data statements of the migration (the column it adds already exists here). */
-  async function runMigrationUpdates() {
-    const statements = readFileSync(MIGRATION, "utf8")
+  /** A migration's data statements (columns it adds already exist here). */
+  async function runDataStatements(file: string, count: number) {
+    const statements = readFileSync(migration(file), "utf8")
       .split("--> statement-breakpoint")
       .map((s) => s.trim())
       .filter((s) => s && !/^ALTER TABLE/im.test(s));
-    expect(statements).toHaveLength(2);
+    expect(statements).toHaveLength(count);
     for (const s of statements) await getDb().execute(sql.raw(s));
   }
 
@@ -288,15 +318,22 @@ describe("migration 0003", () => {
     return r;
   }
 
-  async function auditRow(tool: string, input: Record<string, unknown>) {
+  async function auditRow(tool: string, input: Record<string, unknown>, summary = tool) {
     const ctx = await newTurn();
-    const [r] = await getDb().insert(agentActions).values({ userId: OWNER, turnId: ctx.turnId, tool, input, ok: true, summary: tool }).returning({ id: agentActions.id });
+    const [r] = await getDb().insert(agentActions).values({ userId: OWNER, turnId: ctx.turnId, tool, input, ok: true, summary }).returning({ id: agentActions.id });
     return r.id;
   }
 
-  const inputOf = async (id: string) => (await getDb().select().from(agentActions).where(eq(agentActions.id, id)))[0].input;
+  const rowOf = async (id: string) => (await getDb().select().from(agentActions).where(eq(agentActions.id, id)))[0];
+  const inputOf = async (id: string) => (await rowOf(id)).input;
 
-  it("closes only stale unprocessed inbound rows and scrubs draft bodies from old audit rows", async () => {
+  it("0003 is exactly what databases already applied: drizzle never re-runs an applied file, so fixes go in 0005", () => {
+    // The hash drizzle recorded for 0003 when it shipped (eb6fdd7).
+    const hash = createHash("sha256").update(readFileSync(migration(M0003), "utf8")).digest("hex");
+    expect(hash).toBe("cf395bcf6a36318bd76b41befa1b1c138cbc0caff32c18d51d216386247f7d35");
+  });
+
+  it("0003 closes only stale unprocessed inbound rows and scrubs draft bodies from old audit rows", async () => {
     const stale = await message("in", 60);
     const fresh = await message("in", 0);
     const oldOut = await message("out", 60);
@@ -305,7 +342,7 @@ describe("migration 0003", () => {
     const draft = await auditRow("draft_message", { person_id: "abcd1234", channel: "email", intent: "Co-invest", body: SECRET });
     const logged = await auditRow("log_interaction", { person_id: "abcd1234", type: "call", summary: "Quick call" });
 
-    await runMigrationUpdates();
+    await runDataStatements(M0003, 2);
 
     const rows = await getDb().select().from(channelMessages).orderBy(asc(channelMessages.createdAt));
     const byId = new Map(rows.map((r) => [r.id, r.processedAt?.getTime() ?? null]));
@@ -318,10 +355,42 @@ describe("migration 0003", () => {
     expect(await inputOf(logged)).toEqual({ person_id: "abcd1234", type: "call", summary: "Quick call" });
   });
 
-  it("also scrubs a draft body an earlier version stored under a mis-named key", async () => {
+  it("0005 scrubs a draft body an earlier version stored under a mis-named key, and long free text from bad calls", async () => {
     // Before eb6fdd7, a draft_message that failed validation was audited exactly as called.
     const misnamed = await auditRow("draft_message", { person_id: "abcd1234", channel: "email", intent: "Co-invest", message: SECRET });
-    await runMigrationUpdates();
-    expect(JSON.stringify(await inputOf(misnamed))).not.toContain("oversubscribed");
+    const longIntent = await auditRow("draft_message", { person_id: "abcd1234", channel: "email", intent: `Tell Leo ${SECRET}`, body: "[28 characters, not stored]" });
+    const invalid = await auditRow("log_interaction", { person_id: "abcd1234", type: "coffee", notes: SECRET, follow_ups: [{ description: SECRET }] }, "log_interaction: invalid arguments");
+    const unknown = await auditRow("send_email", { to: "leo@northstar.vc", body: SECRET, urgent: true }, "Unknown tool send_email");
+    const valid = await auditRow("log_interaction", { person_id: "abcd1234", type: "call", summary: "Quick call", notes: SECRET }, "Logged call with Leo Park: Quick call");
+
+    await runDataStatements(M0005, 2);
+
+    expect(await inputOf(misnamed)).toEqual({ person_id: "abcd1234", channel: "email", intent: "Co-invest", message: "[redacted]" });
+    expect(await inputOf(longIntent)).toEqual({ person_id: "abcd1234", channel: "email", intent: "[redacted]", body: "[28 characters, not stored]" });
+    expect(await inputOf(invalid)).toEqual({ person_id: "abcd1234", type: "coffee", notes: "[redacted]", follow_ups: "[redacted]" });
+    expect(await inputOf(unknown)).toEqual({ to: "leo@northstar.vc", body: "[redacted]", urgent: true });
+    // A valid call of another tool is the CRM's own data and stays as it was.
+    expect(await inputOf(valid)).toEqual({ person_id: "abcd1234", type: "call", summary: "Quick call", notes: SECRET });
+
+    // Running it again changes nothing.
+    const before = await getDb().select().from(agentActions).orderBy(asc(agentActions.id));
+    await runDataStatements(M0005, 2);
+    expect(await getDb().select().from(agentActions).orderBy(asc(agentActions.id))).toEqual(before);
+  });
+
+  it("0005 drops long intents from draft summaries and keeps short ones", async () => {
+    const intent = "Tell Leo confidentially that Halcyon is wiring two million on Friday and the round is nearly closed";
+    const long = await auditRow("draft_message", { person_id: "abcd1234" }, `Drafted a email message to Leo Park: ${intent}`);
+    const short = await auditRow("draft_message", { person_id: "abcd1234" }, "Drafted a imessage message to Sam Lee: Congratulate on the launch");
+    const failed = await auditRow("draft_message", { person_id: "abcd1234" }, "draft_message: Person not found.");
+    const other = await auditRow("log_interaction", { person_id: "abcd1234" }, `Logged call with Leo Park: ${intent}`);
+
+    await runDataStatements(M0005, 2);
+    await runDataStatements(M0005, 2);
+
+    expect((await rowOf(long)).summary).toBe("Drafted a email message to Leo Park");
+    expect((await rowOf(short)).summary).toBe("Drafted a imessage message to Sam Lee: Congratulate on the launch");
+    expect((await rowOf(failed)).summary).toBe("draft_message: Person not found.");
+    expect((await rowOf(other)).summary).toBe(`Logged call with Leo Park: ${intent}`);
   });
 });

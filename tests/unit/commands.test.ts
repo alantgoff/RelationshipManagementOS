@@ -1,19 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { draftQuotedBy, parseCommand, type CommandContext } from "@/agent/commands";
+import { draftQuotedBy, HELP_TEXT, parseCommand, type CommandContext } from "@/agent/commands";
 import { splitMessage } from "@/agent/text";
 
 const leo = { id: "d-leo", body: "Subject: Acme\nHey Leo, want to co-invest in Acme's seed?" };
 const sam = { id: "d-sam", body: "Sam, congrats on the launch! Coffee next week?" };
 
-const idle: CommandContext = { drafts: [], shownDraft: null, lastOutboundAsked: false };
+const LOGGED = "Logged coffee with Priya; deck reminder Friday.";
+const idle: CommandContext = { drafts: [], shownDraft: null, lastOutboundAsked: false, recentOutbound: [] };
 /** The agent's last message was the Leo draft. */
-const justShown: CommandContext = { drafts: [leo], shownDraft: leo, lastOutboundAsked: false };
+const justShown: CommandContext = { drafts: [leo], shownDraft: leo, lastOutboundAsked: false, recentOutbound: [leo.body] };
 /** One draft waiting, but the conversation moved on since. */
-const oneWaiting: CommandContext = { drafts: [leo], shownDraft: null, lastOutboundAsked: false };
+const oneWaiting: CommandContext = { drafts: [leo], shownDraft: null, lastOutboundAsked: false, recentOutbound: [LOGGED, leo.body] };
 /** Two drafts waiting, newest first, neither just shown. */
-const twoWaiting: CommandContext = { drafts: [sam, leo], shownDraft: null, lastOutboundAsked: false };
+const twoWaiting: CommandContext = { drafts: [sam, leo], shownDraft: null, lastOutboundAsked: false, recentOutbound: [LOGGED, sam.body, leo.body] };
 /** No drafts; the agent's last message asked a question. */
-const asked: CommandContext = { drafts: [], shownDraft: null, lastOutboundAsked: true };
+const asked: CommandContext = { drafts: [], shownDraft: null, lastOutboundAsked: true, recentOutbound: ["Want me to set a reminder?"] };
 
 describe("parseCommand", () => {
   it("recognizes fixed commands regardless of case and punctuation", () => {
@@ -96,9 +97,10 @@ describe("drafts", () => {
   });
 
   it("any other tapback, an un-tap, or one on a non-draft message is a reaction that needs no reply", () => {
-    expect(parseCommand("Liked “Logged coffee with Priya; deck Friday.”", twoWaiting)).toEqual({ kind: "reaction" });
+    expect(parseCommand(`Liked “${LOGGED}”`, twoWaiting)).toEqual({ kind: "reaction" });
+    expect(parseCommand("Emphasized “Logged coffee with Priya…”", twoWaiting)).toEqual({ kind: "reaction" });
+    expect(parseCommand("Reacted 👍 to “Want me to set a reminder?”", asked)).toEqual({ kind: "reaction" });
     expect(parseCommand("Laughed at “Hey Leo, want to co-invest”", twoWaiting)).toEqual({ kind: "reaction" });
-    expect(parseCommand("Emphasized “anything”", idle)).toEqual({ kind: "reaction" });
     expect(parseCommand("Removed a like from “Logged coffee with Priya; deck reminder Friday.”", twoWaiting)).toEqual({ kind: "reaction" });
     expect(parseCommand("Removed an exclamation from “Hey Leo”", idle)).toEqual({ kind: "reaction" });
     expect(parseCommand("❤️", idle)).toEqual({ kind: "reaction" });
@@ -109,6 +111,46 @@ describe("drafts", () => {
     expect(parseCommand('Loved "Sapiens" - Dana recommended it, remind me to thank her Friday', idle)).toBeNull();
     expect(parseCommand("Liked 'the pitch' from Acme today, log a meeting with Sam", idle)).toBeNull();
     expect(parseCommand("Liked “Hey Leo, want to co-invest", twoWaiting)).toBeNull();
+  });
+
+  it("text shaped like a tapback that quotes nothing the agent sent is the owner's own words, for the model", () => {
+    for (const words of [
+      "Loved ‘Sapiens’",
+      "Liked 'the pitch'",
+      "Liked “the pitch from Acme today…",
+      "Emphasized “anything”",
+      "Loved “Sapiens” and “Thinking, Fast and Slow”",
+      'Liked "the deck Dana sent…"',
+      "Questioned “why Halcyon passed”",
+      "Reacted 👍 to “Dana's intro to Sam…”",
+    ]) {
+      expect(parseCommand(words, twoWaiting), words).toBeNull();
+      expect(parseCommand(words, idle), words).toBeNull();
+    }
+  });
+
+  it("a tapback on the agent's own text that quotes something is a reaction", () => {
+    const PAUSED = 'Paused for 2 hours. I won\'t message you first until then; text "start" to resume early.';
+    const WELCOME = 'You\'re connected. Text me what happened with people ("coffee with Priya, send her the deck Friday") or ask "who\'s going cold?". Text "help" for commands.';
+    const sent: CommandContext = { ...oneWaiting, recentOutbound: [PAUSED, HELP_TEXT, WELCOME, leo.body] };
+    for (const body of [PAUSED, HELP_TEXT, WELCOME]) {
+      expect(parseCommand(`Liked “${body}”`, sent), body).toEqual({ kind: "reaction" });
+      expect(parseCommand(`Loved "${body}"`, sent), body).toEqual({ kind: "reaction" });
+      expect(parseCommand(`Reacted 😂 to “${body.slice(0, 40)}…”`, sent), body).toEqual({ kind: "reaction" });
+      expect(parseCommand(`Laughed at “${body.slice(0, 25)}…”`, sent), body).toEqual({ kind: "reaction" });
+      // Nothing the agent sent, nothing to react to.
+      expect(parseCommand(`Liked “${body}”`, idle), body).toBeNull();
+    }
+    // Still the draft it quotes when it opens one.
+    expect(parseCommand("Liked “Hey Leo, want to co-invest”", sent)).toEqual({ kind: "approve", draftId: "d-leo" });
+  });
+
+  it("a short quote must be a whole message the agent sent", () => {
+    const ctx: CommandContext = { ...idle, recentOutbound: ["Done.", "Logged it."] };
+    expect(parseCommand("Liked “Done.”", ctx)).toEqual({ kind: "reaction" });
+    expect(parseCommand("Liked “Logg…”", ctx)).toBeNull();
+    expect(parseCommand("Liked “Logged…”", ctx)).toEqual({ kind: "reaction" });
+    expect(parseCommand("Liked “Do”", ctx)).toBeNull();
   });
 });
 
@@ -130,7 +172,11 @@ describe("draftQuotedBy", () => {
     const a = { id: "d-a", body: "Subject: LP dinner Oct 12\nHi Leo, join us?" };
     const b = { id: "d-b", body: "Subject: LP dinner Oct 12\nHi Sam, join us?" };
     expect(draftQuotedBy("Subject: LP dinner Oct 12…", [a, b])).toBe("ambiguous");
-    expect(parseCommand("Liked “Subject: LP dinner Oct 12…”", { drafts: [a, b], shownDraft: null, lastOutboundAsked: false })).toBeNull();
+    const both: CommandContext = { drafts: [a, b], shownDraft: null, lastOutboundAsked: false, recentOutbound: [a.body, b.body] };
+    expect(parseCommand("Liked “Subject: LP dinner Oct 12…”", both)).toBeNull();
+    expect(parseCommand("Disliked “Subject: LP dinner Oct 12…”", both)).toBeNull();
+    // A tapback that resolves nothing needs no answer, however many drafts it could be.
+    expect(parseCommand("Emphasized “Subject: LP dinner Oct 12…”", both)).toEqual({ kind: "reaction" });
     expect(draftQuotedBy("Hi Sam, join", [a, b])).toBe(b);
   });
 });

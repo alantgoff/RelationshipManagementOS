@@ -36,6 +36,13 @@
       "when": 1795804512574,
       "tag": "0004_guided_ramp",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795804854775,
+      "tag": "0005_agent_audit_scrub",
+      "breakpoints": true
     }
   ]
 }

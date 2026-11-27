@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { parseCommand, type CommandContext, type DraftRef } from "@/agent/commands";
 import type { ChatResult } from "@/agent/llm";
 import { composeInboundText, mediaToText, processMedia, storableMedia, type MediaDeps, type ProcessedMedia } from "@/agent/media";
-import { cleanReply, stripReasoning } from "@/agent/text";
+import { cleanReply, sliceWhole, stripReasoning } from "@/agent/text";
 
 /**
  * Pure regressions for eb6fdd7: attachment text cut without broken markup,
@@ -130,6 +130,39 @@ describe("composeInboundText", () => {
     expect(out).not.toContain("<");
   });
 
+  it("keeps the owner's own '<' (and everything after it) when the cut lands later in their text", () => {
+    const longOwner = `Acme wants a valuation <$40M; Leo thinks it's fair. ${"Priya wants the deck; Leo is in for 100k. ".repeat(20)}`.trim();
+    const out = composeInboundText(longOwner, [contact("Tom Becker; email tom@beckerfo.com")], 300);
+    expect(out.length).toBeLessThanOrEqual(300);
+    expect(out.length).toBeGreaterThan(250);
+    expect(out).toContain("<$40M; Leo thinks it's fair. Priya wants the deck");
+    expect(longOwner.startsWith(out.slice(0, -1))).toBe(true);
+    expect(out.endsWith("…")).toBe(true);
+  });
+
+  it("keeps a voice note after owner text with a '<' when the cut lands in the transcript", () => {
+    const owner = "Term sheet: valuation <$40M, 2x liquidation pref";
+    const voice: ProcessedMedia = { kind: "audio", contentType: "audio/x-caf", derivedText: `Note to self: ${"follow up with Leo about the Acme pro rata. ".repeat(10)}` };
+    const out = composeInboundText(owner, [voice], 200);
+    expect(out.length).toBeLessThanOrEqual(200);
+    expect(out.startsWith(`${owner}\n[Voice note] Note to self: follow up with Leo`)).toBe(true);
+    expect(out.endsWith("…")).toBe(true);
+  });
+
+  it("a '<' in an unclosed owner text is kept, and a partial tag after it is still dropped", () => {
+    const owner = "Raise <$5M from Halcyon?";
+    const media = [image("A business card: Tom Becker, Partner, Becker FO. ".repeat(10))];
+    const full = uncut(owner, media);
+    const tagAt = full.indexOf("<attachment");
+    for (let k = 1; k < '<attachment type="image">'.length; k++) {
+      const out = composeInboundText(owner, media, keeping(tagAt + k));
+      expect(out, `cut ${k} chars into the tag`).toBe(`${owner}…`);
+    }
+    // Cut right inside the owner's text, just after the "<".
+    const at = owner.indexOf("<") + 2;
+    expect(composeInboundText(owner, media, keeping(at))).toBe(`${owner.slice(0, at)}…`);
+  });
+
   it("cuts an unreadable-attachment note like plain text", () => {
     const failed: ProcessedMedia = { kind: "image", contentType: "image/png", error: `download failed: HTTP 410 ${"x".repeat(200)}` };
     const out = composeInboundText(OWNER, [failed], 120);
@@ -176,6 +209,17 @@ describe("cleanReply", () => {
     ]) {
       expect(cleanReply(s)).toBe(s);
     }
+  });
+});
+
+describe("sliceWhole", () => {
+  it("cuts by UTF-16 units but never through a surrogate pair", () => {
+    expect(sliceWhole("ab😀cd", 3)).toBe("ab");
+    expect(sliceWhole("ab😀cd", 4)).toBe("ab😀");
+    expect(sliceWhole("ab😀cd", 2)).toBe("ab");
+    expect(sliceWhole("abc", 10)).toBe("abc");
+    expect(sliceWhole("😀", 1)).toBe("");
+    expect(sliceWhole("abc", 0)).toBe("");
   });
 });
 
@@ -268,9 +312,9 @@ describe("processMedia image descriptions", () => {
 const leo: DraftRef = { id: "d-leo", body: "Subject: Acme\nHey Leo, want to co-invest in Acme's seed? Term sheet attached." };
 const sam: DraftRef = { id: "d-sam", body: "Sam, congrats on the launch! Coffee next week?" };
 /** Sam's draft is newer, but the agent's latest delivered message was Leo's. */
-const leoShownSamNewer: CommandContext = { drafts: [sam, leo], shownDraft: leo, lastOutboundAsked: false };
-const twoWaiting: CommandContext = { drafts: [sam, leo], shownDraft: null, lastOutboundAsked: false };
-const idle: CommandContext = { drafts: [], shownDraft: null, lastOutboundAsked: false };
+const leoShownSamNewer: CommandContext = { drafts: [sam, leo], shownDraft: leo, lastOutboundAsked: false, recentOutbound: [leo.body, sam.body] };
+const twoWaiting: CommandContext = { drafts: [sam, leo], shownDraft: null, lastOutboundAsked: false, recentOutbound: ["Anytime.", leo.body, sam.body] };
+const idle: CommandContext = { drafts: [], shownDraft: null, lastOutboundAsked: false, recentOutbound: [] };
 
 describe("parseCommand edge cases", () => {
   it("an un-tapped heart is a reaction, even on the draft just shown", () => {
@@ -280,19 +324,22 @@ describe("parseCommand edge cases", () => {
     expect(parseCommand("Removed a thumbs up from “Hey Leo, want to co-invest”", leoShownSamNewer)).toEqual({ kind: "reaction" });
   });
 
-  it("a tapback quoting the middle of a draft is a reaction, not a resolution", () => {
-    expect(parseCommand("Liked “want to co-invest in Acme's seed?”", twoWaiting)).toEqual({ kind: "reaction" });
-    expect(parseCommand("Loved “congrats on the launch! Coffee next week?”", twoWaiting)).toEqual({ kind: "reaction" });
-    expect(parseCommand("Disliked “Coffee next week?”", twoWaiting)).toEqual({ kind: "reaction" });
-    expect(parseCommand("Reacted 👍 to “Term sheet attached.”", leoShownSamNewer)).toEqual({ kind: "reaction" });
+  it("a quote from the middle of a draft (no real tapback quotes one) resolves nothing and goes to the model", () => {
+    expect(parseCommand("Liked “want to co-invest in Acme's seed?”", twoWaiting)).toBeNull();
+    expect(parseCommand("Loved “congrats on the launch! Coffee next week?”", twoWaiting)).toBeNull();
+    expect(parseCommand("Disliked “Coffee next week?”", twoWaiting)).toBeNull();
+    expect(parseCommand("Reacted 👍 to “Term sheet attached.”", leoShownSamNewer)).toBeNull();
     // Spanning the subject line into the body, but not from the start of either line.
-    expect(parseCommand("Liked “Acme Hey Leo, want to co-invest”", twoWaiting)).toEqual({ kind: "reaction" });
+    expect(parseCommand("Liked “Acme Hey Leo, want to co-invest”", twoWaiting)).toBeNull();
     // The start of the second line still counts.
     expect(parseCommand("Liked “Hey Leo, want to co-invest in Acme's…”", twoWaiting)).toEqual({ kind: "approve", draftId: "d-leo" });
   });
 
   it("a tapback whose quote is too short, or a neutral tapback on a draft, resolves nothing", () => {
-    expect(parseCommand("Liked “Sam,”", twoWaiting)).toEqual({ kind: "reaction" });
+    // Too short to identify a message as a prefix: the model reads it.
+    expect(parseCommand("Liked “Sam,”", twoWaiting)).toBeNull();
+    // A whole short message the agent sent is still a reaction.
+    expect(parseCommand("Liked “Anytime.”", twoWaiting)).toEqual({ kind: "reaction" });
     expect(parseCommand("Emphasized “Sam, congrats on the launch!”", twoWaiting)).toEqual({ kind: "reaction" });
     expect(parseCommand("Questioned “Hey Leo, want to co-invest”", twoWaiting)).toEqual({ kind: "reaction" });
     expect(parseCommand("Reacted 😂 to “Sam, congrats on the launch!”", twoWaiting)).toEqual({ kind: "reaction" });

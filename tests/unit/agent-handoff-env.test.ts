@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { drainHandOffFromEnv } from "@/agent/runtime";
+import { defaultAgentDeps, drainHandOffFromEnv } from "@/agent/runtime";
+import type { ChannelAdapter } from "@/channels/types";
 
 /**
  * The HTTP hand-off to this app's drain route: which base URL it trusts, what
@@ -49,6 +50,27 @@ describe("drainHandOffFromEnv: when there is no hand-off", () => {
     // A bypass secret alone names no host.
     expect(drainHandOffFromEnv(env({ CRON_SECRET: SECRET, VERCEL_AUTOMATION_BYPASS_SECRET: BYPASS }))).toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("a malformed base URL means no hand-off (logged once), never a throw that would break every webhook", () => {
+    const fetchMock = stubFetch();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    // No scheme, a non-http scheme, garbage.
+    for (const APP_URL of ["rmos.example.com", "ftp://rmos.example.com", "http://", "https://exa mple.com"]) {
+      errors.mockClear();
+      expect(() => drainHandOffFromEnv(env({ CRON_SECRET: SECRET, APP_URL })), APP_URL).not.toThrow();
+      expect(drainHandOffFromEnv(env({ CRON_SECRET: SECRET, APP_URL })), APP_URL).toBeUndefined();
+      expect(errors, APP_URL).toHaveBeenCalledOnce();
+      expect(String(errors.mock.calls[0]?.join(" ")), APP_URL).toContain("APP_URL");
+    }
+    expect(drainHandOffFromEnv(env({ CRON_SECRET: SECRET, VERCEL_PROJECT_PRODUCTION_URL: "rmos .vercel.app" }))).toBeUndefined();
+    // The webhook, tick and drain routes all build their deps this way.
+    vi.stubEnv("CRON_SECRET", SECRET);
+    vi.stubEnv("APP_URL", "rmos.example.com");
+    const deps = defaultAgentDeps({ name: "test" } as ChannelAdapter);
+    expect(deps.handOff).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 
   it("never uses a bare per-deployment VERCEL_URL without the protection bypass secret", () => {

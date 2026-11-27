@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { parseCommand, type CommandContext, type DraftRef } from "@/agent/commands";
 import type { ChatResult } from "@/agent/llm";
 import { composeInboundText, mediaToText, processMedia, storableMedia, type MediaDeps, type ProcessedMedia } from "@/agent/media";
-import { cleanReply, stripReasoning } from "@/agent/text";
+import { cleanReply, sliceWhole, stripReasoning } from "@/agent/text";
 
 /**
  * Pure regressions for eb6fdd7: attachment text cut without broken markup,
@@ -209,6 +209,17 @@ describe("cleanReply", () => {
     ]) {
       expect(cleanReply(s)).toBe(s);
     }
+  });
+});
+
+describe("sliceWhole", () => {
+  it("cuts by UTF-16 units but never through a surrogate pair", () => {
+    expect(sliceWhole("ab😀cd", 3)).toBe("ab");
+    expect(sliceWhole("ab😀cd", 4)).toBe("ab😀");
+    expect(sliceWhole("ab😀cd", 2)).toBe("ab");
+    expect(sliceWhole("abc", 10)).toBe("abc");
+    expect(sliceWhole("😀", 1)).toBe("");
+    expect(sliceWhole("abc", 0)).toBe("");
   });
 });
 

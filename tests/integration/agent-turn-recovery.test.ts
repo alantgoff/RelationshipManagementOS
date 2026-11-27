@@ -210,6 +210,34 @@ describe("owner text per turn is capped at MAX_TURN_INPUT_CHARS", () => {
     expect(await row(rb.messageId)).toEqual({ processed: true, error: null });
   });
 
+  it("counts the newline that joins queued messages, so a run exactly at the cap is split, not cut", async () => {
+    const a = `First batch. ${filler(12_000 - 13)}`;
+    const b = `Second batch. ${filler(12_000 - 14 - 5)} TAIL`;
+    expect(a.length + b.length).toBe(MAX_TURN_INPUT_CHARS);
+    const { line, model, deps } = await setup([say("Read the first batch."), say("Read the second batch."), say("Owner sent two batches of notes.")]);
+    const ra = accepted(await receiveInbound(deps, inbound(a)));
+    const rb = accepted(await receiveInbound(deps, inbound(b)));
+    await ra.work();
+    await rb.work();
+
+    const turnRequests = model.requests.filter((q) => q.tools?.length);
+    for (const req of turnRequests) expect(lastText(req)).not.toContain("The rest of this message was cut");
+    expect(turnRequests).toHaveLength(2);
+    expect(lastText(turnRequests[0]).endsWith(`\n\n${a}`)).toBe(true);
+    expect(lastText(turnRequests[1]).endsWith(`\n\n${b}`)).toBe(true);
+    expect(line.texts()).toEqual(["Read the first batch.", "Read the second batch."]);
+  });
+
+  it("never cuts a long message through an emoji (half a surrogate pair)", async () => {
+    const body = `${"x".repeat(MAX_TURN_INPUT_CHARS - 1)}😀 and more after the cut`;
+    expect(body.charCodeAt(MAX_TURN_INPUT_CHARS - 1)).toBeGreaterThanOrEqual(0xd800); // the cut lands mid-emoji
+    const { model, deps } = await setup([say("I read the first part.")]);
+    await text(deps, body);
+    const last = lastText(model.requests[0]);
+    expect(last).toContain(`${"x".repeat(100)}\n…(The rest of this message was cut`);
+    expect(last).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+  });
+
   it("cuts one 60k-character message with a note, keeping the prompt under the limit", async () => {
     const head = "Notes from the LP offsite. ";
     const body = `${head}${filler(60_000 - head.length - 12)} TAIL-MARKER`;

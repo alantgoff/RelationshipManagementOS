@@ -48,6 +48,12 @@ export function splitMessage(text: string, maxChars = 1200, maxParts = 3): strin
   return parts.filter(Boolean);
 }
 
+/** The first `max` UTF-16 units of `text`, one fewer where the cut would split a surrogate pair (half an emoji). */
+export function sliceWhole(text: string, max: number): string {
+  const end = max > 0 && max < text.length && /[\uD800-\uDBFF]/.test(text[max - 1]) ? max - 1 : max;
+  return text.slice(0, end);
+}
+
 /** Escape text placed inside an XML-ish delimiter so it can't close or forge tags. */
 export function escapeTagText(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

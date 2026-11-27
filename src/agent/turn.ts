@@ -7,7 +7,7 @@ import { assembleContext, estimateTokens, HISTORY_KEEP, HISTORY_MAX, messageToke
 import type { ChatMessage, ChatResult } from "./llm";
 import type { AgentDeps } from "./runtime";
 import { conversationSince, countConversationSince, getAgentPrefs, insertOutbound, NOT_DELIVERED, oldestQueuedInbound, type StoredMessage } from "./store";
-import { cleanReply, splitMessage, stripReasoning } from "./text";
+import { cleanReply, sliceWhole, splitMessage, stripReasoning } from "./text";
 import { toolSpecs } from "./tool-specs";
 import { executeToolCall, type ToolContext } from "./tools";
 
@@ -150,7 +150,7 @@ function fitToolText(text: string, roomTokens: number): string {
 function turnInput(messages: StoredMessage[]): string {
   const text = messages.map((m) => m.body).join("\n");
   if (text.length <= MAX_TURN_INPUT_CHARS) return text;
-  return `${text.slice(0, MAX_TURN_INPUT_CHARS)}\n…(The rest of this message was cut: too long to read in one go. Say what you could read, and ask the owner to send the rest in parts.)`;
+  return `${sliceWhole(text, MAX_TURN_INPUT_CHARS)}\n…(The rest of this message was cut: too long to read in one go. Say what you could read, and ask the owner to send the rest in parts.)`;
 }
 
 export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnResult> {
@@ -241,10 +241,13 @@ export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnRe
         // A tool call written as text, or sent while tools were off, did not run: never pass its preamble off as done.
         if (/<tool_call>/i.test(raw) || structured.length > 0) {
           if (final || markupRetried) break;
-          markupRetried = true;
           const wrote: ChatMessage = { role: "assistant", content: raw };
+          const retryTokens = messageTokens(wrote) + messageTokens(TOOL_TEXT_NOTE);
+          // The retry sends the text back: only if that prompt (with a final note) stays under the limit.
+          if (tokens + retryTokens + NOTE_TOKENS > LOOP_TOKEN_LIMIT) break;
+          markupRetried = true;
           messages.push(wrote, TOOL_TEXT_NOTE);
-          tokens += messageTokens(wrote) + messageTokens(TOOL_TEXT_NOTE);
+          tokens += retryTokens;
           continue;
         }
         reply = cleanReply(raw);

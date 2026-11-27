@@ -280,10 +280,10 @@ async function processNext(deps: AgentDeps, userId: string, to: string, ready: S
   const run = [first];
   let chars = first.body.length;
   for (const m of ready.slice(1)) {
-    // Keep one turn's input bounded; the rest is answered next.
-    if (chars + m.body.length > MAX_TURN_INPUT_CHARS || (await commandFor(userId, m))) break;
+    // Keep one turn's input bounded, counting the newline turnInput joins them with; the rest is answered next.
+    if (chars + 1 + m.body.length > MAX_TURN_INPUT_CHARS || (await commandFor(userId, m))) break;
     run.push(m);
-    chars += m.body.length;
+    chars += 1 + m.body.length;
   }
   const ids = run.map((m) => m.id);
   ids.forEach((id) => attempted.add(id));

@@ -250,7 +250,8 @@ async function draftMessageTool(a: Args<"draft_message">, ctx: ToolContext): Pro
   return {
     ok: true,
     text: `Draft saved [${shortId(row.id)}] for ${p.fullName} (${a.channel}). It is shown to the owner verbatim right after your reply, so don't repeat it; just say what it does and ask them to reply 👍 once they've sent it.${emailNote}`,
-    summary: `Drafted a ${a.channel} message to ${p.fullName}: ${a.intent}`,
+    // The summary is plaintext like the audit input: a long intent may hold the message's substance.
+    summary: `Drafted a ${a.channel} message to ${p.fullName}${a.intent.length <= AUDIT_TEXT_MAX ? `: ${a.intent}` : ""}`,
     undo: { kind: "discard_draft", id: row.id },
     draftId: row.id,
   };
@@ -288,6 +289,9 @@ const IMPLEMENTATIONS: { [N in ToolName]: (a: Args<N>, ctx: ToolContext) => Prom
 /** Read-only tools are not recorded as undoable actions but still appear in `why`. */
 export const READ_ONLY_TOOLS: ReadonlySet<ToolName> = new Set(["find_people", "get_person", "whats_due", "recall"]);
 
+/** Longest free text (a draft's intent) kept in plaintext audit rows: the input and the summary. */
+const AUDIT_TEXT_MAX = 80;
+
 /** An id, enum or number: safe to keep in the audit copy of any call. */
 const isSafeScalar = (v: unknown) =>
   v === null || typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && v.length <= 40 && !/\s/.test(v));
@@ -304,7 +308,7 @@ function auditInput(name: string, args: Record<string, unknown> | null, valid: b
   if (valid && name !== "draft_message") return args;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(args)) {
-    const keep = valid ? key !== "body" && (isSafeScalar(value) || (typeof value === "string" && value.length <= 80)) : isSafeScalar(value);
+    const keep = valid ? key !== "body" && (isSafeScalar(value) || (typeof value === "string" && value.length <= AUDIT_TEXT_MAX)) : isSafeScalar(value);
     if (keep) out[key] = value;
     else out[key] = typeof value === "string" ? `[${value.length} characters, not stored]` : "[not stored]";
   }

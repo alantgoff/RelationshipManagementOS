@@ -107,4 +107,35 @@ test.describe("guided ramp", () => {
     await page.goto("/");
     await expect(page.getByTestId("progress-card")).toContainText("Level 1 of 6");
   });
+
+  test("GR-5: a promise and a reminder the agent saved before level 2 show, read-only", async ({ page }) => {
+    await setRamp({ level: 1, levelSeen: 1, showAll: false });
+    await addPerson(page, uniq("Agent saved"));
+    const personId = page.url().split("/").pop()!;
+    await logInteraction(page, { summary: "Coffee" });
+    const promise = uniq("Send the memo");
+    const reason = uniq("Ask about the fund");
+    const sql = db();
+    try {
+      await sql`insert into follow_ups (user_id, interaction_id, description, due_at)
+        select user_id, id, ${promise}, now() - interval '2 days' from interactions where person_id = ${personId}`;
+      await sql`insert into reminders (user_id, person_id, reason, due_at) values (${E2E_USER}, ${personId}, ${reason}, now() + interval '3 days')`;
+    } finally {
+      await sql.end();
+    }
+    await page.reload();
+
+    const timeline = page.getByTestId("timeline");
+    await expect(timeline).toContainText(promise);
+    await expect(timeline.getByRole("checkbox")).toHaveCount(0);
+    const open = page.getByRole("region", { name: /Open follow-ups/ });
+    await expect(open).toContainText(promise);
+    await expect(open.getByRole("checkbox")).toHaveCount(0);
+    const reminders = page.getByRole("region", { name: /Reminders/ });
+    await expect(reminders).toContainText(reason);
+    await expect(reminders.getByRole("button")).toHaveCount(0);
+    const card = page.getByTestId("next-step");
+    await expect(card.getByTestId("next-step-title")).toContainText(promise);
+    await expect(card.getByRole("button", { name: "Mark done" })).toHaveCount(0);
+  });
 });

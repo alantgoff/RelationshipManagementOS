@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { LpStage } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
 import { LogInteractionDialog } from "./LogInteractionDialog";
@@ -17,10 +18,20 @@ interface Props {
   steps: NextStep[];
   features: FeatureFlags;
   people: { id: string; fullName: string }[];
+  /**
+   * The person's LP stage as this page loaded it. "Move to <stage>" moves them
+   * only from this stage, so a stale tap changes nothing; without it the
+   * button is not offered.
+   */
+  currentStage?: LpStage | null;
 }
 
-/** The decision model's answer for one person (spec 0004): the next step, why, one-tap action, and up to two more. */
-export function NextStepCard({ personId, personName, steps, features, people }: Props) {
+/**
+ * The decision model's answer for one person (spec 0004): the next step, why,
+ * one-tap action, and up to two more. Actions follow the guided ramp (spec
+ * 0003): a promise or reminder step shows without its control below its level.
+ */
+export function NextStepCard({ personId, personName, steps, features, people, currentStage }: Props) {
   const [next, ...rest] = steps;
   if (!next) return null;
   const more = rest.filter((s) => s.kind !== "all_good").slice(0, 2);
@@ -35,7 +46,7 @@ export function NextStepCard({ personId, personName, steps, features, people }: 
           </p>
           <p className="text-sm text-muted" data-testid="next-step-why">{next.why}</p>
         </div>
-        <StepAction step={next} personId={personId} personName={personName} features={features} people={people} />
+        <StepAction step={next} personId={personId} personName={personName} features={features} people={people} currentStage={currentStage} />
       </div>
       {more.length > 0 && (
         <ul className="grid gap-1 border-t border-border pt-2 text-sm" aria-label="Also">
@@ -51,29 +62,30 @@ export function NextStepCard({ personId, personName, steps, features, people }: 
   );
 }
 
-function StepAction({ step, personId, personName, features, people }: { step: NextStep } & Omit<Props, "steps">) {
+function StepAction({ step, personId, personName, features, people, currentStage }: { step: NextStep } & Omit<Props, "steps">) {
+  const logTestId = `next-step-log-${personId}`;
   switch (step.kind) {
     case "keep_promise":
     case "promise_soon":
     case "open_promise":
-      return step.followUpId ? <FollowUpDoneButton id={step.followUpId} /> : null;
+      return features.followUps && step.followUpId ? <FollowUpDoneButton id={step.followUpId} /> : null;
     case "reminder":
-      return step.reminderId ? <ReminderControls id={step.reminderId} /> : null;
+      return features.reminders && step.reminderId ? <ReminderControls id={step.reminderId} /> : null;
     case "set_cadence":
       return <Link href={`/people/${personId}/edit`} className="btn">Set it</Link>;
     case "advance_lp":
     case "raise_next":
       return (
         <span className="flex flex-wrap gap-2">
-          <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Log it" className="btn" />
-          {step.nextStage && <AdvanceLpButton personId={personId} stage={step.nextStage} />}
+          <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Log it" className="btn" testId={logTestId} />
+          {step.nextStage && currentStage && <AdvanceLpButton personId={personId} from={currentStage} to={step.nextStage} />}
         </span>
       );
     case "reach_out":
     case "first_contact":
     case "meet_intro":
     case "close_intro_loop":
-      return <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Done? Log it" className="btn" />;
+      return <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Done? Log it" className="btn" testId={logTestId} />;
     default:
       return null;
   }

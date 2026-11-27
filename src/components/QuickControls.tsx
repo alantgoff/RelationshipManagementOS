@@ -5,7 +5,7 @@ import { useState, useTransition } from "react";
 import { DEAL_SOURCE_QUALITIES, LP_STAGES, LP_STAGE_LABELS, type DealSourceQuality, type LpStage } from "@/domain/enums";
 import { toDateInput } from "@/lib/format";
 import { setFollowUpDone } from "@/server/actions/interactions";
-import { archivePerson, restorePerson, setDealSourceQuality, setLpStage } from "@/server/actions/people";
+import { advanceLpStage, archivePerson, restorePerson, setDealSourceQuality, setLpStage } from "@/server/actions/people";
 import { completeReminder, createReminder, snoozeReminder } from "@/server/actions/reminders";
 
 function useAction() {
@@ -19,10 +19,44 @@ function useAction() {
   return { pending, run };
 }
 
-export function FollowUpCheckbox({ id, done, label }: { id: string; done: boolean; label: string }) {
+interface FollowUpCheckboxProps {
+  id: string;
+  /** Whether the promise is kept, as the server last said. */
+  done: boolean;
+  label: string;
+  /**
+   * Show the promise without a control (spec 0003, "controls follow the level;
+   * data always shows"): pass `readOnly={!features.followUps}` wherever a
+   * promise is listed, so one the agent saved before level 2 still appears.
+   */
+  readOnly?: boolean;
+}
+
+/** A promise (follow-up) with a tick box, or read-only with its status below its level. */
+export function FollowUpCheckbox({ readOnly = false, ...props }: FollowUpCheckboxProps) {
+  return readOnly ? <FollowUpStatus done={props.done} label={props.label} /> : <FollowUpToggle {...props} />;
+}
+
+function FollowUpStatus({ done, label }: { done: boolean; label: string }) {
+  return (
+    <span className="flex items-start gap-2 text-sm" data-testid="follow-up-readonly">
+      <span className="mt-0.5 shrink-0 rounded border border-border px-1.5 text-xs text-muted">{done ? "Done" : "Open"}</span>
+      <span className={done ? "line-through text-muted" : ""}>{label}</span>
+    </span>
+  );
+}
+
+function FollowUpToggle({ id, done, label }: Omit<FollowUpCheckboxProps, "readOnly">) {
   const { pending, run } = useAction();
-  // Optimistic: flip immediately, then persist and refresh.
-  const [checked, setChecked] = useState(done);
+  // Optimistic: show the tap at once, until the server's `done` changes (this
+  // tap's refresh, or another control such as the next step's Mark done).
+  const [tapped, setTapped] = useState<boolean | null>(null);
+  const [seenDone, setSeenDone] = useState(done);
+  if (seenDone !== done) {
+    setSeenDone(done);
+    setTapped(null);
+  }
+  const checked = tapped ?? done;
   return (
     <label className="flex items-start gap-2 text-sm">
       <input
@@ -32,7 +66,7 @@ export function FollowUpCheckbox({ id, done, label }: { id: string; done: boolea
         disabled={pending}
         onChange={(e) => {
           const next = e.target.checked;
-          setChecked(next);
+          setTapped(next);
           run(() => setFollowUpDone(id, next));
         }}
         aria-label={`Mark "${label}" ${done ? "open" : "done"}`}
@@ -42,7 +76,16 @@ export function FollowUpCheckbox({ id, done, label }: { id: string; done: boolea
   );
 }
 
-export function ReminderControls({ id }: { id: string }) {
+/**
+ * Done / Snooze for a reminder. `readOnly` renders nothing, for a reminder
+ * listed below its level (pass `readOnly={!features.reminders}`); the row's
+ * own text still shows the reminder (spec 0003).
+ */
+export function ReminderControls({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
+  return readOnly ? null : <ReminderButtons id={id} />;
+}
+
+function ReminderButtons({ id }: { id: string }) {
   const { pending, run } = useAction();
   return (
     <span className="flex gap-1">
@@ -134,12 +177,16 @@ export function FollowUpDoneButton({ id }: { id: string }) {
   );
 }
 
-/** Move an LP to the stage a next step aims for. */
-export function AdvanceLpButton({ personId, stage }: { personId: string; stage: LpStage }) {
+/**
+ * Move an LP from the stage the page showed (`from`) to the stage a next step
+ * aims for (`to`). The server moves them only if they are still at `from`, so
+ * a tap on a stale page changes nothing; the refresh then shows where they are.
+ */
+export function AdvanceLpButton({ personId, from, to }: { personId: string; from: LpStage; to: LpStage }) {
   const { pending, run } = useAction();
   return (
-    <button type="button" className="btn" disabled={pending} onClick={() => run(() => setLpStage(personId, stage))}>
-      Move to {LP_STAGE_LABELS[stage]}
+    <button type="button" className="btn" disabled={pending} onClick={() => run(() => advanceLpStage(personId, from, to))}>
+      Move to {LP_STAGE_LABELS[to]}
     </button>
   );
 }

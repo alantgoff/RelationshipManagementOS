@@ -26,5 +26,57 @@ test.describe("next step with each contact", () => {
     await expect(card.getByTestId("next-step-why")).toHaveText("You promised this; it was due 2 days ago.");
     await card.getByRole("button", { name: "Mark done" }).click();
     await expect(card.getByTestId("next-step-title")).not.toContainText("Send the term sheet notes");
+    // The same promise in the timeline follows, without a reload.
+    await expect(page.getByTestId("timeline").getByRole("checkbox")).toBeChecked();
+  });
+
+  test("a stale Move tap does nothing: an LP committed from another tab stays committed", async ({ page, context }) => {
+    const name = uniq("Stale LP");
+    await createPerson(page, name, ["Prospective LP"]);
+    await logInteraction(page, { summary: "First meeting", date: isoDaysAgo(12) });
+    await page.getByLabel("LP stage").selectOption("first_meeting");
+    const card = page.getByTestId("next-step");
+    await expect(card.getByTestId("next-step-title")).toContainText("Send the deck and offer data room access");
+
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await other.getByLabel("LP stage").selectOption("committed");
+    await expect(other.getByText("Committed LP", { exact: true })).toBeVisible();
+    await other.close();
+
+    await card.getByRole("button", { name: "Move to Data room" }).click();
+    await expect(page.getByLabel("LP stage")).toHaveValue("committed");
+    await page.reload();
+    await expect(page.getByLabel("LP stage")).toHaveValue("committed");
+  });
+
+  test("the card's Log it dialog works alongside the header's (labels are its own)", async ({ page }) => {
+    const name = uniq("Lena LP");
+    await createPerson(page, name, ["Prospective LP"]);
+    await page.getByLabel("LP stage").selectOption("first_meeting");
+    const card = page.getByTestId("next-step");
+    await expect(card.getByTestId("next-step-title")).toContainText("Send the deck and offer data room access");
+    await card.getByRole("button", { name: "Log it", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Summary").fill("Sent the deck");
+    await dialog.getByLabel("Type").selectOption("email");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId("timeline-item").filter({ hasText: "Sent the deck" })).toContainText("Email");
+  });
+});
+
+test.describe("log dialog on a phone", () => {
+  test.use({ viewport: { width: 320, height: 720 } });
+
+  test("a follow-up row gives the promise the full width; its date and remove go below", async ({ page }) => {
+    await createPerson(page, uniq("Narrow"));
+    await page.getByRole("button", { name: "Log interaction" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "+ Add follow-up" }).click();
+    const promise = await dialog.getByLabel("Follow-up 1", { exact: true }).boundingBox();
+    const due = await dialog.getByLabel("Follow-up 1 due date").boundingBox();
+    expect(promise!.width).toBeGreaterThan(200);
+    expect(due!.y).toBeGreaterThan(promise!.y + promise!.height - 1);
   });
 });

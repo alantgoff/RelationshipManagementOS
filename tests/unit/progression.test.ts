@@ -1,10 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { clampLevel, FEATURES, featuresAt, LEVELS, MAX_LEVEL, nextLevel, type ProgressStats } from "@/domain/progression";
 
-const none: ProgressStats = { people: 0, peopleWithCadence: 0, interactions: 0, promises: 0, promisesKept: 0, peopleWithRoles: 0, fundSignals: 0 };
-const lots: ProgressStats = { people: 99, peopleWithCadence: 99, interactions: 99, promises: 99, promisesKept: 99, peopleWithRoles: 99, fundSignals: 99 };
+const none: ProgressStats = {
+  people: 0,
+  peopleWithCadence: 0,
+  peopleContacted: 0,
+  interactions: 0,
+  activeDays: 0,
+  promises: 0,
+  promisesKept: 0,
+  peopleWithRoles: 0,
+  peopleWithDetails: 0,
+  fundSignals: 0,
+};
+const lots: ProgressStats = Object.fromEntries(Object.keys(none).map((k) => [k, 99])) as unknown as ProgressStats;
 
 describe("guided ramp levels", () => {
+  it("never add more than four features at once, and every goal links somewhere", () => {
+    for (const l of LEVELS) expect(l.unlocks.length).toBeLessThanOrEqual(4);
+    for (const g of LEVELS.flatMap((l) => l.goals)) expect(g.href).toMatch(/^\//);
+  });
+
   it("are numbered 1..n, each level after the first has goals, and every feature unlocks exactly once", () => {
     expect(LEVELS.map((l) => l.number)).toEqual(Array.from({ length: MAX_LEVEL }, (_, i) => i + 1));
     expect(LEVELS[0].goals).toEqual([]);
@@ -36,7 +52,7 @@ describe("guided ramp levels", () => {
     expect(start.ready).toBe(false);
     expect(start.goals.every((g) => g.current === 0 && !g.done)).toBe(true);
 
-    const half = nextLevel(1, { ...none, peopleWithCadence: 5, interactions: 1 })!;
+    const half = nextLevel(1, { ...none, peopleWithCadence: 5, peopleContacted: 1 })!;
     expect(half.goals.map((g) => [g.current, g.target, g.done])).toEqual([
       [3, 3, true],
       [1, 3, false],

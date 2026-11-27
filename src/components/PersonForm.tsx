@@ -73,12 +73,10 @@ function toInput(v: PersonFormValues): PersonInput {
 
 /** Plain-language cadences offered before custom days unlock. */
 export const CADENCE_PRESETS: { days: number; label: string }[] = [
-  { days: 7, label: "Every week" },
   { days: 14, label: "Every 2 weeks" },
   { days: 30, label: "Every month" },
+  { days: 60, label: "Every 2 months" },
   { days: 90, label: "Every 3 months" },
-  { days: 180, label: "Every 6 months" },
-  { days: 365, label: "Once a year" },
 ];
 
 type FormFeatures = Pick<FeatureFlags, "details" | "roles" | "customCadence" | "lpPipeline" | "dealSources">;
@@ -174,7 +172,7 @@ export function PersonForm({
         </div>
       ) : (
         <div>
-          <label className="label" htmlFor="cadenceDays">How often do you want to be in touch?</label>
+          <label className="label" htmlFor="cadenceDays">How often would you like to be in touch?</label>
           <select id="cadenceDays" className="input" value={v.cadenceDays} onChange={(e) => set("cadenceDays", e.target.value)}>
             {CADENCE_PRESETS.map((c) => (
               <option key={c.days} value={String(c.days)}>{c.label}</option>
@@ -182,7 +180,7 @@ export function PersonForm({
             {v.cadenceDays && !CADENCE_PRESETS.some((c) => String(c.days) === v.cadenceDays) && (
               <option value={v.cadenceDays}>Every {v.cadenceDays} days</option>
             )}
-            <option value="">No schedule</option>
+            <option value="">No schedule, just keep a record</option>
           </select>
         </div>
       )}

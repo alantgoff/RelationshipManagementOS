@@ -7,7 +7,7 @@ import { logInteraction, setFollowUpDone } from "@/server/actions/interactions";
 import { archivePerson, createPerson, setLpStage } from "@/server/actions/people";
 import { acknowledgeLevel, setShowAllFeatures, unlockNextLevel } from "@/server/actions/progress";
 import { createReminder } from "@/server/actions/reminders";
-import { getProgress, progressStats } from "@/server/queries/progress";
+import { getProgress, progressCardProps, progressStats } from "@/server/queries/progress";
 import { actAs, daysAgo, daysFromNow, resetDb, teardownDb } from "./helpers";
 
 const OWNER = "ramp-user";
@@ -57,10 +57,13 @@ describe("guided ramp (spec 0003)", () => {
     expect(await progressStats(OWNER)).toEqual({
       people: 2,
       peopleWithCadence: 1,
+      peopleContacted: 1,
       interactions: 1,
+      activeDays: 1,
       promises: 2,
       promisesKept: 1,
       peopleWithRoles: 2, // setting Ben's LP stage made him a prospective LP
+      peopleWithDetails: 0,
       fundSignals: 1,
     });
   });
@@ -71,10 +74,11 @@ describe("guided ramp (spec 0003)", () => {
     for (const p of people) await meet(p.id);
 
     let p = await getProgress();
-    expect(p.next).toMatchObject({ ready: true, level: { number: 2, name: "Promises" } });
+    expect(p.next).toMatchObject({ ready: true, level: { number: 2, name: "Keep your word" } });
     expect(await unlockNextLevel()).toBe(2);
     p = await getProgress();
-    expect(p).toMatchObject({ level: 2, justUnlocked: { number: 2, name: "Promises" } });
+    expect(p).toMatchObject({ level: 2, justUnlocked: { number: 2, name: "Keep your word" } });
+    expect(progressCardProps(p)?.recap).toBe("So far: 3 people · 3 conversations · 1 day in touch");
     expect(p.features).toMatchObject({ followUps: true, reminders: true, roles: false });
     // Not ready for level 3 yet: one press can't skip ahead.
     await expect(unlockNextLevel()).rejects.toThrow(/finish the goals/);
@@ -98,6 +102,19 @@ describe("guided ramp (spec 0003)", () => {
     p = await getProgress();
     expect(p.showAll).toBe(false);
     expect(p.features.roles).toBe(false);
+  });
+
+  it("counts distinct days in the owner's timezone, details beyond name and cadence, and a connected phone", async () => {
+    await getDb().insert(userSettings).values({ userId: OWNER, timezone: "America/New_York" });
+    const a = await createPerson({ fullName: "Ana", cadenceDays: 30, roles: [], company: "Acme" });
+    const b = await createPerson({ fullName: "Ben", cadenceDays: 30, roles: [], tags: ["climate"] });
+    await createPerson({ fullName: "Cy", cadenceDays: 30, roles: [] });
+    // 02:00 UTC is still the previous evening in New York: same local day as 23:00 the day before.
+    await logInteraction({ personId: a.id, type: "call", summary: "a", occurredAt: new Date("2026-09-10T02:00:00Z"), notes: "", introducedPersonId: null, followUps: [] });
+    await logInteraction({ personId: b.id, type: "call", summary: "b", occurredAt: new Date("2026-09-09T23:00:00Z"), notes: "", introducedPersonId: null, followUps: [] });
+    await logInteraction({ personId: b.id, type: "call", summary: "c", occurredAt: new Date("2026-09-12T15:00:00Z"), notes: "", introducedPersonId: null, followUps: [] });
+    expect(await progressStats(OWNER)).toMatchObject({ activeDays: 2, peopleContacted: 2, peopleWithDetails: 2 });
+    expect((await getProgress()).phoneConnected).toBe(false);
   });
 
   it("an out-of-range stored level is clamped, and the top level has no next goal", async () => {

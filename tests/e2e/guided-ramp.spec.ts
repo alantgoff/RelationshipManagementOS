@@ -19,13 +19,26 @@ async function setRamp(state: { level: number; levelSeen: number; showAll: boole
   }
 }
 
+/** Connect (or disconnect) a phone for the e2e owner, as the agent spec's binding flow would. */
+async function setPhone(connected: boolean) {
+  const sql = db();
+  try {
+    await sql`delete from channel_bindings where user_id = ${E2E_USER}`;
+    if (connected) {
+      await sql`insert into channel_bindings (user_id, provider, phone, verified_at) values (${E2E_USER}, 'sendblue', '+14155550188', now())`;
+    }
+  } finally {
+    await sql.end();
+  }
+}
+
 /** Add a person through the level-1 form: a name and how often. */
 async function addPerson(page: Page, name: string) {
   await page.goto("/people/new");
   await expect(page.getByLabel("Email")).toHaveCount(0);
   await expect(page.getByRole("checkbox", { name: "Friend" })).toHaveCount(0);
   await page.getByLabel("Full name").fill(name);
-  await page.getByLabel("How often do you want to be in touch?").selectOption({ label: "Every 2 weeks" });
+  await page.getByLabel("How often would you like to be in touch?").selectOption({ label: "Every 2 weeks" });
   await page.getByRole("button", { name: "Create person" }).click();
   await page.waitForURL(/\/people\/[0-9a-f-]{36}$/);
 }
@@ -35,14 +48,15 @@ test.describe.configure({ mode: "serial" });
 test.describe("guided ramp", () => {
   test.afterAll(async () => setRamp({ level: 1, levelSeen: 1, showAll: true }));
 
-  test("level 1 is a few actions; meeting the goals unlocks Promises, one level at a time", async ({ page }) => {
+  test("level 1 is a few actions; meeting the goals unlocks Keep your word, one level at a time", async ({ page }) => {
     await setRamp({ level: 1, levelSeen: 1, showAll: false });
+    await setPhone(false);
     await page.goto("/");
     const nav = page.getByRole("navigation", { name: "Main" });
     await expect(nav.getByRole("link", { name: "Import" })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Settings" })).toHaveCount(0);
     await expect(page.getByRole("navigation", { name: "Filter by role" })).toHaveCount(0);
-    await expect(page.getByTestId("progress-card")).toContainText("Level 1 of 5");
+    await expect(page.getByTestId("progress-card")).toContainText("Level 1 of 6");
 
     // Three people and three touchpoints (earlier tests may already have met the goals; this makes sure).
     for (let i = 0; i < 3; i++) {
@@ -57,14 +71,27 @@ test.describe("guided ramp", () => {
     }
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Unlock Promises" }).click();
+    await page.getByRole("button", { name: "Unlock Keep your word" }).click();
     const news = page.getByTestId("whats-new");
     await expect(news).toContainText("Level 2 unlocked");
-    await expect(news).toContainText("Promises");
+    await expect(news).toContainText("Keep your word");
     await page.getByRole("button", { name: "Got it" }).click();
     await expect(news).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Open follow-ups" })).toBeVisible();
-    await expect(page.getByTestId("progress-card")).toContainText("Level 2 of 5");
+    await expect(page.getByTestId("progress-card")).toContainText("Level 2 of 6");
+  });
+
+  test("with a phone connected, Settings stays reachable at level 1 so the agent can be paused", async ({ page }) => {
+    await setRamp({ level: 1, levelSeen: 1, showAll: false });
+    await setPhone(true);
+    try {
+      await page.goto("/");
+      await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Settings" }).click();
+      await expect(page.getByRole("heading", { name: "Agent", exact: true, level: 2 })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Export" })).toHaveCount(0);
+    } finally {
+      await setPhone(false);
+    }
   });
 
   test("skip ahead shows everything; Settings brings the guided ramp back", async ({ page }) => {
@@ -78,6 +105,6 @@ test.describe("guided ramp", () => {
     await page.getByRole("button", { name: "Back to the guided ramp" }).click();
     await expect(page.getByRole("button", { name: "Show everything now" })).toBeVisible();
     await page.goto("/");
-    await expect(page.getByTestId("progress-card")).toContainText("Level 1 of 5");
+    await expect(page.getByTestId("progress-card")).toContainText("Level 1 of 6");
   });
 });

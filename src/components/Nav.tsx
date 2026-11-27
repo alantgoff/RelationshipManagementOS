@@ -2,13 +2,14 @@ import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
 import type { FeatureFlags } from "@/domain/progression";
 
-/** Navigation grows with the guided ramp: Import and Settings appear once unlocked. */
-export function Nav({ clerkEnabled, features }: { clerkEnabled: boolean; features: FeatureFlags | null }) {
+/** Navigation grows with the guided ramp: Import and Settings appear once unlocked (spec 0003). */
+export function Nav({ clerkEnabled, features, settingsAlways = false }: { clerkEnabled: boolean; features: FeatureFlags | null; settingsAlways?: boolean }) {
   const links = [
     { href: "/", label: "This week" },
     { href: "/people", label: "People" },
     ...(features?.import ? [{ href: "/import", label: "Import" }] : []),
-    ...(features?.settings || features?.agent ? [{ href: "/settings", label: "Settings" }] : []),
+    // With a phone connected, Settings stays reachable at any level, so Pause and Disconnect do too.
+    ...(features?.settings || features?.agent || settingsAlways ? [{ href: "/settings", label: "Settings" }] : []),
   ];
   return (
     <header className="border-b border-border bg-card">

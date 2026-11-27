@@ -5,7 +5,7 @@ import { LogInteractionDialog } from "@/components/LogInteractionDialog";
 import { NextStepCard } from "@/components/NextStepCard";
 import { ArchiveButton, DealQualitySelect, FollowUpCheckbox, LpStageSelect, ReminderControls, ReminderForm } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
-import { INTERACTION_TYPE_LABELS } from "@/domain/enums";
+import { INTERACTION_TYPE_LABELS, LP_STAGE_LABELS } from "@/domain/enums";
 import { daysAgo, formatDate, relativeDue } from "@/lib/format";
 import { listPeopleForPicker } from "@/server/queries/people";
 import { getPerson } from "@/server/queries/person";
@@ -23,10 +23,11 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
   const isDealSource = f.dealSources && p.roles.includes("deal_source");
   const openFollowUps = p.timeline.flatMap((i) => i.followUps.filter((fu) => !fu.completedAt));
   const openReminders = p.reminders.filter((r) => !r.completedAt);
-  // Sections follow the guided ramp (spec 0003); promises on a logged touchpoint still show in the timeline.
-  const showFollowUps = f.followUps;
-  const showReminders = f.reminders;
-  const hasContact = f.details && Boolean(p.email || p.phone || p.howWeMet);
+  // Controls follow the guided ramp; data always shows, read-only (spec 0003).
+  const showFollowUps = f.followUps || openFollowUps.length > 0;
+  const showReminders = f.reminders || openReminders.length > 0;
+  const showIntros = f.intros || p.introsGiven > 0 || p.introsReceived > 0;
+  const hasContact = Boolean(p.email || p.phone || p.howWeMet);
 
   return (
     <div className="grid gap-6">
@@ -39,7 +40,8 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
               <HealthBadge health={p.health} />
               <span className="text-xs text-muted">last contact {daysAgo(p.lastInteractionAt)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : " · no cadence"}</span>
             </div>
-            {f.roles && <div className="mt-2"><RoleChips roles={p.roles} tags={f.details ? p.tags : []} /></div>}
+            {(p.roles.length > 0 || p.tags.length > 0) && <div className="mt-2"><RoleChips roles={p.roles} tags={p.tags} /></div>}
+            {!isLp && p.lpStage && <p className="mt-2 text-xs text-muted" data-testid="lp-stage-readonly">LP stage: {LP_STAGE_LABELS[p.lpStage]}</p>}
           </div>
           <div className="flex flex-wrap gap-2">
             <LogInteractionDialog personId={p.id} personName={p.fullName} people={picker} features={f} className="btn btn-primary" />
@@ -53,16 +55,16 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
             {isDealSource && <DealQualitySelect personId={p.id} value={p.dealSourceQuality} />}
           </div>
         )}
-        {(hasContact || f.intros || (f.lpPipeline && p.lpCommitmentUsd != null)) && (
+        {(hasContact || showIntros || p.lpCommitmentUsd != null) && (
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-          {f.details && p.email && <><dt className="text-muted">Email</dt><dd className="truncate"><a className="hover:underline" href={`mailto:${p.email}`}>{p.email}</a></dd></>}
-          {f.details && p.phone && <><dt className="text-muted">Phone</dt><dd>{p.phone}</dd></>}
-          {f.details && p.howWeMet && <><dt className="text-muted">How we met</dt><dd>{p.howWeMet}</dd></>}
-          {f.lpPipeline && p.lpCommitmentUsd != null && <><dt className="text-muted">Commitment</dt><dd>${p.lpCommitmentUsd.toLocaleString("en-US")}</dd></>}
-          {f.intros && <><dt className="text-muted">Intros</dt><dd data-testid="intros">{p.introsGiven} given · {p.introsReceived} received</dd></>}
+          {p.email && <><dt className="text-muted">Email</dt><dd className="truncate"><a className="hover:underline" href={`mailto:${p.email}`}>{p.email}</a></dd></>}
+          {p.phone && <><dt className="text-muted">Phone</dt><dd>{p.phone}</dd></>}
+          {p.howWeMet && <><dt className="text-muted">How we met</dt><dd>{p.howWeMet}</dd></>}
+          {p.lpCommitmentUsd != null && <><dt className="text-muted">Commitment</dt><dd>${p.lpCommitmentUsd.toLocaleString("en-US")}</dd></>}
+          {showIntros && <><dt className="text-muted">Intros</dt><dd data-testid="intros">{p.introsGiven} given · {p.introsReceived} received</dd></>}
         </dl>
         )}
-        {f.details && p.notes && <p className="whitespace-pre-wrap text-sm border-t border-border pt-3">{p.notes}</p>}
+        {p.notes && <p className="whitespace-pre-wrap text-sm border-t border-border pt-3">{p.notes}</p>}
       </header>
 
       <NextStepCard personId={p.id} personName={p.fullName} steps={steps} features={f} people={picker} />

@@ -143,3 +143,25 @@ export function AdvanceLpButton({ personId, stage }: { personId: string; stage: 
     </button>
   );
 }
+
+/** A quiet way out on day one (spec 0003): archive someone added by mistake; their page can restore them. */
+export function StopTrackingLink({ personId, name }: { personId: string; name: string }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  return (
+    <button
+      type="button"
+      className="text-sm text-muted underline hover:text-foreground"
+      disabled={pending}
+      onClick={() =>
+        start(async () => {
+          await archivePerson(personId);
+          router.push(`/people/${personId}`);
+          router.refresh();
+        })
+      }
+    >
+      Stop tracking {name}
+    </button>
+  );
+}

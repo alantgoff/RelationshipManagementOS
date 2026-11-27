@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { ClerkProvider } from "@clerk/nextjs";
 import { Nav } from "@/components/Nav";
-import type { FeatureFlags } from "@/domain/progression";
+import { RampFooter } from "@/components/RampFooter";
 import { clerkEnabled, currentUserId } from "@/server/auth";
-import { getProgressFor } from "@/server/queries/progress";
+import { getProgressFor, type Progress } from "@/server/queries/progress";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -12,11 +12,11 @@ export const metadata: Metadata = {
   description: "Keep the right people warm.",
 };
 
-/** The signed-in owner's unlocked features, for the nav; null when signed out or unavailable. */
-async function navFeatures(): Promise<FeatureFlags | null> {
+/** The signed-in owner's progress, for the nav and footer; null when signed out or unavailable. */
+async function chromeProgress(): Promise<Progress | null> {
   try {
     const userId = await currentUserId();
-    return userId ? (await getProgressFor(userId)).features : null;
+    return userId ? await getProgressFor(userId) : null;
   } catch (err) {
     console.error("[nav] progress unavailable", err);
     return null;
@@ -24,12 +24,14 @@ async function navFeatures(): Promise<FeatureFlags | null> {
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  const features = await navFeatures();
+  const progress = await chromeProgress();
+  const guided = progress && !progress.showAll && progress.level < progress.maxLevel;
   const body = (
     <html lang="en">
       <body className="min-h-screen antialiased">
-        <Nav clerkEnabled={clerkEnabled} features={features} />
+        <Nav clerkEnabled={clerkEnabled} features={progress?.features ?? null} settingsAlways={progress?.phoneConnected ?? false} />
         <main className="mx-auto w-full max-w-5xl px-4 py-6">{children}</main>
+        {guided && <RampFooter level={progress.level} maxLevel={progress.maxLevel} levelName={progress.current.name} />}
       </body>
     </html>
   );

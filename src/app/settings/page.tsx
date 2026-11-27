@@ -27,7 +27,7 @@ export default async function SettingsPage() {
           />
         </div>
       )}
-      {f.agent && (
+      {(f.agent || progress.phoneConnected) && (
         <section className="card grid gap-3" aria-labelledby="agent">
           <h2 id="agent" className="text-sm font-semibold">Agent</h2>
           <AgentSettings

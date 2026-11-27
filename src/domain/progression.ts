@@ -46,14 +46,20 @@ export interface ProgressStats {
   people: number;
   /** People not archived with a cadence. */
   peopleWithCadence: number;
-  /** Interactions logged. */
+  /** People not archived with at least one logged conversation. */
+  peopleContacted: number;
+  /** Conversations logged (by hand or by the agent). */
   interactions: number;
+  /** Distinct days with a logged conversation, in the owner's timezone (earlier dates count). */
+  activeDays: number;
   /** Follow-ups plus reminders created. */
   promises: number;
   /** Follow-ups plus reminders completed. */
   promisesKept: number;
   /** People not archived with at least one role. */
   peopleWithRoles: number;
+  /** People not archived with any detail beyond name and cadence (company, contact info, notes, tags…). */
+  peopleWithDetails: number;
   /** People with an LP stage, a deal-source quality, or an intro logged. */
   fundSignals: number;
 }
@@ -62,6 +68,8 @@ export interface Goal {
   label: string;
   stat: keyof ProgressStats;
   target: number;
+  /** Where to go to work on it. */
+  href: string;
 }
 
 export interface Level {
@@ -77,72 +85,97 @@ export interface Level {
   goals: Goal[];
 }
 
+/**
+ * Six small steps, one habit each (spec 0003). No level adds more than four
+ * features; every goal uses only tools already unlocked, and counts what the
+ * owner has really done, so a week of normal use gets through the ramp.
+ */
 export const LEVELS: Level[] = [
   {
     number: 1,
-    name: "Getting started",
-    tagline: "Add the people who matter and log when you talk.",
+    name: "Stay in touch",
+    tagline: "Add the people who matter, and log it when you talk.",
     unlocks: [],
     whatsNew: [],
     goals: [],
   },
   {
     number: 2,
-    name: "Promises",
-    tagline: "Never drop a promise: note what you owe people and get reminded.",
+    name: "Keep your word",
+    tagline: "Write down what you promised, and tick it off when it's done.",
     unlocks: ["followUps", "reminders"],
     whatsNew: [
-      "When you log a touchpoint, add what you promised (\"send the deck\") and when.",
-      "Set a reminder on anyone's page.",
-      "Both show up on Today until you tick them off.",
+      "When you log a conversation, add anything you promised and by when, like \"send the deck Friday\".",
+      "Set a reminder on anyone's page, like a birthday or a fund close.",
+      "Both wait on This week until you tick them off.",
     ],
     goals: [
-      { label: "Add 3 people you want to keep close", stat: "peopleWithCadence", target: 3 },
-      { label: "Log 3 touchpoints", stat: "interactions", target: 3 },
+      { label: "Add 3 people with a schedule", stat: "peopleWithCadence", target: 3, href: "/people/new" },
+      { label: "Log a conversation with 3 of them (earlier dates are fine)", stat: "peopleContacted", target: 3, href: "/people" },
     ],
   },
   {
     number: 3,
-    name: "Know who's who",
-    tagline: "Roles, details and search, for a network that's growing.",
-    unlocks: ["roles", "details", "richLogging", "peopleFilters", "archive", "customCadence", "import", "settings"],
+    name: "Who's who",
+    tagline: "Say who each person is to you: friend, founder, prospective LP.",
+    unlocks: ["roles", "customCadence", "archive"],
     whatsNew: [
-      "Give people roles (friend, founder, prospective LP…) and filter Today by role.",
-      "Add contact details, notes and tags; pick any cadence in days.",
-      "Search and sort People, archive anyone you no longer track, and import a CSV.",
+      "Say who someone is to you (friend, founder, prospective LP…) and they get a suggested schedule, or set exact days.",
+      "Filter This week by role to see your raise on its own.",
+      "Archive anyone you've stopped tracking from their page.",
     ],
     goals: [
-      { label: "Note 1 promise or reminder", stat: "promises", target: 1 },
-      { label: "Log 6 touchpoints", stat: "interactions", target: 6 },
+      { label: "Write down 2 promises or reminders", stat: "promises", target: 2, href: "/people" },
+      { label: "Tick 1 off", stat: "promisesKept", target: 1, href: "/" },
+      { label: "Conversations on 2 different days (earlier dates count)", stat: "activeDays", target: 2, href: "/people" },
     ],
   },
   {
     number: 4,
-    name: "Your fund",
-    tagline: "Track LPs through the raise, rate deal sources, count intros.",
-    unlocks: ["lpPipeline", "dealSources", "intros"],
+    name: "Know them",
+    tagline: "Jot down the details that make the next conversation better.",
+    unlocks: ["details", "richLogging", "peopleFilters"],
     whatsNew: [
-      "Prospective LPs get a stage and a commitment; People has an LP board.",
-      "Deal sources get a quality rating.",
-      "Log intros: who introduced whom, counted on both people.",
+      "Company, title, email, phone, notes and labels now live on each person.",
+      "Any conversation can carry notes, and there are more ways to log one.",
+      "People has search, filters and sort, so you can find anyone by what you wrote down.",
     ],
     goals: [
-      { label: "Give 3 people a role", stat: "peopleWithRoles", target: 3 },
-      { label: "Keep track of 8 people", stat: "people", target: 8 },
+      { label: "Say who 3 people are to you", stat: "peopleWithRoles", target: 3, href: "/people" },
+      { label: "Keep track of 8 people", stat: "people", target: 8, href: "/people/new" },
+      { label: "Conversations on 3 different days", stat: "activeDays", target: 3, href: "/people" },
     ],
   },
   {
     number: 5,
-    name: "Your assistant",
-    tagline: "Text it instead of clicking: an iMessage agent that keeps up with you.",
-    unlocks: ["agent"],
+    name: "Your fund",
+    tagline: "Run the raise: LP stages, deal-source quality and intros.",
+    unlocks: ["lpPipeline", "dealSources", "intros", "import"],
     whatsNew: [
-      "Connect your phone in Settings and text what happened (\"coffee with Priya, send her the deck Friday\").",
-      "It logs, reminds and drafts messages you send yourself, and sends a morning brief.",
+      "Prospective LPs get a stage and a commitment, and People has an LP board with committed and soft-circled totals.",
+      "Rate deal sources, and log intros: they count on both people.",
+      "Have your LP list in a spreadsheet? Import is now in the menu.",
     ],
     goals: [
-      { label: "Set an LP stage, rate a deal source or log an intro", stat: "fundSignals", target: 1 },
-      { label: "Log 12 touchpoints", stat: "interactions", target: 12 },
+      { label: "Add details for 3 people", stat: "peopleWithDetails", target: 3, href: "/people" },
+      { label: "Log 10 conversations", stat: "interactions", target: 10, href: "/people" },
+      { label: "Conversations on 4 different days", stat: "activeDays", target: 4, href: "/people" },
+    ],
+  },
+  {
+    number: 6,
+    name: "Your assistant",
+    tagline: "You've logged plenty by hand. Time for help: an assistant you text.",
+    unlocks: ["agent", "settings"],
+    whatsNew: [
+      "Connect your phone in Settings and text what happened, like \"coffee with Priya, send her the deck Friday\".",
+      "It logs it, saves the promise, drafts messages you send yourself, and texts you a weekday morning brief.",
+      "Settings also has your timezone, default schedules by role, and export.",
+    ],
+    goals: [
+      { label: "Set an LP stage, rate a deal source or log an intro", stat: "fundSignals", target: 1, href: "/people" },
+      { label: "Log 15 conversations", stat: "interactions", target: 15, href: "/people" },
+      { label: "Conversations on 5 different days", stat: "activeDays", target: 5, href: "/people" },
     ],
   },
 ];
@@ -160,6 +193,7 @@ export interface GoalProgress {
   current: number;
   target: number;
   done: boolean;
+  href: string;
 }
 
 export interface NextLevel {
@@ -173,7 +207,7 @@ export interface NextLevel {
 export function nextLevel(level: number, stats: ProgressStats): NextLevel | null {
   const next = LEVELS.find((l) => l.number === level + 1);
   if (!next) return null;
-  const goals = next.goals.map((g) => ({ label: g.label, current: Math.min(stats[g.stat], g.target), target: g.target, done: stats[g.stat] >= g.target }));
+  const goals = next.goals.map((g) => ({ label: g.label, current: Math.min(stats[g.stat], g.target), target: g.target, done: stats[g.stat] >= g.target, href: g.href }));
   return { level: next, goals, ready: goals.every((g) => g.done) };
 }
 

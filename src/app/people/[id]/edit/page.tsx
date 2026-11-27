@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { PersonForm } from "@/components/PersonForm";
+import { StopTrackingLink } from "@/components/QuickControls";
 import { getPerson } from "@/server/queries/person";
 import { getProgress } from "@/server/queries/progress";
 import { getCadenceOverrides } from "@/server/queries/settings";
@@ -36,6 +37,7 @@ export default async function EditPersonPage({ params }: { params: Promise<{ id:
           }}
         />
       </div>
+      {!p.archivedAt && <div><StopTrackingLink personId={p.id} name={p.fullName} /></div>}
     </div>
   );
 }

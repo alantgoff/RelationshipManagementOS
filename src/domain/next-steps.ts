@@ -6,8 +6,10 @@ import type { FeatureFlags } from "./progression";
  * The next-step decision model (spec 0004). A pure function of one contact's
  * state, the date and the owner's unlocked features (spec 0003): every rule
  * that applies proposes a step with a score and a reason; the best is the next
- * step. Rules for locked features are skipped, so the advice starts plain and
- * gets more specific as the owner levels up.
+ * step. Data always counts (a promise, reminder, draft or intro exists only
+ * if someone saved it), while interpretation follows the level: role wording,
+ * the LP playbook and deal-source wording appear as those tools unlock, so the
+ * advice starts plain and gets more specific.
  */
 
 export interface ContactSnapshot {
@@ -136,30 +138,26 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags): NextS
   const steps: NextStep[] = [];
   const since = c.lastContactAt ? daysBetween(c.lastContactAt, now) : null;
 
-  if (f.followUps) {
-    for (const fu of c.openFollowUps) {
-      if (!fu.dueAt) {
-        steps.push({ kind: "open_promise", title: fu.description, why: "You promised this, with no date set.", urgency: "later", score: 30, followUpId: fu.id });
-        continue;
-      }
-      const overdue = daysBetween(fu.dueAt, now);
-      if (fu.dueAt < now && overdue >= 1) {
-        steps.push({ kind: "keep_promise", title: fu.description, why: `You promised this; ${dueText(fu.dueAt, now)}.`, urgency: "now", score: 100 + Math.min(overdue, 30), followUpId: fu.id });
-      } else if (daysBetween(now, fu.dueAt) <= 7) {
-        steps.push({ kind: "promise_soon", title: fu.description, why: `You promised this; ${dueText(fu.dueAt, now)}.`, urgency: "soon", score: 35, followUpId: fu.id });
-      }
+  for (const fu of c.openFollowUps) {
+    if (!fu.dueAt) {
+      steps.push({ kind: "open_promise", title: fu.description, why: "You promised this, with no date set.", urgency: "later", score: 30, followUpId: fu.id });
+      continue;
+    }
+    const overdue = daysBetween(fu.dueAt, now);
+    if (fu.dueAt < now && overdue >= 1) {
+      steps.push({ kind: "keep_promise", title: fu.description, why: `You promised this; ${dueText(fu.dueAt, now)}.`, urgency: "now", score: 100 + Math.min(overdue, 30), followUpId: fu.id });
+    } else if (daysBetween(now, fu.dueAt) <= 7) {
+      steps.push({ kind: "promise_soon", title: fu.description, why: `You promised this; ${dueText(fu.dueAt, now)}.`, urgency: "soon", score: 35, followUpId: fu.id });
     }
   }
 
-  if (f.reminders) {
-    for (const r of c.openReminders) {
-      if (r.dueAt > now) continue;
-      const overdue = Math.max(0, daysBetween(r.dueAt, now));
-      steps.push({ kind: "reminder", title: r.reason, why: overdue ? `Your reminder was due ${ago(overdue)}.` : "Your reminder for today.", urgency: "now", score: 95 + Math.min(overdue, 30), reminderId: r.id });
-    }
+  for (const r of c.openReminders) {
+    if (r.dueAt > now) continue;
+    const overdue = Math.max(0, daysBetween(r.dueAt, now));
+    steps.push({ kind: "reminder", title: r.reason, why: overdue ? `Your reminder was due ${ago(overdue)}.` : "Your reminder for today.", urgency: "now", score: 95 + Math.min(overdue, 30), reminderId: r.id });
   }
 
-  if (f.agent && c.pendingDrafts > 0) {
+  if (c.pendingDrafts > 0) {
     steps.push({
       kind: "send_draft",
       title: c.pendingDrafts === 1 ? "Send the draft that's waiting" : `Send the ${c.pendingDrafts} drafts that are waiting`,
@@ -170,7 +168,7 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags): NextS
   }
 
   let introPending = false;
-  if (f.intros && c.introducedBy) {
+  if (c.introducedBy) {
     const age = daysBetween(c.introducedBy.at, now);
     const metSince = c.lastContactAt != null && c.lastContactAt >= c.introducedBy.at;
     if (age <= INTRO_WINDOW_DAYS && !metSince) {
@@ -211,19 +209,17 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags): NextS
     steps.push({ kind: "first_contact", title: t ?? "Reach out for the first time", why: `You added ${c.name} but haven't been in touch yet.`, urgency: "soon", score: 60, generic: !t });
   }
 
-  if (f.intros) {
-    for (const intro of c.introsGiven) {
-      if (!intro.metAt || daysBetween(intro.metAt, now) > INTRO_WINDOW_DAYS) continue;
-      if (c.lastContactAt && c.lastContactAt >= intro.metAt) continue;
-      steps.push({
-        kind: "close_intro_loop",
-        title: `Thank ${c.name} and say how it went with ${intro.toName}`,
-        why: `${c.name} introduced you to ${intro.toName}, and you've since met.`,
-        urgency: "soon",
-        score: 55,
-      });
-      break;
-    }
+  for (const intro of c.introsGiven) {
+    if (!intro.metAt || daysBetween(intro.metAt, now) > INTRO_WINDOW_DAYS) continue;
+    if (c.lastContactAt && c.lastContactAt >= intro.metAt) continue;
+    steps.push({
+      kind: "close_intro_loop",
+      title: `Thank ${c.name} and say how it went with ${intro.toName}`,
+      why: `${c.name} introduced you to ${intro.toName}, and you've since met.`,
+      urgency: "soon",
+      score: 55,
+    });
+    break;
   }
 
   if ((c.health === "cold" || c.health === "due") && !raiseStepAdded && since != null && c.cadenceDays) {

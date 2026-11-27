@@ -75,7 +75,7 @@ describe("next-step decision model (spec 0004)", () => {
     expect(nextSteps({ ...leo, lastContactAt: daysAgo(90), health: "cold", introsGiven: [{ toName: "Dana", at: daysAgo(90), metAt: daysAgo(80) }] }, NOW, all)[0].kind).toBe("reach_out");
   });
 
-  it("NS-4: at level 1 the advice uses only cadence and recency, in plain words", () => {
+  it("NS-4: at level 1 the wording is plain, though saved promises, reminders, drafts and intros still count", () => {
     const rich = contact({
       health: "cold",
       lastContactAt: daysAgo(40),
@@ -88,8 +88,10 @@ describe("next-step decision model (spec 0004)", () => {
       introducedBy: { name: "Leo", at: daysAgo(3) },
     });
     const steps = nextSteps(rich, NOW, level1);
-    expect(steps).toHaveLength(1);
-    expect(steps[0]).toMatchObject({ kind: "reach_out", title: "Reach out", generic: true, why: "It's been 40 days; you aim for every 21." });
+    // Data shows at any level; the LP playbook and role wording wait for their levels.
+    expect(steps.map((s) => s.kind)).toEqual(["keep_promise", "reminder", "send_draft", "meet_intro", "reach_out"]);
+    expect(steps.at(-1)).toMatchObject({ kind: "reach_out", title: "Reach out", generic: true, why: "It's been 40 days; you aim for every 21." });
+    expect(steps.map((s) => s.kind)).not.toContain("advance_lp");
     expect(top(contact({ health: "never", lastContactAt: null, roles: ["founder"] }), level1)).toMatchObject({ title: "Reach out for the first time", generic: true });
   });
 

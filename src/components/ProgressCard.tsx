@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { acknowledgeLevel, setShowAllFeatures, unlockNextLevel } from "@/server/actions/progress";
@@ -13,16 +14,18 @@ export interface ProgressCardProps {
     name: string;
     tagline: string;
     ready: boolean;
-    goals: { label: string; current: number; target: number; done: boolean }[];
+    goals: { label: string; current: number; target: number; done: boolean; href: string }[];
   } | null;
   justUnlocked: { number: number; name: string; whatsNew: string[] } | null;
+  /** The owner's own numbers, for the unlock note. */
+  recap: string | null;
 }
 
 /**
  * The guided ramp on the home screen (spec 0003): progress toward the next
  * level, the Unlock moment, and what's new once unlocked.
  */
-export function ProgressCard({ level, maxLevel, levelName, next, justUnlocked }: ProgressCardProps) {
+export function ProgressCard({ level, maxLevel, levelName, next, justUnlocked, recap }: ProgressCardProps) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +45,7 @@ export function ProgressCard({ level, maxLevel, levelName, next, justUnlocked }:
       <section className="card grid gap-2 border-foreground/30" aria-labelledby="whats-new" data-testid="whats-new">
         <p className="text-xs font-medium uppercase tracking-wide text-muted">Level {justUnlocked.number} unlocked</p>
         <h2 id="whats-new" className="text-base font-semibold">{justUnlocked.name}</h2>
+        {recap && <p className="text-xs text-muted">{recap}</p>}
         <ul className="grid gap-1 text-sm">
           {justUnlocked.whatsNew.map((line) => (
             <li key={line} className="flex gap-2"><span aria-hidden="true">+</span><span>{line}</span></li>
@@ -87,9 +91,15 @@ export function ProgressCard({ level, maxLevel, levelName, next, justUnlocked }:
       ) : (
         <ul className="grid gap-1 text-sm" aria-label="Goals">
           {next.goals.map((g) => (
-            <li key={g.label} className={`flex items-center justify-between gap-2 ${g.done ? "text-muted line-through" : ""}`}>
-              <span>{g.label}</span>
-              <span className="text-xs tabular-nums text-muted">{g.current}/{g.target}</span>
+            <li key={g.label} className="flex items-center justify-between gap-2">
+              <span className={g.done ? "text-muted line-through" : ""}>
+                {g.done && <span aria-hidden="true">✓ </span>}
+                {g.label}
+              </span>
+              <span className="flex shrink-0 items-center gap-3 text-xs text-muted">
+                {!g.done && <Link href={g.href} className="underline hover:text-foreground">Do it</Link>}
+                <span className="tabular-nums">{g.current}/{g.target}</span>
+              </span>
             </li>
           ))}
         </ul>

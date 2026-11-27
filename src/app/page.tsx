@@ -21,8 +21,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const d = await getDashboard(roleFilter);
   const card = progressCardProps(progress);
   const steps = await nextStepsFor(d.attention, f);
-  const showFollowUps = f.followUps;
-  const showReminders = f.reminders;
+  // Controls follow the level; data always shows (spec 0003): promises the agent saved appear before the tools unlock.
+  const showFollowUps = f.followUps || d.followUps.length > 0;
+  const showReminders = f.reminders || d.reminders.length > 0;
 
   return (
     <div className="grid gap-6">

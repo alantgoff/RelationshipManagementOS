@@ -64,8 +64,8 @@ export interface NextStep {
   reminderId?: string;
   /** advance_lp / raise_next / meet_intro: the stage this step aims for. */
   nextStage?: LpStage;
-  /** all_good: roughly when the next touch is due. */
-  dueBy?: Date;
+  /** all_good: the calendar day (YYYY-MM-DD, owner's timezone) the next touch is due. */
+  dueOn?: string;
 }
 
 export const ACTIVE_LP_STAGES: LpStage[] = ["identified", "intro_made", "first_meeting", "data_room", "soft_commit"];
@@ -117,6 +117,11 @@ export function calendarDaysBetween(from: Date, to: Date, tz: string): number {
   return Math.round(dayNumber(to, tz) - dayNumber(from, tz));
 }
 
+/** The calendar day `n` days after `d` in `tz`, as YYYY-MM-DD. */
+function dayAfter(d: Date, n: number, tz: string): string {
+  return new Date((dayNumber(d, tz) + n) * 86_400_000).toISOString().slice(0, 10);
+}
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function ago(days: number): string {
@@ -147,15 +152,18 @@ function dueText(dayDelta: number): string {
   return `it's due in ${plural(dayDelta, "day")}`;
 }
 
-const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+/** "send the memo" → "Send the memo"; a first word with capitals of its own ("iMessage", "eBay") stays as saved. */
+const capitalize = (s: string) => s.replace(/^[a-z](?=[^A-Z\s]*(\s|$))/, (m) => m.toUpperCase());
 
 function topRole(roles: Role[]): Role | null {
   return ROLE_PRIORITY.find((r) => roles.includes(r)) ?? null;
 }
 
+const PERSONAL_PITCH = "Tell them about the fund and ask if they'd like to hear more";
+
 /** Wording from the LP playbook, softened for family and friends at the cold-outreach stage. */
 function lpStep(c: ContactSnapshot, stage: LpStage): string {
-  if (stage === "identified" && isPersonal(c.roles)) return "Tell them about the fund and ask if they'd like to hear more";
+  if (stage === "identified" && isPersonal(c.roles)) return PERSONAL_PITCH;
   return LP_PLAYBOOK[stage].step;
 }
 
@@ -175,8 +183,9 @@ function tailoredReachOut(c: ContactSnapshot, f: FeatureFlags): string | null {
 function tailoredFirstContact(c: ContactSnapshot, f: FeatureFlags): string | null {
   if (f.lpPipeline && c.lpStage && isLp(c) && (c.lpStage === "passed" || c.lpStage === "committed")) return lpStep(c, c.lpStage);
   if (!f.roles) return null;
-  if (isPersonal(c.roles)) return ROLE_WORDING[c.roles.includes("family") ? "family" : "friend"]!.first;
   const role = topRole(c.roles);
+  // The most fund-relevant role wins; family and friends just aren't told to introduce themselves.
+  if (role === "prospective_lp" && isPersonal(c.roles)) return PERSONAL_PITCH;
   return (role && ROLE_WORDING[role]?.first) || null;
 }
 
@@ -322,56 +331,66 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
         generic: !t,
       });
     } else if (c.health === "fresh" || c.health === "warm") {
-      const dueBy = new Date(c.lastContactAt!.getTime() + c.cadenceDays * 86_400_000);
-      if (days(now, dueBy) <= 0) {
-        // Health counts 24-hour periods; by the calendar the next touch is due today.
-        steps.push({ kind: "reach_out", title: t ?? "Reach out", why: `You aim for ${every(c.cadenceDays)}, and that's today.`, urgency: "soon", score: 38 + quality, generic: !t });
+      // Health counts 24-hour periods; the calendar can say the next touch is due already.
+      const dueIn = c.cadenceDays - since;
+      if (dueIn <= 0) {
+        const when = dueIn === 0 ? "and that's today" : `and that was ${ago(-dueIn)}`;
+        steps.push({ kind: "reach_out", title: t ?? "Reach out", why: `You aim for ${every(c.cadenceDays)}, ${when}.`, urgency: "soon", score: 38 + quality, generic: !t });
       } else {
-        steps.push({
-          kind: "all_good",
-          title: "Nothing needed right now",
-          why: `You were in touch ${ago(since)}; next touch around ${dueBy.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: tz })}.`,
-          urgency: "later",
-          score: 0,
-          dueBy,
-        });
+        const dueOn = dayAfter(c.lastContactAt!, c.cadenceDays, tz);
+        const label = new Date(`${dueOn}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+        steps.push({ kind: "all_good", title: "Nothing needed right now", why: `You were in touch ${ago(since)}; next touch around ${label}.`, urgency: "later", score: 0, dueOn });
       }
     }
   }
 
   if (c.health === "no_cadence") {
-    steps.push({ kind: "set_cadence", title: "Decide how often to keep in touch", why: "With no schedule, they won't come up on This week.", urgency: "later", score: 5 });
+    steps.push({ kind: "set_cadence", title: "Decide how often to keep in touch", why: "With no schedule, they only come up on This week when something's due.", urgency: "later", score: 5 });
   }
 
   return rank(steps);
 }
 
+/** Reasons to get in touch that say more than a generic "Reach out". */
+const STANDS_IN: NextStepKind[] = ["keep_promise", "promise_soon", "open_promise", "close_intro_loop"];
+const hasTarget = (s: NextStep) => s.followUpId != null || s.reminderId != null;
+
 /**
- * Order the steps. A specific reason to get in touch stands in for a generic
- * "Reach out", and a thank-you leads a cold introducer; "nothing needed" only
- * stands alone; the same action never shows twice.
+ * Order the steps. A specific reason to get in touch (a promise, a thank-you)
+ * stands in for a generic "Reach out" and is at least as urgent; a thank-you
+ * leads a cold introducer; "nothing needed" only stands alone; the same action
+ * never shows twice (a promise or reminder keeps its one-tap action).
  */
 function rank(steps: NextStep[]): NextStep[] {
   let out = [...steps];
   const reach = out.find((s) => s.kind === "reach_out");
   if (reach) {
-    const kinds = reach.generic ? ["close_intro_loop", "promise_soon", "open_promise"] : ["close_intro_loop"];
+    const kinds: NextStepKind[] = reach.generic ? STANDS_IN : ["close_intro_loop"];
     const specific = out.filter((s) => kinds.includes(s.kind)).sort((a, b) => b.score - a.score)[0];
-    if (specific && specific.score <= reach.score) {
-      specific.score = reach.score + 1;
-      specific.urgency = moreUrgent(specific.urgency, reach.urgency);
+    if (specific) {
+      if (specific.score <= reach.score) {
+        specific.score = reach.score + 1;
+        specific.urgency = moreUrgent(specific.urgency, reach.urgency);
+      }
       if (reach.generic) out = out.filter((s) => s !== reach);
     }
   }
   if (out.some((s) => s.kind !== "all_good" && s.kind !== "set_cadence" && s.urgency !== "later")) out = out.filter((s) => s.kind !== "all_good");
   out.sort((a, b) => b.score - a.score);
-  const seen = new Set<string>();
-  return out.filter((s) => {
+  const kept: NextStep[] = [];
+  const at = new Map<string, number>();
+  for (const s of out) {
     const key = s.title.trim().toLowerCase();
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+    const i = at.get(key);
+    if (i === undefined) {
+      at.set(key, kept.length);
+      kept.push(s);
+    } else if (!hasTarget(kept[i]) && hasTarget(s)) {
+      // Same words twice: keep the higher rank, but as the promise or reminder it is.
+      kept[i] = { ...s, score: kept[i].score, urgency: moreUrgent(kept[i].urgency, s.urgency) };
+    }
+  }
+  return kept;
 }
 
 /** The next step and up to `also` more. */

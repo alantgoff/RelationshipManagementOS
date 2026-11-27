@@ -4,9 +4,9 @@ import { memoryFacts, people } from "@/db/schema";
 import { localDate } from "@/lib/time";
 import { getDashboard } from "@/server/queries/dashboard";
 import { listPeople, type PersonRow } from "@/server/queries/people";
-import { nextStepsFor } from "@/server/queries/next-steps";
+import { nextStepsFor, thisWeek } from "@/server/queries/next-steps";
 import { getPerson } from "@/server/queries/person";
-import { getProgressFor } from "@/server/queries/progress";
+import { ownerFeatures } from "@/server/queries/progress";
 import { personLine, resolvePerson, shortId, ToolUserError, type Args, type ToolContext, type ToolOutcome } from "./tool-kit";
 
 /** Read-only tools: they never change records, so they record no undo. */
@@ -68,7 +68,7 @@ export async function personDossier(id: string, ctx: ToolContext): Promise<strin
   const lines = [personLine(row, ctx.tz)];
   // The same next step the owner sees on the person's page (spec 0004).
   if (!p.archivedAt) {
-    const { features } = await getProgressFor(ctx.userId);
+    const features = await ownerFeatures(ctx.userId);
     const [next, ...more] = (await nextStepsFor([p], features, ctx.now)).get(p.id) ?? [];
     if (next) lines.push(`Next step: ${next.title} (${next.why})`);
     for (const s of more.filter((x) => x.kind !== "all_good").slice(0, 2)) lines.push(`Also: ${s.title} (${s.why})`);
@@ -117,8 +117,8 @@ function capped<T>(items: T[], render: (x: T) => string, max = MAX_DUE_ITEMS): s
 
 export async function whatsDueTool(a: Args<"whats_due">, ctx: ToolContext): Promise<ToolOutcome> {
   const d = await getDashboard(a.role, ctx.now);
-  const { features } = await getProgressFor(ctx.userId);
-  const steps = await nextStepsFor(d.attention.slice(0, MAX_DUE_ITEMS), features, ctx.now);
+  // The same people, in the same order, as This week (HAC-3).
+  const { rows, steps } = await thisWeek(d, await ownerFeatures(ctx.userId), ctx.now);
   const nextFor = (id: string) => {
     const s = steps.get(id)?.[0];
     return s && !s.generic && s.kind !== "all_good" ? ` · next: ${s.title}` : "";
@@ -129,9 +129,9 @@ export async function whatsDueTool(a: Args<"whats_due">, ctx: ToolContext): Prom
   const rems = d.reminders.filter((r) => inScope(r.dueAt));
   const lines: string[] = [];
   lines.push(
-    d.attention.length
-      ? `Needs attention (${d.attention.length}, most urgent first):\n${capped(d.attention, (p) => `- ${personLine(p, ctx.tz)}${nextFor(p.id)}${p.lastSummary ? ` · last: ${p.lastSummary}` : ""}`)}`
-      : "Nobody with a cadence needs attention.",
+    rows.length
+      ? `Needs attention (${rows.length}, most urgent first):\n${capped(rows, (p) => `- ${personLine(p, ctx.tz)}${nextFor(p.id)}${p.lastSummary ? ` · last: ${p.lastSummary}` : ""}`)}`
+      : "Nobody needs attention right now.",
   );
   if (fus.length) {
     lines.push(
@@ -141,7 +141,7 @@ export async function whatsDueTool(a: Args<"whats_due">, ctx: ToolContext): Prom
   if (rems.length) {
     lines.push(`Reminders:\n${capped(rems, (r) => `- [${shortId(r.id)}] ${r.reason} → ${r.personName} (${localDate(r.dueAt, ctx.tz)}${r.overdue ? ", overdue" : ""})`)}`);
   }
-  return { ok: true, text: lines.join("\n\n"), summary: `Checked what's due (${d.attention.length} need attention)` };
+  return { ok: true, text: lines.join("\n\n"), summary: `Checked what's due (${rows.length} need attention)` };
 }
 
 const RECALL_LIMIT = 20;

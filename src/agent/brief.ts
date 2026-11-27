@@ -1,8 +1,9 @@
 import { HEALTH_LABELS } from "@/domain/enums";
+import type { NextStepKind } from "@/domain/next-steps";
 import { inWindow, localDate, localMinutes, parseHM, weekdayName, zonedParts } from "@/lib/time";
 import { getDashboard } from "@/server/queries/dashboard";
-import { nextStepsFor } from "@/server/queries/next-steps";
-import { getProgressFor } from "@/server/queries/progress";
+import { thisWeek } from "@/server/queries/next-steps";
+import { ownerFeatures } from "@/server/queries/progress";
 import type { ChatRequest, ChatResult } from "./llm";
 import type { AgentPrefs } from "./store";
 import { stripReasoning } from "./text";
@@ -61,10 +62,15 @@ export interface BriefData {
   needAttentionTotal: number;
 }
 
+/** Steps the brief already lists on their own lines: due promises and reminders, waiting drafts. */
+const OWN_LINE = new Set<NextStepKind>(["keep_promise", "reminder", "send_draft"]);
+
 export async function gatherBriefData(userId: string, now: Date, tz: string): Promise<BriefData> {
   const d = await getDashboard(undefined, now);
   const today = localDate(now, tz);
-  const reach = d.attention.slice(0, 3);
+  // This week's people in This week's order, minus anyone whose next step is already a line of its own.
+  const week = await thisWeek(d, await ownerFeatures(userId), now);
+  const reach = week.rows.filter((p) => !OWN_LINE.has(week.steps.get(p.id)?.[0]?.kind as NextStepKind)).slice(0, 3);
   const facts = reach.length
     ? await getDb()
         .select({ personId: memoryFacts.personId, fact: memoryFacts.fact })
@@ -76,10 +82,8 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
     .select({ id: pendingActions.id })
     .from(pendingActions)
     .where(and(eq(pendingActions.userId, userId), eq(pendingActions.status, "pending")));
-  const { features } = await getProgressFor(userId);
-  const steps = await nextStepsFor(reach, features, now);
   const nextFor = (id: string) => {
-    const s = steps.get(id)?.[0];
+    const s = week.steps.get(id)?.[0];
     return s && !s.generic && s.kind !== "all_good" ? s.title : null;
   };
   return {
@@ -103,7 +107,7 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
       ...d.reminders.filter((r) => localDate(r.dueAt, tz) <= today).map((r) => ({ text: r.reason, person: r.personName, overdue: r.overdue })),
     ].slice(0, 6),
     draftsWaiting: drafts.length,
-    needAttentionTotal: d.attention.length,
+    needAttentionTotal: week.rows.length,
   };
 }
 

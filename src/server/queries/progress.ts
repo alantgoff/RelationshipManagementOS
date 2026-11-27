@@ -97,6 +97,15 @@ export async function getProgress(): Promise<Progress> {
   return getProgressFor(await requireUserId());
 }
 
+/** Just the owner's unlocked features: one query, for callers that don't show progress (the agent). */
+export async function ownerFeatures(userId: string): Promise<FeatureFlags> {
+  const [row] = await getDb()
+    .select({ level: userSettings.level, showAll: userSettings.showAllFeatures })
+    .from(userSettings)
+    .where(eq(userSettings.userId, userId));
+  return featuresAt(clampLevel(row?.level ?? 1), row?.showAll ?? false);
+}
+
 export async function getProgressFor(userId: string): Promise<Progress> {
   const db = getDb();
   const [[row], [binding]] = await Promise.all([

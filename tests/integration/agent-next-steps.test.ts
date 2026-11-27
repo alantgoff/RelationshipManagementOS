@@ -69,4 +69,19 @@ describe("the agent's next steps", () => {
     const data = await runAsOwner(OWNER, "cron", () => gatherBriefData(OWNER, THURSDAY_11AM_NY, NY));
     expect(data.reachOut.map((p) => [p.name, p.nextStep])).toEqual([["Priya Patel", "Book a first meeting"]]);
   });
+
+  it("the brief follows This week's order, leaving out people whose promise already has its own line", async () => {
+    await priya(); // cold: reach out (advance_lp 80 once the raise is unlocked)
+    await setShowAllFeatures(true);
+    const wes = await createPerson({ fullName: "Wes New", roles: [] }); // no cadence: on This week only for the intro
+    const ivy = await createPerson({ fullName: "Ivy Intro", roles: [], cadenceDays: 30 });
+    await logInteraction({ personId: ivy.id, type: "intro", summary: "Intro to Wes", occurredAt: daysBefore(1), notes: "", introducedPersonId: wes.id, followUps: [] });
+    const dev = await createPerson({ fullName: "Dev Due", roles: [], cadenceDays: 21 });
+    await logInteraction({ personId: dev.id, type: "call", summary: "Call", occurredAt: daysBefore(25), notes: "", introducedPersonId: null, followUps: [{ description: "Send the memo", dueAt: daysBefore(2) }] });
+    const data = await runAsOwner(OWNER, "cron", () => gatherBriefData(OWNER, THURSDAY_11AM_NY, NY));
+    expect(data.reachOut.map((p) => p.name)).toEqual(["Wes New", "Priya Patel"]);
+    expect(data.reachOut[0].nextStep).toBe("Follow up on Ivy's intro");
+    expect(data.dueToday.map((x) => x.person)).toEqual(["Dev Due"]);
+    expect(data.needAttentionTotal).toBe(3);
+  });
 });

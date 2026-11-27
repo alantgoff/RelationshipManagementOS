@@ -1,10 +1,12 @@
 import { and, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { followUps, interactions, pendingActions, people, reminders, userSettings } from "@/db/schema";
-import { INTRO_GRACE_DAYS, INTRO_LOOKBACK_DAYS, nextSteps, type ContactSnapshot, type NextStep } from "@/domain/next-steps";
+import { compareForDashboard } from "@/domain/health";
+import { calendarDaysBetween, INTRO_GRACE_DAYS, INTRO_LOOKBACK_DAYS, nextSteps, type ContactSnapshot, type NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
 import { safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
+import type { Dashboard } from "./dashboard";
 import type { PersonRow } from "./people";
 
 /** The fields of a person the decision model reads (a PersonRow, or a person page's record). */
@@ -39,7 +41,8 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
   const out = new Map<string, ContactSnapshot>();
   if (ids.length === 0) return { snapshots: out, timeZone: "UTC" };
   const introSince = new Date(now.getTime() - INTRO_LOOKBACK_DAYS * 86_400_000);
-  const graceMs = INTRO_GRACE_DAYS * 86_400_000;
+  // The grace is in calendar days; load two extra days so any timezone's boundary is covered.
+  const touchesSince = new Date(introSince.getTime() - (INTRO_GRACE_DAYS + 2) * 86_400_000);
 
   const [fus, rems, drafts, intros, nonIntro] = await Promise.all([
     db
@@ -86,18 +89,19 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
           .where(
             and(
               eq(interactions.userId, userId),
-              gte(interactions.occurredAt, new Date(introSince.getTime() - graceMs)),
+              gte(interactions.occurredAt, touchesSince),
               inArray(interactions.personId, [...new Set(intros.map((i) => i.introducee!))]),
             ),
           )
       : Promise.resolve([]),
     db.select({ timezone: userSettings.timezone }).from(userSettings).where(eq(userSettings.userId, userId)),
   ]);
+  const timeZone = safeTimeZone(settings?.timezone);
   const nameOf = new Map(names.map((n) => [n.id, shortName(n)]));
-  // Intros are often logged after the first meeting: a touch a few days before counts.
+  // Intros are often logged after the first meeting: a touch up to a few calendar days before counts (as in the model).
   const firstMeetingAround = (personId: string, at: Date) =>
     introduceeTouches
-      .filter((t) => t.personId === personId && t.at.getTime() >= at.getTime() - graceMs)
+      .filter((t) => t.personId === personId && calendarDaysBetween(at, t.at, timeZone) >= -INTRO_GRACE_DAYS)
       .reduce<Date | null>((min, t) => (!min || t.at < min ? t.at : min), null);
   const lastNonIntro = new Map(nonIntro.map((r) => [r.personId, r.at]));
 
@@ -125,7 +129,7 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
         .map((i) => ({ toName: nameOf.get(i.introducee!)!, at: i.at, metAt: firstMeetingAround(i.introducee!, i.at) })),
     });
   }
-  return { snapshots: out, timeZone: safeTimeZone(settings?.timezone) };
+  return { snapshots: out, timeZone };
 }
 
 /** Just the snapshots, by person id. */
@@ -137,4 +141,22 @@ export async function contactSnapshots(base: NextStepBase[], now = new Date()): 
 export async function nextStepsFor(base: NextStepBase[], features: FeatureFlags, now = new Date()): Promise<Map<string, NextStep[]>> {
   const { snapshots, timeZone } = await loadSnapshots(base, now);
   return new Map([...snapshots].map(([id, snap]) => [id, nextSteps(snap, now, features, timeZone)]));
+}
+
+/**
+ * This week (spec 0004 §3): everyone due or cold by their cadence, plus anyone
+ * whose next step is urgent (score 60+ or "now"), ranked by that step. The web
+ * page and the agent (whats_due, the brief, its context) all list these rows.
+ */
+export async function thisWeek(d: Pick<Dashboard, "all" | "attention">, features: FeatureFlags, now = new Date()): Promise<{ rows: PersonRow[]; steps: Map<string, NextStep[]> }> {
+  const steps = await nextStepsFor(d.all, features, now);
+  const due = new Set(d.attention.map((p) => p.id));
+  const top = (id: string) => steps.get(id)?.[0];
+  const rows = d.all
+    .filter((p) => {
+      const s = top(p.id);
+      return due.has(p.id) || (s != null && s.kind !== "all_good" && (s.urgency === "now" || s.score >= 60));
+    })
+    .sort((a, b) => (top(b.id)?.score ?? 0) - (top(a.id)?.score ?? 0) || compareForDashboard(a, b));
+  return { rows, steps };
 }

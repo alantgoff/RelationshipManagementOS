@@ -37,10 +37,14 @@ due yesterday is overdue this morning, not after a 24-hour window).
 
 Ranking rules on top of the scores:
 - An overdue promise always leads (NS-1): reminders are capped below it.
-- A specific reason to get in touch (close the loop, a promise) stands in for a
-  generic "Reach out", and a thank-you leads a cold introducer.
-- One raise step per LP; the same action never appears twice; "nothing
-  needed" only stands alone.
+- A specific reason to get in touch (a promise, closing an intro loop) stands
+  in for a generic "Reach out" and is at least as urgent; a thank-you leads a
+  cold introducer.
+- One raise step per LP; "nothing needed" only stands alone; the same action
+  never appears twice (when a promise says the same as another step, it keeps
+  its "Mark done").
+- "Due today by the calendar" counts calendar days from the last touch, so a
+  next-touch date never shifts with daylight saving.
 
 Data always counts: a promise, reminder, draft or intro exists only because
 someone saved it (the owner, the agent or an import), so its rule applies at
@@ -49,7 +53,7 @@ any level. Interpretation follows the guided ramp: the LP playbook needs
 without them the wording is plain ("Reach out", "Get in touch"). Nothing logged
 isn't "never met": family, friends and mentors are never told to introduce
 themselves, and family or friends in the raise get "Tell them about the fund"
-instead of "Find a warm intro".
+instead of "Find a warm intro" or "Introduce yourself and the fund".
 
 ### LP stage playbook
 
@@ -70,13 +74,13 @@ deal source, founder, mentor, family, friend, then the rest.
 
 | Role | Reach out | First contact |
 |---|---|---|
-| Committed LP | Share a portfolio update | Welcome them and share what's next |
-| Prospective LP | Share a fund update (or the stage step) | Introduce yourself and the fund |
+| Committed LP | Share a portfolio update | Share a portfolio update |
+| Prospective LP | Share a fund update (or the stage step) | Introduce yourself and the fund (family and friends: tell them about the fund) |
 | Co-investor | Compare notes on a deal you're looking at | Compare theses over a call |
 | Deal source | Ask what they're seeing (light check-in if rated low) | Tell them what you invest in |
 | Founder | Ask how it's going and offer one way to help | Learn what they're building |
-| Mentor | Send an update and ask for advice | Introduce yourself and ask for 20 minutes |
-| Family | Call or make plans | Call |
+| Mentor | Send an update and ask for advice | Send an update and ask for advice |
+| Family | Call or make plans | Call or make plans |
 | Friend | Make plans to catch up | Make plans to catch up |
 
 ## 3. Where it shows
@@ -87,7 +91,8 @@ deal source, founder, mentor, family, friend, then the rest.
 - **This week:** lists everyone due or cold by their cadence plus anyone whose
   next step is urgent (score 60+ or "now": an overdue promise, a fresh intro,
   an LP gone quiet), ordered by the next step's score; each row shows its next
-  step when it says more than "Reach out".
+  step when it says more than "Reach out". The agent's `whats_due`, morning
+  brief and context list the same people in the same order.
 - **Agent:** `get_person` and the brief include the next step, so "what should
   I do about Priya?" gets the same answer by text.
 

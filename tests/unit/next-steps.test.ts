@@ -63,7 +63,27 @@ describe("next-step decision model (spec 0004)", () => {
       expect(kinds(undated)).not.toContain("reach_out");
     });
 
-    it("never shows the same action twice, and 'nothing needed' only stands alone", () => {
+    it("stands in whether or not the specific reason already outscores 'Reach out'", () => {
+      const intro = [{ toName: "Alex", at: daysAgo(25), metAt: daysAgo(20) }];
+      expect(kinds(contact({ name: "Sam", health: "due", lastContactAt: daysAgo(25), introsGiven: intro }))).toEqual(["close_intro_loop"]);
+      const memo = (dueAt: Date) => [{ id: "f", description: "Send memo", dueAt }];
+      expect(kinds(contact({ health: "due", lastContactAt: daysAgo(25), openFollowUps: memo(daysAgo(-1)) }))).toEqual(["promise_soon"]);
+      expect(kinds(contact({ health: "cold", lastContactAt: daysAgo(40), openFollowUps: memo(daysAgo(-1)) }))).toEqual(["promise_soon"]);
+      expect(kinds(contact({ health: "cold", lastContactAt: daysAgo(40), openFollowUps: memo(daysAgo(2)) }))).toEqual(["keep_promise"]);
+    });
+
+    it("never shows the same action twice, keeping the promise's one-tap action", () => {
+      const deck = "Send the deck and offer data room access";
+      const lp = contact({ health: "warm", lastContactAt: daysAgo(12), roles: ["prospective_lp"], lpStage: "first_meeting", openFollowUps: [{ id: "f", description: `${deck.toLowerCase()} `, dueAt: daysAgo(-3) }] });
+      const same = steps(lp).filter((s) => s.title.trim().toLowerCase() === deck.toLowerCase());
+      expect(same).toHaveLength(1);
+      expect(same[0]).toMatchObject({ kind: "promise_soon", followUpId: "f", score: 70 });
+      const notes = "Compare notes on a deal you're looking at";
+      const coInvestor = contact({ health: "cold", lastContactAt: daysAgo(40), roles: ["co_investor"], openFollowUps: [{ id: "g", description: notes, dueAt: daysAgo(-3) }] });
+      expect(steps(coInvestor)).toEqual([expect.objectContaining({ title: notes, followUpId: "g", urgency: "now" })]);
+    });
+
+    it("'nothing needed' only stands alone", () => {
       const shortCadence = contact({ health: "due", cadenceDays: 7, lastContactAt: daysAgo(9), roles: ["prospective_lp"], lpStage: "first_meeting" });
       expect(steps(shortCadence)).toHaveLength(1);
       expect(top(shortCadence)).toMatchObject({ kind: "advance_lp", urgency: "now", nextStage: "data_room" });
@@ -91,9 +111,21 @@ describe("next-step decision model (spec 0004)", () => {
       expect(top(yesterday, all, NY, at("2026-09-24T13:00:00Z")).why).toMatch(/^You were in touch yesterday;/);
     });
 
-    it("when the next touch falls due today by the calendar, says so instead of 'nothing needed'", () => {
+    it("when the next touch falls due by the calendar, says so instead of 'nothing needed'", () => {
       const s = top(contact({ health: "warm", cadenceDays: 21, lastContactAt: new Date(NOW.getTime() - 21.4 * 86_400_000) }));
       expect(s).toMatchObject({ kind: "reach_out", urgency: "soon", why: "You aim for every 21 days, and that's today." });
+      // Still warm by 24-hour periods (21 days 23.5 hours), but due yesterday by the calendar.
+      const lateEvening = top(contact({ health: "warm", cadenceDays: 21, lastContactAt: at("2026-09-02T23:00:00Z") }), all, "UTC", at("2026-09-24T22:30:00Z"));
+      expect(lateEvening).toMatchObject({ kind: "reach_out", why: "You aim for every 21 days, and that was yesterday." });
+    });
+
+    it("the next-touch date is a calendar date, across daylight-saving changes too", () => {
+      // Spring forward (Mar 8): Mar 1 23:30 EST + 21 days is due Mar 22, which is today.
+      const spring = top(contact({ health: "warm", cadenceDays: 21, lastContactAt: at("2026-03-02T04:30:00Z") }), all, NY, at("2026-03-22T16:00:00Z"));
+      expect(spring).toMatchObject({ kind: "reach_out", why: "You aim for every 21 days, and that's today." });
+      // Fall back (Nov 1): Oct 20 00:30 EDT + 21 days is due Nov 10, not Nov 9.
+      const fall = top(contact({ health: "warm", cadenceDays: 21, lastContactAt: at("2026-10-20T04:30:00Z") }), all, NY, at("2026-11-09T17:00:00Z"));
+      expect(fall).toMatchObject({ kind: "all_good", dueOn: "2026-11-10", why: "You were in touch 20 days ago; next touch around Nov 10." });
     });
   });
 
@@ -203,6 +235,14 @@ describe("next-step decision model (spec 0004)", () => {
       expect(top({ ...mom, roles: ["prospective_lp"], lpStage: "passed" }).title).toBe("Send a light update and ask who else might be a fit");
     });
 
+    it("first contact goes by the most fund-relevant role; a friend in the raise just hears about the fund", () => {
+      const never = { health: "never" as const, lastContactAt: null };
+      expect(top(contact({ ...never, roles: ["friend", "co_investor"] })).title).toBe("Compare theses over a call");
+      expect(top(contact({ ...never, roles: ["friend", "founder"] })).title).toBe("Learn what they're building");
+      expect(top(contact({ ...never, roles: ["friend", "prospective_lp"] })).title).toBe("Tell them about the fund and ask if they'd like to hear more");
+      expect(top(contact({ ...never, roles: ["prospective_lp"] })).title).toBe("Introduce yourself and the fund");
+    });
+
     it("NS-5: fresh and warm contacts need nothing yet, and say when the next touch is due", () => {
       const s = top(contact({ health: "warm", lastContactAt: daysAgo(15), cadenceDays: 21 }));
       expect(s).toMatchObject({ kind: "all_good", title: "Nothing needed right now", urgency: "later", why: "You were in touch 15 days ago; next touch around Sep 30." });
@@ -225,16 +265,23 @@ describe("next-step decision model (spec 0004)", () => {
       expect(top(contact({ health: "cold", cadenceDays: 14, lastContactAt: daysAgo(400) })).why).toBe("It's been over a year; you aim for every 2 weeks.");
       expect(top(contact({ pendingDrafts: 2 }))).toMatchObject({ title: "Send the 2 drafts that are waiting", why: "Your assistant drafted them; reply 👍 on iMessage as each one is sent." });
       expect(top(contact({ openReminders: [{ id: "r", reason: "dana's birthday", dueAt: daysAgo(0) }] }))).toMatchObject({ title: "Dana's birthday", why: "Your reminder for today." });
+      const promise = (description: string) => top(contact({ openFollowUps: [{ id: "f", description, dueAt: daysAgo(1) }] })).title;
+      expect(promise("iMessage Dana the deck")).toBe("iMessage Dana the deck");
+      expect(promise("eBay intro for Sam")).toBe("eBay intro for Sam");
+      expect(promise("x")).toBe("X");
     });
 
     it("asks for a cadence when there is none, and ignores reminders not yet due", () => {
-      expect(kinds(contact({ health: "no_cadence", cadenceDays: null, openReminders: [{ id: "r", reason: "Later", dueAt: daysAgo(-2) }] }))).toEqual(["set_cadence"]);
+      const none = contact({ health: "no_cadence", cadenceDays: null, openReminders: [{ id: "r", reason: "Later", dueAt: daysAgo(-2) }] });
+      expect(steps(none)).toEqual([expect.objectContaining({ kind: "set_cadence", why: "With no schedule, they only come up on This week when something's due." })]);
     });
   });
 
   it("topSteps returns the best step and up to two more, never padding with 'all good'", () => {
-    const { next, more } = topSteps(contact({ openFollowUps: [{ id: "a", description: "Send memo", dueAt: daysAgo(1) }] }), NOW, all);
-    expect(next?.kind).toBe("keep_promise");
+    const undated = contact({ openFollowUps: [{ id: "a", description: "Send memo", dueAt: null }] });
+    expect(kinds(undated)).toEqual(["open_promise", "all_good"]); // the input that needs the filter
+    const { next, more } = topSteps(undated, NOW, all);
+    expect(next?.kind).toBe("open_promise");
     expect(more).toEqual([]);
   });
 });

@@ -7,7 +7,8 @@ import { logInteraction } from "@/server/actions/interactions";
 import { createPerson, setLpStage } from "@/server/actions/people";
 import { createReminder, snoozeReminder } from "@/server/actions/reminders";
 import { updateSettings } from "@/server/actions/settings";
-import { contactSnapshots, nextStepsFor } from "@/server/queries/next-steps";
+import { getDashboard } from "@/server/queries/dashboard";
+import { contactSnapshots, nextStepsFor, thisWeek } from "@/server/queries/next-steps";
 import { listPeople } from "@/server/queries/people";
 import { actAs, daysAgo, daysFromNow, resetDb, teardownDb } from "./helpers";
 
@@ -101,17 +102,48 @@ describe("next-step snapshots (spec 0004)", () => {
   });
 
   it("counts days in the owner's timezone", async () => {
-    await updateSettings({ timezone: "America/New_York", defaultCadences: {} });
+    // 09:30 New York on Nov 27; the promise was due 22:00 New York on Nov 26, which is still Nov 27 in UTC.
+    const nineThirty = new Date("2026-11-27T14:30:00Z");
+    const due = new Date("2026-11-27T03:00:00Z");
     const sam = await createPerson({ fullName: "Sam Lee", roles: [], cadenceDays: 30 });
-    // Logged at noon New York yesterday; now is 9:30 New York.
-    const now = new Date();
-    const local = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
-    const offset = now.getTime() - local.getTime();
-    const nineThirty = new Date(Date.UTC(local.getFullYear(), local.getMonth(), local.getDate(), 9, 30) + offset);
-    const yesterdayNoon = new Date(Date.UTC(local.getFullYear(), local.getMonth(), local.getDate() - 1, 12, 0) + offset);
-    await logInteraction({ personId: sam.id, type: "call", summary: "Call", occurredAt: yesterdayNoon, notes: "", introducedPersonId: null, followUps: [{ description: "send the memo", dueAt: yesterdayNoon }] });
-    const steps = await nextStepsFor(await listPeople({ sort: "name" }, nineThirty), all, nineThirty);
-    expect(steps.get(sam.id)?.[0]).toMatchObject({ kind: "keep_promise", title: "Send the memo", why: "You promised this; it was due yesterday." });
+    await logInteraction({ personId: sam.id, type: "call", summary: "Call", occurredAt: due, notes: "", introducedPersonId: null, followUps: [{ description: "send the memo", dueAt: due }] });
+    const top = async () => (await nextStepsFor(await listPeople({ sort: "name" }, nineThirty), all, nineThirty)).get(sam.id)?.[0];
+    await updateSettings({ timezone: "America/New_York", defaultCadences: {} });
+    expect(await top()).toMatchObject({ kind: "keep_promise", title: "Send the memo", score: 101, why: "You promised this; it was due yesterday." });
+    await updateSettings({ timezone: "UTC", defaultCadences: {} });
+    expect(await top()).toMatchObject({ kind: "keep_promise", score: 97, why: "You promised this; it's due today." });
+  });
+
+  it("an intro logged three calendar days after the first meeting (over 72 hours) still closes the loop", async () => {
+    await updateSettings({ timezone: "UTC", defaultCadences: {} });
+    const leo = await createPerson({ fullName: "Leo Park", roles: [], cadenceDays: 30 });
+    const dana = await createPerson({ fullName: "Dana Lee", roles: [], cadenceDays: 30 });
+    const intro = daysAgo(4);
+    const met = new Date(Date.UTC(intro.getUTCFullYear(), intro.getUTCMonth(), intro.getUTCDate() - 3, 0, 30)); // 3 days earlier, just after midnight
+    await log(dana.id, met);
+    await log(leo.id, new Date(Date.UTC(intro.getUTCFullYear(), intro.getUTCMonth(), intro.getUTCDate(), 23, 0)), { type: "intro", summary: "Intro to Dana", introducedPersonId: dana.id });
+    const steps = await nextStepsFor(await rows(), all);
+    expect(steps.get(dana.id)?.map((s) => s.kind)).not.toContain("meet_intro");
+    expect(steps.get(leo.id)?.[0]).toMatchObject({ kind: "close_intro_loop", title: "Thank Leo and say how it went with Dana" });
+  });
+
+  it("This week: everyone due or cold plus anyone with an urgent step, ranked by the step", async () => {
+    const carla = await createPerson({ fullName: "Carla Cold", roles: [], cadenceDays: 21 });
+    const dev = await createPerson({ fullName: "Dev Due", roles: [], cadenceDays: 21 });
+    const ivy = await createPerson({ fullName: "Ivy Intro", roles: [], cadenceDays: 30 });
+    const wes = await createPerson({ fullName: "Wes New", roles: [] }); // no cadence
+    const pat = await createPerson({ fullName: "Pat Warm", roles: [], cadenceDays: 30 });
+    await log(carla.id, daysAgo(40));
+    await log(dev.id, daysAgo(25), { followUps: [{ description: "Send the memo", dueAt: daysAgo(2) }] });
+    await log(ivy.id, daysAgo(2), { type: "intro", summary: "Intro to Wes", introducedPersonId: wes.id });
+    await log(pat.id, daysAgo(5));
+
+    const d = await getDashboard();
+    expect(d.attention.map((p) => p.fullName)).toEqual(["Carla Cold", "Dev Due"]); // health order
+    const { rows: week, steps } = await thisWeek(d, all);
+    expect(week.map((p) => p.fullName)).toEqual(["Dev Due", "Wes New", "Carla Cold"]);
+    expect(steps.get(dev.id)?.[0]).toMatchObject({ kind: "keep_promise" });
+    expect(steps.get(wes.id)?.[0]).toMatchObject({ kind: "meet_intro", title: "Follow up on Ivy's intro" });
   });
 
   it("returns nothing for an empty list without querying", async () => {

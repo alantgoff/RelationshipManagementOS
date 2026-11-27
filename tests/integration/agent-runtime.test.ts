@@ -5,9 +5,12 @@ import { shortId } from "@/agent/tools";
 import { getDb } from "@/db/client";
 import { agentActions, agentTurns, channelMessages, followUps, interactions, pendingActions, threadSummaries } from "@/db/schema";
 import { encrypt } from "@/lib/crypto";
+import { logInteraction } from "@/server/actions/interactions";
 import { createPerson } from "@/server/actions/people";
 import { updateSettings } from "@/server/actions/settings";
 import { getDashboard } from "@/server/queries/dashboard";
+import { thisWeek } from "@/server/queries/next-steps";
+import { ownerFeatures } from "@/server/queries/progress";
 import { maybeUpdateThreadSummary, receiveInbound, runTurn } from "@/agent/runtime";
 import { CONTEXT_BUDGET_TOKENS, HISTORY_KEEP, HISTORY_MAX } from "@/agent/context";
 import { getMessage } from "@/agent/store";
@@ -134,17 +137,30 @@ describe("agent turns", () => {
     expect(turn.contextTokens).toBeLessThan(20_000);
   });
 
-  it("HAC-3: who's going cold matches the dashboard's order", async () => {
+  it("HAC-3: who's going cold matches This week's people and order", async () => {
     await seedPeople();
     actAs(OWNER);
+    // Health order (cold first) and This week's order (overdue promise first) disagree here.
+    const day = 86_400_000;
+    const cold = await createPerson({ fullName: "Carla Cold", roles: [], cadenceDays: 21 });
+    const due = await createPerson({ fullName: "Dev Due", roles: [], cadenceDays: 21 });
+    const at = (n: number) => new Date(THURSDAY_11AM_NY.getTime() - n * day);
+    const log = (personId: string, n: number, followUps: { description: string; dueAt: Date }[] = []) =>
+      logInteraction({ personId, type: "call", summary: "Call", occurredAt: at(n), notes: "", introducedPersonId: null, followUps });
+    await log(cold.id, 40);
+    await log(due.id, 25, [{ description: "Send the memo", dueAt: at(2) }]);
     const dash = await getDashboard(undefined, THURSDAY_11AM_NY);
+    const { rows } = await thisWeek(dash, await ownerFeatures(OWNER), THURSDAY_11AM_NY);
+    const names = (list: { fullName: string }[]) => list.map((p) => p.fullName).filter((n) => n === "Dev Due" || n === "Carla Cold");
+    expect(names(dash.attention)).toEqual(["Carla Cold", "Dev Due"]);
+    expect(names(rows)).toEqual(["Dev Due", "Carla Cold"]);
     const line = new FakeLine();
     const model = scriptedModel([toolCall("whats_due", {}), (req) => say(toolResults(req)[0])]);
     const deps = makeDeps(line, model.llm);
     await bindOwner(deps);
     await text(deps, "who's going cold?");
     const result = toolResults(model.requests[1])[0];
-    const order = dash.attention.map((p) => result.indexOf(p.fullName));
+    const order = rows.map((p) => result.indexOf(p.fullName));
     expect(order.every((x) => x >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
   });

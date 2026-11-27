@@ -6,10 +6,9 @@ import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { ROLES, ROLE_LABELS, type Role } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
-import { compareForDashboard } from "@/domain/health";
 import { daysAgo, relativeDue } from "@/lib/format";
 import { getDashboard } from "@/server/queries/dashboard";
-import { nextStepsFor } from "@/server/queries/next-steps";
+import { thisWeek } from "@/server/queries/next-steps";
 import { getProgress, progressCardProps } from "@/server/queries/progress";
 
 export const dynamic = "force-dynamic";
@@ -21,17 +20,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const roleFilter = f.roles && (ROLES as readonly string[]).includes(role ?? "") ? (role as Role) : undefined;
   const d = await getDashboard(roleFilter);
   const card = progressCardProps(progress);
-  // This week lists who needs you, ranked by the next-step model (spec 0004): everyone due or cold by their
-  // cadence, plus anyone whose next step is urgent (an overdue promise, a fresh intro, an LP gone quiet).
-  const steps = await nextStepsFor(d.all, f);
-  const due = new Set(d.attention.map((p) => p.id));
-  const topScore = (id: string) => steps.get(id)?.[0]?.score ?? 0;
-  const rows = d.all
-    .filter((p) => {
-      const s = steps.get(p.id)?.[0];
-      return due.has(p.id) || (s != null && s.kind !== "all_good" && (s.urgency === "now" || s.score >= 60));
-    })
-    .sort((a, b) => topScore(b.id) - topScore(a.id) || compareForDashboard(a, b));
+  // Who needs you, ranked by the next-step model (spec 0004); the agent lists the same rows.
+  const { rows, steps } = await thisWeek(d, f);
   // Controls follow the level; data always shows (spec 0003): promises the agent saved appear before the tools unlock.
   const showFollowUps = f.followUps || d.followUps.length > 0;
   const showReminders = f.reminders || d.reminders.length > 0;

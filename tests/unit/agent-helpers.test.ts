@@ -40,14 +40,16 @@ describe("renderBriefFallback", () => {
     const d: BriefData = {
       today: "2026-09-24",
       weekday: "Thursday",
-      reachOut: [{ name: "Priya Patel", id: "a1b2c3d4", health: "cold", lastContact: "2026-08-01", lastSummary: null, cadenceDays: 21, facts: [] }],
+      reachOut: [
+        { name: "Priya Patel", id: "a1b2c3d4", health: "cold", lastContact: "2026-08-01", lastSummary: null, cadenceDays: 21, facts: [], nextStep: "Book a first meeting" },
+      ],
       dueToday: [{ text: "Send deck", person: "Priya Patel", overdue: true }],
       draftsWaiting: 1,
       needAttentionTotal: 1,
     };
     const text = renderBriefFallback(d);
     expect(text).toContain("Send deck (Priya Patel, overdue)");
-    expect(text).toContain("Priya Patel (cold, last 2026-08-01)");
+    expect(text).toContain("Priya Patel (cold, last 2026-08-01; next: Book a first meeting)");
     expect(text).toContain("1 draft waiting");
   });
 });

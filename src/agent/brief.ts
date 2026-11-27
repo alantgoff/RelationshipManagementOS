@@ -1,6 +1,8 @@
 import { HEALTH_LABELS } from "@/domain/enums";
 import { inWindow, localDate, localMinutes, parseHM, weekdayName, zonedParts } from "@/lib/time";
 import { getDashboard } from "@/server/queries/dashboard";
+import { nextStepsFor } from "@/server/queries/next-steps";
+import { getProgressFor } from "@/server/queries/progress";
 import type { ChatRequest, ChatResult } from "./llm";
 import type { AgentPrefs } from "./store";
 import { stripReasoning } from "./text";
@@ -43,7 +45,17 @@ export function briefScheduleCheck(prefs: AgentPrefs, now: Date, sentToday: numb
 export interface BriefData {
   today: string;
   weekday: string;
-  reachOut: { name: string; id: string; health: string; lastContact: string | null; lastSummary: string | null; cadenceDays: number | null; facts: string[] }[];
+  reachOut: {
+    name: string;
+    id: string;
+    health: string;
+    lastContact: string | null;
+    lastSummary: string | null;
+    cadenceDays: number | null;
+    facts: string[];
+    /** The next-step model's suggestion (spec 0004), when it says more than "reach out". */
+    nextStep: string | null;
+  }[];
   dueToday: { text: string; person: string; overdue: boolean }[];
   draftsWaiting: number;
   needAttentionTotal: number;
@@ -64,6 +76,12 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
     .select({ id: pendingActions.id })
     .from(pendingActions)
     .where(and(eq(pendingActions.userId, userId), eq(pendingActions.status, "pending")));
+  const { features } = await getProgressFor(userId);
+  const steps = await nextStepsFor(reach, features, now);
+  const nextFor = (id: string) => {
+    const s = steps.get(id)?.[0];
+    return s && !s.generic && s.kind !== "all_good" ? s.title : null;
+  };
   return {
     today,
     weekday: weekdayName(now, tz),
@@ -75,6 +93,7 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
       lastSummary: p.lastSummary,
       cadenceDays: p.cadenceDays,
       facts: facts.filter((f) => f.personId === p.id).slice(0, 2).map((f) => f.fact),
+      nextStep: nextFor(p.id),
     })),
     dueToday: [
       // Undated follow-ups aren't "due today"; they surface through the dashboard instead.
@@ -100,7 +119,9 @@ export function renderBriefFallback(d: BriefData): string {
   }
   if (d.reachOut.length) {
     lines.push(
-      `Reach out: ${d.reachOut.map((p) => `${p.name} (${p.lastContact ? `${p.health}, last ${p.lastContact}` : "never contacted"})`).join("; ")}.`,
+      `Reach out: ${d.reachOut
+        .map((p) => `${p.name} (${p.lastContact ? `${p.health}, last ${p.lastContact}` : "never contacted"}${p.nextStep ? `; next: ${p.nextStep}` : ""})`)
+        .join("; ")}.`,
     );
   }
   if (d.draftsWaiting) lines.push(`${d.draftsWaiting} draft${d.draftsWaiting > 1 ? "s" : ""} waiting for you to send.`);
@@ -110,7 +131,7 @@ export function renderBriefFallback(d: BriefData): string {
 
 const BRIEF_SYSTEM = `You write a venture capital fund manager's morning brief, delivered by iMessage. Use only the data given. Plain text, no markdown, at most 8 short lines:
 1. One line on what's due today (promises first, overdue flagged).
-2. For each person to reach out to: name, a few words on why now, and a one-sentence opener the owner could send, grounded in the last conversation or facts. Never invent details.
+2. For each person to reach out to: name, a few words on why now (use nextStep when given: it is the suggested next step), and a one-sentence opener the owner could send, grounded in the last conversation or facts. Never invent details.
 3. If drafts are waiting, one line saying so.
 End with: Reply "brief" anytime, or tell me who you talked to.`;
 

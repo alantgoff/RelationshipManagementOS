@@ -4,7 +4,9 @@ import { memoryFacts, people } from "@/db/schema";
 import { localDate } from "@/lib/time";
 import { getDashboard } from "@/server/queries/dashboard";
 import { listPeople, type PersonRow } from "@/server/queries/people";
+import { nextStepsFor } from "@/server/queries/next-steps";
 import { getPerson } from "@/server/queries/person";
+import { getProgressFor } from "@/server/queries/progress";
 import { personLine, resolvePerson, shortId, ToolUserError, type Args, type ToolContext, type ToolOutcome } from "./tool-kit";
 
 /** Read-only tools: they never change records, so they record no undo. */
@@ -64,6 +66,13 @@ export async function personDossier(id: string, ctx: ToolContext): Promise<strin
     .limit(12);
   const row: PersonRow = { ...p, lastSummary: null };
   const lines = [personLine(row, ctx.tz)];
+  // The same next step the owner sees on the person's page (spec 0004).
+  if (!p.archivedAt) {
+    const { features } = await getProgressFor(ctx.userId);
+    const [next, ...more] = (await nextStepsFor([p], features, ctx.now)).get(p.id) ?? [];
+    if (next) lines.push(`Next step: ${next.title} (${next.why})`);
+    for (const s of more.filter((x) => x.kind !== "all_good").slice(0, 2)) lines.push(`Also: ${s.title} (${s.why})`);
+  }
   if (p.email || p.phone) lines.push([p.email, p.phone].filter(Boolean).join(" · "));
   if (p.tags.length) lines.push(`Tags: ${p.tags.join(", ")}`);
   if (p.howWeMet) lines.push(`How we met: ${p.howWeMet}`);
@@ -108,6 +117,12 @@ function capped<T>(items: T[], render: (x: T) => string, max = MAX_DUE_ITEMS): s
 
 export async function whatsDueTool(a: Args<"whats_due">, ctx: ToolContext): Promise<ToolOutcome> {
   const d = await getDashboard(a.role, ctx.now);
+  const { features } = await getProgressFor(ctx.userId);
+  const steps = await nextStepsFor(d.attention.slice(0, MAX_DUE_ITEMS), features, ctx.now);
+  const nextFor = (id: string) => {
+    const s = steps.get(id)?.[0];
+    return s && !s.generic && s.kind !== "all_good" ? ` · next: ${s.title}` : "";
+  };
   const today = localDate(ctx.now, ctx.tz);
   const inScope = (date: Date | null) => a.scope !== "today" || !date || localDate(date, ctx.tz) <= today;
   const fus = d.followUps.filter((f) => inScope(f.dueAt));
@@ -115,7 +130,7 @@ export async function whatsDueTool(a: Args<"whats_due">, ctx: ToolContext): Prom
   const lines: string[] = [];
   lines.push(
     d.attention.length
-      ? `Needs attention (${d.attention.length}, most urgent first):\n${capped(d.attention, (p) => `- ${personLine(p, ctx.tz)}${p.lastSummary ? ` · last: ${p.lastSummary}` : ""}`)}`
+      ? `Needs attention (${d.attention.length}, most urgent first):\n${capped(d.attention, (p) => `- ${personLine(p, ctx.tz)}${nextFor(p.id)}${p.lastSummary ? ` · last: ${p.lastSummary}` : ""}`)}`
       : "Nobody with a cadence needs attention.",
   );
   if (fus.length) {

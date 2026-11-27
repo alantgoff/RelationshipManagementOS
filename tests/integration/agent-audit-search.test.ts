@@ -189,6 +189,19 @@ describe("why after the brief", () => {
     expect(model.remaining()).toBe(0);
   });
 
+  it("once a command reply follows the brief, the brief is no longer the last message", async () => {
+    const priya = await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"] });
+    const { send } = await connect([
+      toolCall("remember", { person_id: shortId(priya.id), fact: "Prefers morning calls" }),
+      say("Noted: Priya prefers morning calls."),
+      say("Morning! Priya Patel has never heard from you; ask how her week is going."),
+    ]);
+    expect(await send("Priya prefers morning calls")).toEqual(["Noted: Priya prefers morning calls."]);
+    expect(await send("brief")).toHaveLength(1);
+    expect(await send("pause 2h")).toEqual([expect.stringMatching(/^Paused for 2 hours\./)]);
+    expect(await send("why")).toEqual(["My last answer was based on:\n- Remembered about Priya Patel: Prefers morning calls"]);
+  });
+
   it("a brief that was never delivered is not passed off as the last message", async () => {
     const priya = await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"] });
     const { line, send } = await connect([

@@ -61,14 +61,23 @@ export function defaultAgentDeps(adapter: ChannelAdapter): AgentDeps {
  * (APP_URL, else Vercel's production domain) and the cron secret. Per-deployment
  * VERCEL_URL hosts sit behind Vercel's deployment protection, so they're used
  * only with a protection bypass secret. Redirects are refused, so the bearer
- * secret never follows one and a login page never counts as success.
+ * secret never follows one and a login page never counts as success. A
+ * malformed base URL means no hand-off (the tick picks queues up), never a
+ * throw: this runs for every webhook, tick and drain.
  */
 export function drainHandOffFromEnv(env: NodeJS.ProcessEnv = process.env): AgentDeps["handOff"] {
   const secret = env.CRON_SECRET;
   const bypass = env.VERCEL_AUTOMATION_BYPASS_SECRET;
   const host = env.APP_URL || (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : "") || (bypass && env.VERCEL_URL ? `https://${env.VERCEL_URL}` : "");
   if (!secret || !host) return undefined;
-  const url = new URL("/api/cron/drain", host);
+  const url = drainUrl(host);
+  if (!url) {
+    if (!reportedBadHosts.has(host)) {
+      reportedBadHosts.add(host);
+      console.error(`[agent] queue hand-off disabled: APP_URL (or the Vercel URL) is not a valid http(s) URL: ${JSON.stringify(host)}`);
+    }
+    return undefined;
+  }
   return async (userId) => {
     const res = await fetch(url, {
       method: "POST",
@@ -83,6 +92,18 @@ export function drainHandOffFromEnv(env: NodeJS.ProcessEnv = process.env): Agent
     });
     if (res.status !== 202) throw new Error(`drain hand-off failed: ${res.status}`);
   };
+}
+
+/** Base URLs already reported as malformed, so a misconfiguration is logged once per process, not per request. */
+const reportedBadHosts = new Set<string>();
+
+function drainUrl(host: string): URL | null {
+  try {
+    const url = new URL("/api/cron/drain", host);
+    return url.protocol === "https:" || url.protocol === "http:" ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

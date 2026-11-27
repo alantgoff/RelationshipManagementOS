@@ -13,6 +13,7 @@ import {
   type Role,
 } from "@/domain/enums";
 import { defaultCadenceForRoles } from "@/domain/health";
+import type { FeatureFlags } from "@/domain/progression";
 import { createPerson, updatePerson } from "@/server/actions/people";
 import type { PersonInput } from "@/server/validation";
 
@@ -70,15 +71,37 @@ function toInput(v: PersonFormValues): PersonInput {
   };
 }
 
-export function PersonForm({ initial, cadenceOverrides = {} }: { initial: PersonFormValues; cadenceOverrides?: Partial<Record<Role, number>> }) {
+/** Plain-language cadences offered before custom days unlock. */
+export const CADENCE_PRESETS: { days: number; label: string }[] = [
+  { days: 7, label: "Every week" },
+  { days: 14, label: "Every 2 weeks" },
+  { days: 30, label: "Every month" },
+  { days: 90, label: "Every 3 months" },
+  { days: 180, label: "Every 6 months" },
+  { days: 365, label: "Once a year" },
+];
+
+type FormFeatures = Pick<FeatureFlags, "details" | "roles" | "customCadence" | "lpPipeline" | "dealSources">;
+
+export function PersonForm({
+  initial,
+  cadenceOverrides = {},
+  features,
+}: {
+  initial: PersonFormValues;
+  cadenceOverrides?: Partial<Record<Role, number>>;
+  /** What the guided ramp has unlocked (spec 0003); hidden fields keep their values. */
+  features: FormFeatures;
+}) {
   const router = useRouter();
   const [v, setV] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const set = <K extends keyof PersonFormValues>(k: K, val: PersonFormValues[K]) => setV((s) => ({ ...s, [k]: val }));
   const suggested = defaultCadenceForRoles(v.roles, cadenceOverrides);
-  const isLp = v.roles.includes("prospective_lp") || v.roles.includes("committed_lp");
-  const isDealSource = v.roles.includes("deal_source");
+  const isLp = features.lpPipeline && (v.roles.includes("prospective_lp") || v.roles.includes("committed_lp"));
+  const isDealSource = features.dealSources && v.roles.includes("deal_source");
+  const f = features;
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -105,12 +128,17 @@ export function PersonForm({ initial, cadenceOverrides = {} }: { initial: Person
         <label className="label" htmlFor="fullName">Full name</label>
         <input id="fullName" className="input" required value={v.fullName} onChange={(e) => set("fullName", e.target.value)} />
       </div>
-      <Field id="preferredName" label="Preferred name" value={v.preferredName} onChange={(x) => set("preferredName", x)} />
-      <Field id="email" label="Email" type="email" value={v.email} onChange={(x) => set("email", x)} />
-      <Field id="phone" label="Phone" value={v.phone} onChange={(x) => set("phone", x)} />
-      <Field id="company" label="Company" value={v.company} onChange={(x) => set("company", x)} />
-      <Field id="title" label="Title" value={v.title} onChange={(x) => set("title", x)} />
-      <Field id="location" label="Location" value={v.location} onChange={(x) => set("location", x)} />
+      {f.details && (
+        <>
+          <Field id="preferredName" label="Preferred name" value={v.preferredName} onChange={(x) => set("preferredName", x)} />
+          <Field id="email" label="Email" type="email" value={v.email} onChange={(x) => set("email", x)} />
+          <Field id="phone" label="Phone" value={v.phone} onChange={(x) => set("phone", x)} />
+          <Field id="company" label="Company" value={v.company} onChange={(x) => set("company", x)} />
+          <Field id="title" label="Title" value={v.title} onChange={(x) => set("title", x)} />
+          <Field id="location" label="Location" value={v.location} onChange={(x) => set("location", x)} />
+        </>
+      )}
+      {f.roles && (
       <div className="md:col-span-2">
         <span className="label">Roles</span>
         <div className="flex flex-wrap gap-2">
@@ -127,20 +155,36 @@ export function PersonForm({ initial, cadenceOverrides = {} }: { initial: Person
           ))}
         </div>
       </div>
-      <Field id="tags" label="Tags (comma separated)" value={v.tags} onChange={(x) => set("tags", x)} />
-      <div>
-        <label className="label" htmlFor="cadenceDays">Cadence in days</label>
-        <input
-          id="cadenceDays"
-          className="input"
-          type="number"
-          min={1}
-          inputMode="numeric"
-          placeholder={suggested ? `Default ${suggested}` : "No cadence"}
-          value={v.cadenceDays}
-          onChange={(e) => set("cadenceDays", e.target.value)}
-        />
-      </div>
+      )}
+      {f.details && <Field id="tags" label="Tags (comma separated)" value={v.tags} onChange={(x) => set("tags", x)} />}
+      {f.customCadence ? (
+        <div>
+          <label className="label" htmlFor="cadenceDays">Cadence in days</label>
+          <input
+            id="cadenceDays"
+            className="input"
+            type="number"
+            min={1}
+            inputMode="numeric"
+            placeholder={suggested ? `Default ${suggested}` : "No cadence"}
+            value={v.cadenceDays}
+            onChange={(e) => set("cadenceDays", e.target.value)}
+          />
+        </div>
+      ) : (
+        <div>
+          <label className="label" htmlFor="cadenceDays">How often do you want to be in touch?</label>
+          <select id="cadenceDays" className="input" value={v.cadenceDays} onChange={(e) => set("cadenceDays", e.target.value)}>
+            {CADENCE_PRESETS.map((c) => (
+              <option key={c.days} value={String(c.days)}>{c.label}</option>
+            ))}
+            {v.cadenceDays && !CADENCE_PRESETS.some((c) => String(c.days) === v.cadenceDays) && (
+              <option value={v.cadenceDays}>Every {v.cadenceDays} days</option>
+            )}
+            <option value="">No schedule</option>
+          </select>
+        </div>
+      )}
       {isLp && (
         <div>
           <label className="label" htmlFor="lpStage">LP stage</label>
@@ -163,11 +207,15 @@ export function PersonForm({ initial, cadenceOverrides = {} }: { initial: Person
           </select>
         </div>
       )}
-      <Field id="howWeMet" label="How we met" value={v.howWeMet} onChange={(x) => set("howWeMet", x)} />
-      <div className="md:col-span-2">
-        <label className="label" htmlFor="notes">Notes</label>
-        <textarea id="notes" className="input min-h-28" value={v.notes} onChange={(e) => set("notes", e.target.value)} />
-      </div>
+      {f.details && (
+        <>
+          <Field id="howWeMet" label="How we met" value={v.howWeMet} onChange={(x) => set("howWeMet", x)} />
+          <div className="md:col-span-2">
+            <label className="label" htmlFor="notes">Notes</label>
+            <textarea id="notes" className="input min-h-28" value={v.notes} onChange={(e) => set("notes", e.target.value)} />
+          </div>
+        </>
+      )}
       {error && <p role="alert" className="md:col-span-2 text-sm text-red-700">{error}</p>}
       <div className="md:col-span-2 flex gap-2">
         <button type="submit" className="btn btn-primary" disabled={pending}>

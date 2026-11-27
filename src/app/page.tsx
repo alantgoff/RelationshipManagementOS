@@ -1,18 +1,26 @@
 import Link from "next/link";
 import { HealthBadge } from "@/components/HealthBadge";
 import { LogInteractionDialog } from "@/components/LogInteractionDialog";
+import { ProgressCard } from "@/components/ProgressCard";
 import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { ROLES, ROLE_LABELS, type Role } from "@/domain/enums";
 import { daysAgo, relativeDue } from "@/lib/format";
 import { getDashboard } from "@/server/queries/dashboard";
+import { getProgress, progressCardProps } from "@/server/queries/progress";
 
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ role?: string }> }) {
   const { role } = await searchParams;
-  const roleFilter = (ROLES as readonly string[]).includes(role ?? "") ? (role as Role) : undefined;
+  const progress = await getProgress();
+  const f = progress.features;
+  const roleFilter = f.roles && (ROLES as readonly string[]).includes(role ?? "") ? (role as Role) : undefined;
   const d = await getDashboard(roleFilter);
+  const card = progressCardProps(progress);
+  // Unlocked tools always show; a list the agent filled before its tool unlocked shows too.
+  const showFollowUps = f.followUps || d.followUps.length > 0;
+  const showReminders = f.reminders || d.reminders.length > 0;
 
   return (
     <div className="grid gap-6">
@@ -26,14 +34,30 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <Link href="/people/new" className="btn btn-primary">+ New person</Link>
       </header>
 
-      <nav className="flex flex-wrap gap-1" aria-label="Filter by role">
-        <Link href="/" className={`btn py-1 min-h-8 ${!roleFilter ? "btn-primary" : ""}`}>All</Link>
-        {ROLES.map((r) => (
-          <Link key={r} href={`/?role=${r}`} className={`btn py-1 min-h-8 ${roleFilter === r ? "btn-primary" : ""}`}>
-            {ROLE_LABELS[r]}
-          </Link>
-        ))}
-      </nav>
+      {card && <ProgressCard {...card} />}
+
+      {d.totals.people === 0 && (
+        <section className="card grid gap-2" aria-labelledby="welcome" data-testid="welcome">
+          <h2 id="welcome" className="text-base font-semibold">Start with the people who matter</h2>
+          <ol className="grid gap-1 text-sm text-muted list-decimal pl-5">
+            <li>Add someone you want to stay close to, and how often you&apos;d like to be in touch.</li>
+            <li>When you talk, log it on their page.</li>
+            <li>This page tells you who&apos;s due for a hello.</li>
+          </ol>
+          <div><Link href="/people/new" className="btn btn-primary">Add your first person</Link></div>
+        </section>
+      )}
+
+      {f.roles && (
+        <nav className="flex flex-wrap gap-1" aria-label="Filter by role">
+          <Link href="/" className={`btn py-1 min-h-8 ${!roleFilter ? "btn-primary" : ""}`}>All</Link>
+          {ROLES.map((r) => (
+            <Link key={r} href={`/?role=${r}`} className={`btn py-1 min-h-8 ${roleFilter === r ? "btn-primary" : ""}`}>
+              {ROLE_LABELS[r]}
+            </Link>
+          ))}
+        </nav>
+      )}
 
       <section className="card p-0 overflow-hidden" aria-labelledby="attention">
         <h2 id="attention" className="px-4 py-3 text-sm font-semibold border-b border-border">Reach out</h2>
@@ -52,18 +76,20 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                     </span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
-                    <RoleChips roles={p.roles} />
+                    {f.roles && <RoleChips roles={p.roles} />}
                     {p.lastSummary && <span className="truncate">Last: {p.lastSummary}</span>}
                   </div>
                 </div>
-                <LogInteractionDialog personId={p.id} personName={p.fullName} label="Log" className="btn btn-primary" />
+                <LogInteractionDialog personId={p.id} personName={p.fullName} features={f} label="Log" className="btn btn-primary" />
               </li>
             ))}
           </ul>
         )}
       </section>
 
-      <div className="grid gap-6 md:grid-cols-2">
+      {(showFollowUps || showReminders) && (
+      <div className={`grid gap-6 ${showFollowUps && showReminders ? "md:grid-cols-2" : ""}`}>
+        {showFollowUps && (
         <section className="card" aria-labelledby="followups">
           <h2 id="followups" className="text-sm font-semibold mb-3">Open follow-ups</h2>
           {d.followUps.length === 0 ? (
@@ -83,6 +109,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             </ul>
           )}
         </section>
+        )}
+        {showReminders && (
         <section className="card" aria-labelledby="reminders">
           <h2 id="reminders" className="text-sm font-semibold mb-3">Reminders</h2>
           {d.reminders.length === 0 ? (
@@ -102,7 +130,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             </ul>
           )}
         </section>
+        )}
       </div>
+      )}
     </div>
   );
 }

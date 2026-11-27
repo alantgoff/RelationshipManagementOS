@@ -6,7 +6,16 @@ import { ROLES, ROLE_LABELS, type Role } from "@/domain/enums";
 import { DEFAULT_CADENCE_DAYS } from "@/domain/health";
 import { updateSettings } from "@/server/actions/settings";
 
-export function SettingsForm({ timezone, defaultCadences }: { timezone: string; defaultCadences: Partial<Record<Role, number>> }) {
+export function SettingsForm({
+  timezone,
+  defaultCadences,
+  showCadences = true,
+}: {
+  timezone: string;
+  defaultCadences: Partial<Record<Role, number>>;
+  /** Per-role default cadences, once roles and custom cadences are unlocked. */
+  showCadences?: boolean;
+}) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [tz, setTz] = useState(timezone);
@@ -33,6 +42,7 @@ export function SettingsForm({ timezone, defaultCadences }: { timezone: string; 
         <label className="label" htmlFor="tz">Timezone</label>
         <input id="tz" className="input max-w-xs" value={tz} onChange={(e) => setTz(e.target.value)} placeholder="America/New_York" />
       </div>
+      {showCadences && (
       <fieldset>
         <legend className="label">Default cadence per role (days)</legend>
         <div className="grid gap-2 sm:grid-cols-2">
@@ -52,6 +62,7 @@ export function SettingsForm({ timezone, defaultCadences }: { timezone: string; 
           ))}
         </div>
       </fieldset>
+      )}
       <div className="flex items-center gap-3">
         <button type="submit" className="btn btn-primary" disabled={pending}>{pending ? "Saving…" : "Save settings"}</button>
         {saved && <span className="text-sm text-muted">Saved</span>}

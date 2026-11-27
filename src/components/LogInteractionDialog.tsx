@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { INTERACTION_TYPES, INTERACTION_TYPE_LABELS, type InteractionType } from "@/domain/enums";
+import type { FeatureFlags } from "@/domain/progression";
 import { toDateInput } from "@/lib/format";
 import { logInteraction } from "@/server/actions/interactions";
 
@@ -13,14 +14,20 @@ interface Props {
   people?: { id: string; fullName: string }[];
   label?: string;
   className?: string;
+  /** What the guided ramp has unlocked (spec 0003): promises, notes and extra types, intros. */
+  features: Pick<FeatureFlags, "followUps" | "richLogging" | "intros">;
 }
+
+/** The types offered before richer logging unlocks. */
+const BASIC_TYPES: InteractionType[] = ["meeting", "call", "message", "email"];
 
 interface FollowUpRow {
   description: string;
   dueAt: string;
 }
 
-export function LogInteractionDialog({ personId, personName, people = [], label = "Log interaction", className = "btn" }: Props) {
+export function LogInteractionDialog({ personId, personName, people = [], label = "Log interaction", className = "btn", features }: Props) {
+  const types = INTERACTION_TYPES.filter((t) => (t === "intro" ? features.intros : features.richLogging || BASIC_TYPES.includes(t)));
   const ref = useRef<HTMLDialogElement>(null);
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -82,7 +89,7 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
             <div>
               <label className="label" htmlFor={`type-${personId}`}>Type</label>
               <select id={`type-${personId}`} className="input" value={type} onChange={(e) => setType(e.target.value as InteractionType)}>
-                {INTERACTION_TYPES.map((t) => (
+                {types.map((t) => (
                   <option key={t} value={t}>{INTERACTION_TYPE_LABELS[t]}</option>
                 ))}
               </select>
@@ -107,10 +114,13 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
               </select>
             </div>
           )}
+          {features.richLogging && (
           <div>
             <label className="label" htmlFor={`notes-${personId}`}>Notes</label>
             <textarea id={`notes-${personId}`} className="input min-h-20" value={notes} onChange={(e) => setNotes(e.target.value)} />
           </div>
+          )}
+          {features.followUps && (
           <fieldset className="grid gap-2">
             <legend className="label">Follow-ups (promises you made)</legend>
             {followUps.map((f, i) => (
@@ -136,6 +146,7 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
               + Add follow-up
             </button>
           </fieldset>
+          )}
           {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" className="btn" onClick={() => ref.current?.close()}>Cancel</button>

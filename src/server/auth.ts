@@ -53,3 +53,15 @@ export async function requireUserId(): Promise<string> {
   }
   return process.env.DEV_USER_ID ?? "dev-user";
 }
+
+/**
+ * The signed-in owner, or null. Never redirects: for shared chrome (the nav)
+ * that also renders on the sign-in page.
+ */
+export async function currentUserId(): Promise<string | null> {
+  const run = agentContext.getStore();
+  if (run) return run.userId;
+  if (clerkEnabled) return (await auth()).userId ?? null;
+  if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEV_AUTH !== "1") return null;
+  return process.env.DEV_USER_ID ?? "dev-user";
+}

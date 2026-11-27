@@ -74,3 +74,4 @@ playwright-report/
 .claude/helpers/memory.cjs
 .claude/helpers/router.cjs
 .claude/helpers/session.cjs
+.claude/worktrees/

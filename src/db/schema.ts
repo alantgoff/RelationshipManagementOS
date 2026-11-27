@@ -147,6 +147,12 @@ export const userSettings = pgTable("user_settings", {
   quietEnd: text("quiet_end").notNull().default("07:00"),
   /** Agent: at most this many unprompted messages per local day. */
   dailyUnpromptedLimit: integer("daily_unprompted_limit").notNull().default(3),
+  /** Guided ramp (spec 0003): the highest level the owner has unlocked; never goes down. */
+  level: integer("level").notNull().default(1),
+  /** The highest level whose "what's new" note the owner has dismissed. */
+  levelSeen: integer("level_seen").notNull().default(1),
+  /** Skip the ramp: every feature visible. */
+  showAllFeatures: boolean("show_all_features").notNull().default(false),
   ...timestamps,
 });
 

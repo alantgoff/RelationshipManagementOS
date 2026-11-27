@@ -3,7 +3,9 @@ import { HealthBadge } from "@/components/HealthBadge";
 import { RoleChips } from "@/components/RoleChips";
 import { LP_STAGES, LP_STAGE_LABELS, ROLES, ROLE_LABELS, type LpStage, type Role } from "@/domain/enums";
 import { daysAgo } from "@/lib/format";
+import type { FeatureFlags } from "@/domain/progression";
 import { listPeople, listTags, type PeopleSort } from "@/server/queries/people";
+import { getProgress } from "@/server/queries/progress";
 
 export const dynamic = "force-dynamic";
 
@@ -11,12 +13,14 @@ type Params = { q?: string; role?: string; tag?: string; sort?: string; view?: s
 
 export default async function PeoplePage({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
-  const role = (ROLES as readonly string[]).includes(sp.role ?? "") ? (sp.role as Role) : undefined;
-  const sort = (["health", "name", "lastContact", "dealSource"] as const).includes(sp.sort as PeopleSort) ? (sp.sort as PeopleSort) : "name";
-  const view = sp.view === "lp" ? "lp" : "list";
+  const { features: f } = await getProgress();
+  // Search, filters, the LP board and the archive appear as the guided ramp unlocks them (spec 0003).
+  const role = f.peopleFilters && (ROLES as readonly string[]).includes(sp.role ?? "") ? (sp.role as Role) : undefined;
+  const sort = f.peopleFilters && (["health", "name", "lastContact", "dealSource"] as const).includes(sp.sort as PeopleSort) ? (sp.sort as PeopleSort) : "name";
+  const view = f.lpPipeline && sp.view === "lp" ? "lp" : "list";
   const [rows, tags] = await Promise.all([
-    listPeople({ q: sp.q, role, tag: sp.tag, sort, includeArchived: sp.archived === "1" }),
-    listTags(),
+    listPeople({ q: f.peopleFilters ? sp.q : undefined, role, tag: f.peopleFilters ? sp.tag : undefined, sort, includeArchived: f.archive && sp.archived === "1" }),
+    f.peopleFilters ? listTags() : Promise.resolve([]),
   ]);
 
   return (
@@ -24,13 +28,16 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
       <header className="flex flex-wrap items-end justify-between gap-3">
         <h1 className="text-xl font-semibold">People <span className="text-muted text-base font-normal">({rows.length})</span></h1>
         <div className="flex gap-2">
-          <Link href={`/people?${new URLSearchParams({ ...sp, view: view === "lp" ? "list" : "lp" }).toString()}`} className="btn">
-            {view === "lp" ? "List view" : "LP stages"}
-          </Link>
+          {f.lpPipeline && (
+            <Link href={`/people?${new URLSearchParams({ ...sp, view: view === "lp" ? "list" : "lp" }).toString()}`} className="btn">
+              {view === "lp" ? "List view" : "LP stages"}
+            </Link>
+          )}
           <Link href="/people/new" className="btn btn-primary">+ New person</Link>
         </div>
       </header>
 
+      {f.peopleFilters && (
       <form className="card grid gap-2 sm:grid-cols-[1fr_auto_auto_auto_auto]" role="search">
         <input type="hidden" name="view" value={view} />
         <input name="q" className="input" placeholder="Search name, company, tags, notes…" defaultValue={sp.q ?? ""} aria-label="Search" />
@@ -50,19 +57,29 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
         </select>
         <button className="btn" type="submit">Apply</button>
       </form>
+      )}
 
-      {view === "lp" ? <LpBoard rows={rows} /> : <PeopleTable rows={rows} />}
-      <p className="text-xs text-muted">
-        {sp.archived === "1" ? <Link href="/people" className="hover:underline">Hide archived</Link> : <Link href="/people?archived=1" className="hover:underline">Show archived</Link>}
-      </p>
+      {view === "lp" ? <LpBoard rows={rows} /> : <PeopleTable rows={rows} f={f} />}
+      {f.archive && (
+        <p className="text-xs text-muted">
+          {sp.archived === "1" ? <Link href="/people" className="hover:underline">Hide archived</Link> : <Link href="/people?archived=1" className="hover:underline">Show archived</Link>}
+        </p>
+      )}
     </div>
   );
 }
 
 type Row = Awaited<ReturnType<typeof listPeople>>[number];
 
-function PeopleTable({ rows }: { rows: Row[] }) {
-  if (rows.length === 0) return <p className="card text-sm text-muted">No people match. <Link href="/people/new" className="underline">Add someone</Link> or <Link href="/import" className="underline">import a CSV</Link>.</p>;
+function PeopleTable({ rows, f }: { rows: Row[]; f: FeatureFlags }) {
+  if (rows.length === 0) {
+    return (
+      <p className="card text-sm text-muted">
+        No people {f.peopleFilters ? "match" : "yet"}. <Link href="/people/new" className="underline">Add someone</Link>
+        {f.import && <> or <Link href="/import" className="underline">import a CSV</Link></>}.
+      </p>
+    );
+  }
   return (
     <div className="card p-0 overflow-x-auto">
       <table className="w-full text-sm">
@@ -70,7 +87,7 @@ function PeopleTable({ rows }: { rows: Row[] }) {
           <tr className="border-b border-border">
             <th className="px-4 py-2 font-medium">Name</th>
             <th className="px-4 py-2 font-medium">Health</th>
-            <th className="px-4 py-2 font-medium hidden sm:table-cell">Roles</th>
+            {f.roles && <th className="px-4 py-2 font-medium hidden sm:table-cell">Roles</th>}
             <th className="px-4 py-2 font-medium hidden md:table-cell">Last contact</th>
             <th className="px-4 py-2 font-medium hidden md:table-cell">Cadence</th>
           </tr>
@@ -80,11 +97,11 @@ function PeopleTable({ rows }: { rows: Row[] }) {
             <tr key={p.id} data-testid="person-row" className={p.archivedAt ? "opacity-60" : ""}>
               <td className="px-4 py-2">
                 <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
-                {p.company && <span className="text-muted"> · {p.company}</span>}
-                {p.dealSourceQuality && <span className="ml-2 rounded bg-background px-1.5 text-xs text-muted">deals: {p.dealSourceQuality}</span>}
+                {f.details && p.company && <span className="text-muted"> · {p.company}</span>}
+                {f.dealSources && p.dealSourceQuality && <span className="ml-2 rounded bg-background px-1.5 text-xs text-muted">deals: {p.dealSourceQuality}</span>}
               </td>
               <td className="px-4 py-2"><HealthBadge health={p.health} /></td>
-              <td className="px-4 py-2 hidden sm:table-cell"><RoleChips roles={p.roles} tags={p.tags} /></td>
+              {f.roles && <td className="px-4 py-2 hidden sm:table-cell"><RoleChips roles={p.roles} tags={f.details ? p.tags : []} /></td>}
               <td className="px-4 py-2 hidden md:table-cell text-muted">{daysAgo(p.lastInteractionAt)}</td>
               <td className="px-4 py-2 hidden md:table-cell text-muted">{p.cadenceDays ? `${p.cadenceDays}d` : "—"}</td>
             </tr>

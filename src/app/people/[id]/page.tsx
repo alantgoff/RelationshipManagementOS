@@ -8,17 +8,22 @@ import { INTERACTION_TYPE_LABELS } from "@/domain/enums";
 import { daysAgo, formatDate, relativeDue } from "@/lib/format";
 import { listPeopleForPicker } from "@/server/queries/people";
 import { getPerson } from "@/server/queries/person";
+import { getProgress } from "@/server/queries/progress";
 
 export const dynamic = "force-dynamic";
 
 export default async function PersonPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [p, picker] = await Promise.all([getPerson(id), listPeopleForPicker()]);
+  const [p, picker, { features: f }] = await Promise.all([getPerson(id), listPeopleForPicker(), getProgress()]);
   if (!p) notFound();
-  const isLp = p.roles.includes("prospective_lp") || p.roles.includes("committed_lp");
-  const isDealSource = p.roles.includes("deal_source");
-  const openFollowUps = p.timeline.flatMap((i) => i.followUps.filter((f) => !f.completedAt));
+  const isLp = f.lpPipeline && (p.roles.includes("prospective_lp") || p.roles.includes("committed_lp"));
+  const isDealSource = f.dealSources && p.roles.includes("deal_source");
+  const openFollowUps = p.timeline.flatMap((i) => i.followUps.filter((fu) => !fu.completedAt));
   const openReminders = p.reminders.filter((r) => !r.completedAt);
+  // Controls follow the guided ramp (spec 0003); data already there (say, from the agent) still shows.
+  const showFollowUps = f.followUps || openFollowUps.length > 0;
+  const showReminders = f.reminders || openReminders.length > 0;
+  const hasContact = f.details && Boolean(p.email || p.phone || p.howWeMet);
 
   return (
     <div className="grid gap-6">
@@ -31,12 +36,12 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
               <HealthBadge health={p.health} />
               <span className="text-xs text-muted">last contact {daysAgo(p.lastInteractionAt)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : " · no cadence"}</span>
             </div>
-            <div className="mt-2"><RoleChips roles={p.roles} tags={p.tags} /></div>
+            {f.roles && <div className="mt-2"><RoleChips roles={p.roles} tags={f.details ? p.tags : []} /></div>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <LogInteractionDialog personId={p.id} personName={p.fullName} people={picker} className="btn btn-primary" />
+            <LogInteractionDialog personId={p.id} personName={p.fullName} people={picker} features={f} className="btn btn-primary" />
             <Link href={`/people/${p.id}/edit`} className="btn">Edit</Link>
-            <ArchiveButton personId={p.id} archived={p.archivedAt != null} />
+            {(f.archive || p.archivedAt != null) && <ArchiveButton personId={p.id} archived={p.archivedAt != null} />}
           </div>
         </div>
         {(isLp || isDealSource) && (
@@ -45,14 +50,16 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
             {isDealSource && <DealQualitySelect personId={p.id} value={p.dealSourceQuality} />}
           </div>
         )}
+        {(hasContact || f.intros || (f.lpPipeline && p.lpCommitmentUsd != null)) && (
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-          {p.email && <><dt className="text-muted">Email</dt><dd className="truncate"><a className="hover:underline" href={`mailto:${p.email}`}>{p.email}</a></dd></>}
-          {p.phone && <><dt className="text-muted">Phone</dt><dd>{p.phone}</dd></>}
-          {p.howWeMet && <><dt className="text-muted">How we met</dt><dd>{p.howWeMet}</dd></>}
-          {p.lpCommitmentUsd != null && <><dt className="text-muted">Commitment</dt><dd>${p.lpCommitmentUsd.toLocaleString("en-US")}</dd></>}
-          <dt className="text-muted">Intros</dt><dd data-testid="intros">{p.introsGiven} given · {p.introsReceived} received</dd>
+          {f.details && p.email && <><dt className="text-muted">Email</dt><dd className="truncate"><a className="hover:underline" href={`mailto:${p.email}`}>{p.email}</a></dd></>}
+          {f.details && p.phone && <><dt className="text-muted">Phone</dt><dd>{p.phone}</dd></>}
+          {f.details && p.howWeMet && <><dt className="text-muted">How we met</dt><dd>{p.howWeMet}</dd></>}
+          {f.lpPipeline && p.lpCommitmentUsd != null && <><dt className="text-muted">Commitment</dt><dd>${p.lpCommitmentUsd.toLocaleString("en-US")}</dd></>}
+          {f.intros && <><dt className="text-muted">Intros</dt><dd data-testid="intros">{p.introsGiven} given · {p.introsReceived} received</dd></>}
         </dl>
-        {p.notes && <p className="whitespace-pre-wrap text-sm border-t border-border pt-3">{p.notes}</p>}
+        )}
+        {f.details && p.notes && <p className="whitespace-pre-wrap text-sm border-t border-border pt-3">{p.notes}</p>}
       </header>
 
       <div className="grid gap-6 md:grid-cols-[2fr_1fr]">
@@ -72,10 +79,10 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
                 {i.notes && <p className="whitespace-pre-wrap text-sm">{i.notes}</p>}
                 {i.followUps.length > 0 && (
                   <ul className="mt-1 grid gap-1 border-t border-border pt-2">
-                    {i.followUps.map((f) => (
-                      <li key={f.id} className="flex items-start justify-between gap-2">
-                        <FollowUpCheckbox id={f.id} done={f.completedAt != null} label={f.description} />
-                        <span className="text-xs text-muted">{relativeDue(f.dueAt)}</span>
+                    {i.followUps.map((fu) => (
+                      <li key={fu.id} className="flex items-start justify-between gap-2">
+                        <FollowUpCheckbox id={fu.id} done={fu.completedAt != null} label={fu.description} />
+                        <span className="text-xs text-muted">{relativeDue(fu.dueAt)}</span>
                       </li>
                     ))}
                   </ul>
@@ -90,22 +97,25 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
             <section className="card" aria-labelledby="facts">
               <h2 id="facts" className="text-sm font-semibold mb-2">What the agent knows</h2>
               <ul className="grid gap-1 text-sm">
-                {p.facts.map((f) => (
-                  <li key={f.id}>
-                    {f.fact} <span className="text-xs text-muted">· {formatDate(f.createdAt)}</span>
+                {p.facts.map((fact) => (
+                  <li key={fact.id}>
+                    {fact.fact} <span className="text-xs text-muted">· {formatDate(fact.createdAt)}</span>
                   </li>
                 ))}
               </ul>
             </section>
           )}
+          {showFollowUps && (
           <section className="card" aria-labelledby="open-fu">
             <h2 id="open-fu" className="text-sm font-semibold mb-2">Open follow-ups ({openFollowUps.length})</h2>
             {openFollowUps.length === 0 ? <p className="text-sm text-muted">None.</p> : (
               <ul className="grid gap-1">
-                {openFollowUps.map((f) => <li key={f.id}><FollowUpCheckbox id={f.id} done={false} label={f.description} /></li>)}
+                {openFollowUps.map((fu) => <li key={fu.id}><FollowUpCheckbox id={fu.id} done={false} label={fu.description} /></li>)}
               </ul>
             )}
           </section>
+          )}
+          {showReminders && (
           <section className="card grid gap-3" aria-labelledby="rem">
             <h2 id="rem" className="text-sm font-semibold">Reminders ({openReminders.length})</h2>
             {openReminders.length > 0 && (
@@ -118,8 +128,9 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
                 ))}
               </ul>
             )}
-            <ReminderForm personId={p.id} />
+            {f.reminders && <ReminderForm personId={p.id} />}
           </section>
+          )}
         </aside>
       </div>
     </div>

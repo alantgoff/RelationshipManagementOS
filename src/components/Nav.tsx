@@ -1,14 +1,15 @@
 import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
+import type { FeatureFlags } from "@/domain/progression";
 
-const links = [
-  { href: "/", label: "This week" },
-  { href: "/people", label: "People" },
-  { href: "/import", label: "Import" },
-  { href: "/settings", label: "Settings" },
-];
-
-export function Nav({ clerkEnabled }: { clerkEnabled: boolean }) {
+/** Navigation grows with the guided ramp: Import and Settings appear once unlocked. */
+export function Nav({ clerkEnabled, features }: { clerkEnabled: boolean; features: FeatureFlags | null }) {
+  const links = [
+    { href: "/", label: "This week" },
+    { href: "/people", label: "People" },
+    ...(features?.import ? [{ href: "/import", label: "Import" }] : []),
+    ...(features?.settings || features?.agent ? [{ href: "/settings", label: "Settings" }] : []),
+  ];
   return (
     <header className="border-b border-border bg-card">
       <nav className="mx-auto flex w-full max-w-5xl items-center gap-1 px-4 py-2 overflow-x-auto" aria-label="Main">

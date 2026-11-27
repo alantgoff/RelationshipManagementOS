@@ -1,19 +1,21 @@
 import { notFound } from "next/navigation";
 import { PersonForm } from "@/components/PersonForm";
 import { getPerson } from "@/server/queries/person";
+import { getProgress } from "@/server/queries/progress";
 import { getCadenceOverrides } from "@/server/queries/settings";
 
 export const dynamic = "force-dynamic";
 
 export default async function EditPersonPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [p, overrides] = await Promise.all([getPerson(id), getCadenceOverrides()]);
+  const [p, overrides, { features }] = await Promise.all([getPerson(id), getCadenceOverrides(), getProgress()]);
   if (!p) notFound();
   return (
     <div className="grid gap-4">
       <h1 className="text-xl font-semibold">Edit {p.fullName}</h1>
       <div className="card">
         <PersonForm
+          features={features}
           cadenceOverrides={overrides}
           initial={{
             id: p.id,

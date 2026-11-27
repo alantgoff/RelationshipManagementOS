@@ -13,32 +13,43 @@ at 5).
 
 ## 2. The decision model
 
-A pure function of a contact snapshot, the date, and the owner's unlocked
-features. Every rule that applies produces a candidate step with a score; the
-highest is *the* next step, the next two are shown as "also". Each step says why.
+A pure function of a contact snapshot, the moment, the owner's timezone and
+unlocked features. Every rule that applies produces a candidate step with a
+score; the highest is *the* next step, the next two are shown as "also". Each
+step says why. **Days are calendar days in the owner's timezone** (a promise
+due yesterday is overdue this morning, not after a 24-hour window).
 
 | # | Step | When | Score | Needs |
 |---|------|------|-------|-------|
-| 1 | **Keep a promise** (the follow-up's text) | A follow-up is overdue | 100 + days overdue (max 30) | |
-| 2 | **Reminder** (its reason) | A reminder is due or overdue | 95 + days overdue (max 30) | |
-| 3 | **Send the draft** | A draft to them is waiting | 85 | |
-| 4 | **Follow up on an intro** | Someone introduced them in the last 60 days and you haven't been in touch since | 80 + days since (max 14) | |
-| 5 | **Move the raise forward** (stage playbook, below) | Prospective LP in an active stage, no touch for 10+ days | 70, +10 if cold | lpPipeline |
-| 6 | **First contact** (by role) | Has a cadence, never contacted | 60 | |
-| 7 | **Close the intro loop**: thank the introducer, say how it went | They introduced you to someone you've since met, within 60 days, and you haven't talked to the introducer since | 55 | |
-| 8 | **Reach out** (by role and stage) | Health is cold / due | 50 + overdue ratio (max +20) / 40 | |
-| 9 | **Promise coming up** | A follow-up is due within 7 days | 35 | |
-| 10 | **Open promise, no date** | A follow-up has no due date | 30 | |
+| 1 | **Keep a promise** (the follow-up's text) | Due before today / due today | 100 + days late (max 30) / 97 | |
+| 2 | **Reminder** (its reason) | Due today or earlier | 95 + days late (max 4): always below an overdue promise | |
+| 3 | **Follow up on an intro** ("Reply to X's intro and book a first meeting" for an Identified LP; "…and own the delay" after 21 days) | Introduced within 60 days, no touch since 3 days before the intro | 92 down to 82 as it ages | |
+| 4 | **Send the draft(s)** | A draft to them is waiting | 85 | |
+| 5 | **Move the raise forward** (stage playbook) | LP (prospective or re-upping) in an active stage: cold → "Re-engage: share a fund update and ask if it's still a fit" (80, now); due or 10+ days → playbook (70; now if due, else soon); nothing logged → playbook (60, soon) | 60–80 | lpPipeline |
+| 6 | **Promise due tomorrow** / within 7 days | | 65 / 45 | |
+| 7 | **First contact** (by role; "Get in touch" when plain) | Has a cadence, nothing logged | 60 | |
+| 8 | **Close the intro loop**: thank the introducer, say how it went | Met their introducee within 60 days of now (intro within 120), and no non-intro touch with the introducer since | 55 | |
+| 9 | **Reach out** (by role and stage) | Cold / due / due today by the calendar | 50 + overdue ratio (max +20) / 40 / 38; deal sources +5 high, −10 low | |
+| 10 | **Open promise, no date** | | 30 | |
 | 11 | **Next in the raise** | Active-stage LP touched in the last 10 days | 20 | lpPipeline |
 | 12 | **Set a cadence** | No cadence | 5 | |
-| 13 | **All good**: next touch around a date | Fresh / warm | 0 | |
+| 13 | **All good**: next touch around a date | Fresh / warm, not due today | 0 | |
+
+Ranking rules on top of the scores:
+- An overdue promise always leads (NS-1): reminders are capped below it.
+- A specific reason to get in touch (close the loop, a promise) stands in for a
+  generic "Reach out", and a thank-you leads a cold introducer.
+- One raise step per LP; the same action never appears twice; "nothing
+  needed" only stands alone.
 
 Data always counts: a promise, reminder, draft or intro exists only because
 someone saved it (the owner, the agent or an import), so its rule applies at
 any level. Interpretation follows the guided ramp: the LP playbook needs
 `lpPipeline`, deal-source wording `dealSources`, and role wording `roles`;
-without them the wording is generic ("Reach out", "Reach out for the first
-time").
+without them the wording is plain ("Reach out", "Get in touch"). Nothing logged
+isn't "never met": family, friends and mentors are never told to introduce
+themselves, and family or friends in the raise get "Tell them about the fund"
+instead of "Find a warm intro".
 
 ### LP stage playbook
 
@@ -73,8 +84,10 @@ deal source, founder, mentor, family, friend, then the rest.
 - **Person page:** a "Next step" card under the header with the step, the
   reason, a one-tap action (log it, mark the promise done, done/snooze the
   reminder, move the LP to the next stage, set a cadence) and up to two more.
-- **This week:** each "Reach out" row shows its next step when it says more than
-  "Reach out".
+- **This week:** lists everyone due or cold by their cadence plus anyone whose
+  next step is urgent (score 60+ or "now": an overdue promise, a fresh intro,
+  an LP gone quiet), ordered by the next step's score; each row shows its next
+  step when it says more than "Reach out".
 - **Agent:** `get_person` and the brief include the next step, so "what should
   I do about Priya?" gets the same answer by text.
 
@@ -82,7 +95,8 @@ deal source, founder, mentor, family, friend, then the rest.
 
 - **NS-1** An overdue follow-up outranks everything else for that person.
 - **NS-2** A prospective LP at First meeting, untouched for 12 days, gets "Send
-  the deck and offer data room access" and the reason names the stage.
+  the deck and offer data room access" and the reason names the stage; one
+  untouched for 200 days is re-engaged instead.
 - **NS-3** Someone introduced 3 days ago and not yet contacted gets "Follow up
   on {introducer}'s intro" ahead of a generic first contact.
 - **NS-4** At level 1 the wording is plain (no role wording, no LP playbook),

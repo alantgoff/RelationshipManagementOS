@@ -1,29 +1,47 @@
-import { and, eq, gte, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { followUps, interactions, pendingActions, people, reminders } from "@/db/schema";
-import { INTRO_WINDOW_DAYS, nextSteps, type ContactSnapshot, type NextStep } from "@/domain/next-steps";
+import { followUps, interactions, pendingActions, people, reminders, userSettings } from "@/db/schema";
+import { INTRO_GRACE_DAYS, INTRO_LOOKBACK_DAYS, nextSteps, type ContactSnapshot, type NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
+import { safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
 import type { PersonRow } from "./people";
 
 /** The fields of a person the decision model reads (a PersonRow, or a person page's record). */
 export type NextStepBase = Pick<PersonRow, "id" | "fullName" | "preferredName" | "health" | "cadenceDays" | "lastInteractionAt" | "roles" | "lpStage" | "dealSourceQuality">;
 
-const shortName = (p: { fullName: string; preferredName: string | null }) => p.preferredName?.trim() || p.fullName.trim().split(/\s+/)[0];
+const HONORIFICS = new Set(["dr", "prof", "mr", "mrs", "ms", "mx", "sir", "dame", "rev"]);
+const KINSHIP = new Set(["aunt", "auntie", "uncle", "grandma", "grandpa", "granny", "nana", "cousin"]);
+
+/**
+ * What to call someone in a sentence: their preferred name, else their first
+ * name, skipping honorifics ("Dr. Sarah Chen" → "Sarah") and keeping kinship
+ * words with the name ("Aunt Linda").
+ */
+export function shortName(p: { fullName: string; preferredName: string | null }): string {
+  if (p.preferredName?.trim()) return p.preferredName.trim();
+  const words = p.fullName.trim().split(/\s+/);
+  const bare = (w: string) => w.toLowerCase().replace(/\.$/, "");
+  const rest = words.length > 1 && HONORIFICS.has(bare(words[0])) ? words.slice(1) : words;
+  if (rest.length > 1 && KINSHIP.has(bare(rest[0]))) return `${rest[0]} ${rest[1]}`;
+  return rest[0] ?? p.fullName;
+}
 
 /**
  * Snapshots for the decision model (spec 0004), loaded in a few batched,
- * owner-scoped queries: open promises, reminders, waiting drafts and recent intros.
+ * owner-scoped queries: open promises, reminders, waiting drafts, recent intros
+ * and each person's last contact other than an intro they made.
  */
-export async function contactSnapshots(base: NextStepBase[], now = new Date()): Promise<Map<string, ContactSnapshot>> {
+export async function loadSnapshots(base: NextStepBase[], now = new Date()): Promise<{ snapshots: Map<string, ContactSnapshot>; timeZone: string }> {
   const userId = await requireUserId();
   const db = getDb();
   const ids = base.map((p) => p.id);
   const out = new Map<string, ContactSnapshot>();
-  if (ids.length === 0) return out;
-  const introSince = new Date(now.getTime() - INTRO_WINDOW_DAYS * 2 * 86_400_000);
+  if (ids.length === 0) return { snapshots: out, timeZone: "UTC" };
+  const introSince = new Date(now.getTime() - INTRO_LOOKBACK_DAYS * 86_400_000);
+  const graceMs = INTRO_GRACE_DAYS * 86_400_000;
 
-  const [fus, rems, drafts, intros] = await Promise.all([
+  const [fus, rems, drafts, intros, nonIntro] = await Promise.all([
     db
       .select({ id: followUps.id, description: followUps.description, dueAt: followUps.dueAt, personId: interactions.personId })
       .from(followUps)
@@ -48,33 +66,50 @@ export async function contactSnapshots(base: NextStepBase[], now = new Date()): 
           or(inArray(interactions.personId, ids), inArray(interactions.introducedPersonId, ids)),
         ),
       ),
+    db
+      .select({ personId: interactions.personId, at: sql<Date>`max(${interactions.occurredAt})`.mapWith((v: string | Date) => new Date(v)) })
+      .from(interactions)
+      .where(and(eq(interactions.userId, userId), ne(interactions.type, "intro"), inArray(interactions.personId, ids)))
+      .groupBy(interactions.personId),
   ]);
 
-  // Names of everyone on either side of an intro, and when the owner first met each introducee after the intro.
+  // Names of everyone on either side of an intro, and when the owner first met each introducee around or after it.
   const involved = [...new Set(intros.flatMap((i) => [i.introducer, i.introducee!]))];
-  const [names, introduceeTouches] = involved.length
-    ? await Promise.all([
-        db.select({ id: people.id, fullName: people.fullName, preferredName: people.preferredName }).from(people).where(and(eq(people.userId, userId), inArray(people.id, involved))),
-        db
+  const [names, introduceeTouches, [settings]] = await Promise.all([
+    involved.length
+      ? db.select({ id: people.id, fullName: people.fullName, preferredName: people.preferredName }).from(people).where(and(eq(people.userId, userId), inArray(people.id, involved)))
+      : Promise.resolve([]),
+    involved.length
+      ? db
           .select({ personId: interactions.personId, at: interactions.occurredAt })
           .from(interactions)
-          .where(and(eq(interactions.userId, userId), gte(interactions.occurredAt, introSince), inArray(interactions.personId, [...new Set(intros.map((i) => i.introducee!))]))),
-      ])
-    : [[], []];
+          .where(
+            and(
+              eq(interactions.userId, userId),
+              gte(interactions.occurredAt, new Date(introSince.getTime() - graceMs)),
+              inArray(interactions.personId, [...new Set(intros.map((i) => i.introducee!))]),
+            ),
+          )
+      : Promise.resolve([]),
+    db.select({ timezone: userSettings.timezone }).from(userSettings).where(eq(userSettings.userId, userId)),
+  ]);
   const nameOf = new Map(names.map((n) => [n.id, shortName(n)]));
-  const firstMeetingAfter = (personId: string, at: Date) =>
-    introduceeTouches.filter((t) => t.personId === personId && t.at > at).reduce<Date | null>((min, t) => (!min || t.at < min ? t.at : min), null);
+  // Intros are often logged after the first meeting: a touch a few days before counts.
+  const firstMeetingAround = (personId: string, at: Date) =>
+    introduceeTouches
+      .filter((t) => t.personId === personId && t.at.getTime() >= at.getTime() - graceMs)
+      .reduce<Date | null>((min, t) => (!min || t.at < min ? t.at : min), null);
+  const lastNonIntro = new Map(nonIntro.map((r) => [r.personId, r.at]));
 
   for (const p of base) {
-    const introducedBy = intros
-      .filter((i) => i.introducee === p.id && nameOf.has(i.introducer))
-      .sort((a, b) => b.at.getTime() - a.at.getTime())[0];
+    const introducedBy = intros.filter((i) => i.introducee === p.id && nameOf.has(i.introducer)).sort((a, b) => b.at.getTime() - a.at.getTime())[0];
     out.set(p.id, {
       id: p.id,
       name: shortName(p),
       health: p.health,
       cadenceDays: p.cadenceDays,
       lastContactAt: p.lastInteractionAt,
+      lastNonIntroContactAt: lastNonIntro.get(p.id) ?? null,
       roles: p.roles,
       lpStage: p.lpStage,
       dealSourceQuality: p.dealSourceQuality,
@@ -87,15 +122,19 @@ export async function contactSnapshots(base: NextStepBase[], now = new Date()): 
       introsGiven: intros
         .filter((i) => i.introducer === p.id && nameOf.has(i.introducee!))
         .sort((a, b) => b.at.getTime() - a.at.getTime())
-        .map((i) => ({ toName: nameOf.get(i.introducee!)!, at: i.at, metAt: firstMeetingAfter(i.introducee!, i.at) })),
+        .map((i) => ({ toName: nameOf.get(i.introducee!)!, at: i.at, metAt: firstMeetingAround(i.introducee!, i.at) })),
     });
   }
-  return out;
+  return { snapshots: out, timeZone: safeTimeZone(settings?.timezone) };
 }
 
-/** Ranked next steps per person (spec 0004). */
+/** Just the snapshots, by person id. */
+export async function contactSnapshots(base: NextStepBase[], now = new Date()): Promise<Map<string, ContactSnapshot>> {
+  return (await loadSnapshots(base, now)).snapshots;
+}
+
+/** Ranked next steps per person (spec 0004), with days counted in the owner's timezone. */
 export async function nextStepsFor(base: NextStepBase[], features: FeatureFlags, now = new Date()): Promise<Map<string, NextStep[]>> {
-  const snaps = await contactSnapshots(base, now);
-  return new Map([...snaps].map(([id, snap]) => [id, nextSteps(snap, now, features)]));
+  const { snapshots, timeZone } = await loadSnapshots(base, now);
+  return new Map([...snapshots].map(([id, snap]) => [id, nextSteps(snap, now, features, timeZone)]));
 }
-

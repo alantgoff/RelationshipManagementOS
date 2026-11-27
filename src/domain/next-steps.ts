@@ -1,24 +1,27 @@
+import { localDate, safeTimeZone } from "@/lib/time";
 import { LP_STAGE_LABELS, type DealSourceQuality, type Health, type LpStage, type Role } from "./enums";
-import { daysBetween } from "./health";
 import type { FeatureFlags } from "./progression";
 
 /**
  * The next-step decision model (spec 0004). A pure function of one contact's
- * state, the date and the owner's unlocked features (spec 0003): every rule
- * that applies proposes a step with a score and a reason; the best is the next
- * step. Data always counts (a promise, reminder, draft or intro exists only
- * if someone saved it), while interpretation follows the level: role wording,
- * the LP playbook and deal-source wording appear as those tools unlock, so the
- * advice starts plain and gets more specific.
+ * state, the moment, the owner's timezone and unlocked features (spec 0003):
+ * every rule that applies proposes a step with a score and a reason; the best
+ * is the next step. Days are calendar days in the owner's timezone.
+ *
+ * Data always counts (a promise, reminder, draft or intro exists only if
+ * someone saved it); interpretation follows the level: role wording, the LP
+ * playbook and deal-source wording appear as those tools unlock.
  */
 
 export interface ContactSnapshot {
   id: string;
-  /** What to call them in a sentence (preferred or first name). */
+  /** What to call them in a sentence (preferred name, or first name without honorifics). */
   name: string;
   health: Health;
   cadenceDays: number | null;
   lastContactAt: Date | null;
+  /** Last contact that wasn't an intro they made (an intro isn't reporting back to them). */
+  lastNonIntroContactAt: Date | null;
   roles: Role[];
   lpStage: LpStage | null;
   dealSourceQuality: DealSourceQuality | null;
@@ -28,7 +31,7 @@ export interface ContactSnapshot {
   pendingDrafts: number;
   /** The latest intro to this person: who made it and when. */
   introducedBy: { name: string; at: Date } | null;
-  /** Intros this person made: to whom, when, and when the owner first met that person afterwards. */
+  /** Intros this person made: to whom, when, and when the owner first met that person around or after it. */
   introsGiven: { toName: string; at: Date; metAt: Date | null }[];
 }
 
@@ -59,7 +62,7 @@ export interface NextStep {
   generic?: boolean;
   followUpId?: string;
   reminderId?: string;
-  /** advance_lp / raise_next: the stage this step aims for. */
+  /** advance_lp / raise_next / meet_intro: the stage this step aims for. */
   nextStage?: LpStage;
   /** all_good: roughly when the next touch is due. */
   dueBy?: Date;
@@ -68,8 +71,14 @@ export interface NextStep {
 export const ACTIVE_LP_STAGES: LpStage[] = ["identified", "intro_made", "first_meeting", "data_room", "soft_commit"];
 /** An active LP untouched this long needs the raise moved forward, whatever the cadence says. */
 export const LP_MOMENTUM_DAYS = 10;
-/** Intros older than this no longer drive a step. */
+/** A fresh intro drives "follow up" for this long; a meeting within this long of it drives "close the loop". */
 export const INTRO_WINDOW_DAYS = 60;
+/** Intros older than this are not loaded or considered at all. */
+export const INTRO_LOOKBACK_DAYS = 120;
+/** A touch this many days before an intro was logged still counts as meeting them (intros are often logged late). */
+export const INTRO_GRACE_DAYS = 3;
+/** After this long, an unanswered intro needs an apology too. */
+const INTRO_STALE_DAYS = 21;
 
 export const LP_PLAYBOOK: Record<LpStage, { step: string; next: LpStage | null }> = {
   identified: { step: "Find a warm intro, or reach out directly", next: "intro_made" },
@@ -81,19 +90,32 @@ export const LP_PLAYBOOK: Record<LpStage, { step: string; next: LpStage | null }
   passed: { step: "Send a light update and ask who else might be a fit", next: null },
 };
 
-/** The most fund-relevant role decides the wording. */
+/** The most fund-relevant role decides the wording, except where a personal tie makes it absurd. */
 const ROLE_PRIORITY: Role[] = ["committed_lp", "prospective_lp", "co_investor", "deal_source", "founder", "mentor", "family", "friend", "service_provider", "other"];
 
 const ROLE_WORDING: Partial<Record<Role, { reachOut: string; first: string }>> = {
-  committed_lp: { reachOut: "Share a portfolio update", first: "Welcome them and share what's next" },
+  committed_lp: { reachOut: "Share a portfolio update", first: "Share a portfolio update" },
   prospective_lp: { reachOut: "Share a fund update", first: "Introduce yourself and the fund" },
   co_investor: { reachOut: "Compare notes on a deal you're looking at", first: "Compare theses over a call" },
   deal_source: { reachOut: "Ask what they're seeing", first: "Tell them what you invest in" },
   founder: { reachOut: "Ask how it's going and offer one way to help", first: "Learn what they're building" },
-  mentor: { reachOut: "Send an update and ask for advice", first: "Introduce yourself and ask for 20 minutes" },
-  family: { reachOut: "Call or make plans", first: "Call" },
+  // Nothing logged doesn't mean never met: these assume a relationship already exists.
+  mentor: { reachOut: "Send an update and ask for advice", first: "Send an update and ask for advice" },
+  family: { reachOut: "Call or make plans", first: "Call or make plans" },
   friend: { reachOut: "Make plans to catch up", first: "Make plans to catch up" },
 };
+
+const isPersonal = (roles: Role[]) => roles.includes("family") || roles.includes("friend");
+const isLp = (c: ContactSnapshot) => c.roles.includes("prospective_lp") || c.roles.includes("committed_lp");
+
+/* ───────────── Calendar days in the owner's timezone ───────────── */
+
+const dayNumber = (d: Date, tz: string) => Date.parse(`${localDate(d, tz)}T00:00:00Z`) / 86_400_000;
+
+/** Calendar days from `from` to `to` in `tz` (positive when `to` is later). */
+export function calendarDaysBetween(from: Date, to: Date, tz: string): number {
+  return Math.round(dayNumber(to, tz) - dayNumber(from, tz));
+}
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -103,159 +125,257 @@ function ago(days: number): string {
   return `${days} days ago`;
 }
 
-function dueText(due: Date, now: Date): string {
-  const days = daysBetween(due, now);
-  if (days > 0) return `it was due ${ago(days)}`;
-  const ahead = daysBetween(now, due);
-  return ahead <= 0 ? "it's due today" : ahead === 1 ? "it's due tomorrow" : `it's due in ${plural(ahead, "day")}`;
+function gap(days: number): string {
+  if (days >= 365) return "over a year";
+  if (days >= 60) return `about ${Math.round(days / 30)} months`;
+  return plural(days, "day");
 }
+
+function every(cadence: number): string {
+  if (cadence === 1) return "every day";
+  if (cadence === 7) return "every week";
+  if (cadence === 14) return "every 2 weeks";
+  if (cadence === 30) return "every month";
+  return `every ${cadence} days`;
+}
+
+/** "it was due yesterday", "it's due today", "it's due tomorrow", "it's due in 3 days" */
+function dueText(dayDelta: number): string {
+  if (dayDelta < 0) return `it was due ${ago(-dayDelta)}`;
+  if (dayDelta === 0) return "it's due today";
+  if (dayDelta === 1) return "it's due tomorrow";
+  return `it's due in ${plural(dayDelta, "day")}`;
+}
+
+const capitalize = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 function topRole(roles: Role[]): Role | null {
   return ROLE_PRIORITY.find((r) => roles.includes(r)) ?? null;
 }
 
+/** Wording from the LP playbook, softened for family and friends at the cold-outreach stage. */
+function lpStep(c: ContactSnapshot, stage: LpStage): string {
+  if (stage === "identified" && isPersonal(c.roles)) return "Tell them about the fund and ask if they'd like to hear more";
+  return LP_PLAYBOOK[stage].step;
+}
+
 /** Reach-out wording for this contact, given what's unlocked. Null means the plain default. */
 function tailoredReachOut(c: ContactSnapshot, f: FeatureFlags): string | null {
-  if (f.lpPipeline && c.lpStage && (c.roles.includes("prospective_lp") || c.roles.includes("committed_lp"))) return LP_PLAYBOOK[c.lpStage].step;
+  if (f.lpPipeline && c.lpStage && isLp(c)) return lpStep(c, c.lpStage);
   if (!f.roles) return null;
   const role = topRole(c.roles);
   if (!role) return null;
   if (role === "deal_source" && f.dealSources) {
-    if (c.dealSourceQuality === "low") return "Light check-in";
+    if (c.dealSourceQuality === "low") return "Light check-in: ask what they're seeing";
     if (!c.dealSourceQuality || c.dealSourceQuality === "unknown") return "Ask what they're seeing, then rate them as a source";
   }
   return ROLE_WORDING[role]?.reachOut ?? null;
 }
 
 function tailoredFirstContact(c: ContactSnapshot, f: FeatureFlags): string | null {
+  if (f.lpPipeline && c.lpStage && isLp(c) && (c.lpStage === "passed" || c.lpStage === "committed")) return lpStep(c, c.lpStage);
   if (!f.roles) return null;
+  if (isPersonal(c.roles)) return ROLE_WORDING[c.roles.includes("family") ? "family" : "friend"]!.first;
   const role = topRole(c.roles);
   return (role && ROLE_WORDING[role]?.first) || null;
 }
 
-/** Every step that applies to `c`, best first. */
-export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags): NextStep[] {
-  const steps: NextStep[] = [];
-  const since = c.lastContactAt ? daysBetween(c.lastContactAt, now) : null;
+const URGENCY_RANK: Record<NextStep["urgency"], number> = { now: 2, soon: 1, later: 0 };
+const moreUrgent = (a: NextStep["urgency"], b: NextStep["urgency"]) => (URGENCY_RANK[a] >= URGENCY_RANK[b] ? a : b);
 
+/** Every step that applies to `c`, best first. */
+export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZone = "UTC"): NextStep[] {
+  const tz = safeTimeZone(timeZone);
+  const days = (from: Date, to: Date = now) => calendarDaysBetween(from, to, tz);
+  const steps: NextStep[] = [];
+  const since = c.lastContactAt ? days(c.lastContactAt) : null;
+
+  // Promises: anything due before today is overdue, and overdue promises always lead (NS-1).
   for (const fu of c.openFollowUps) {
+    const title = capitalize(fu.description);
     if (!fu.dueAt) {
-      steps.push({ kind: "open_promise", title: fu.description, why: "You promised this, with no date set.", urgency: "later", score: 30, followUpId: fu.id });
+      steps.push({ kind: "open_promise", title, why: "You promised this, with no date set.", urgency: "later", score: 30, followUpId: fu.id });
       continue;
     }
-    const overdue = daysBetween(fu.dueAt, now);
-    if (fu.dueAt < now && overdue >= 1) {
-      steps.push({ kind: "keep_promise", title: fu.description, why: `You promised this; ${dueText(fu.dueAt, now)}.`, urgency: "now", score: 100 + Math.min(overdue, 30), followUpId: fu.id });
-    } else if (daysBetween(now, fu.dueAt) <= 7) {
-      steps.push({ kind: "promise_soon", title: fu.description, why: `You promised this; ${dueText(fu.dueAt, now)}.`, urgency: "soon", score: 35, followUpId: fu.id });
-    }
+    const delta = days(now, fu.dueAt);
+    const why = `You promised this; ${dueText(delta)}.`;
+    if (delta < 0) steps.push({ kind: "keep_promise", title, why, urgency: "now", score: 100 + Math.min(-delta, 30), followUpId: fu.id });
+    else if (delta === 0) steps.push({ kind: "keep_promise", title, why, urgency: "now", score: 97, followUpId: fu.id });
+    else if (delta === 1) steps.push({ kind: "promise_soon", title, why, urgency: "soon", score: 65, followUpId: fu.id });
+    else if (delta <= 7) steps.push({ kind: "promise_soon", title, why, urgency: "soon", score: 45, followUpId: fu.id });
   }
 
+  // Reminders due today or earlier, capped below any overdue promise.
   for (const r of c.openReminders) {
-    if (r.dueAt > now) continue;
-    const overdue = Math.max(0, daysBetween(r.dueAt, now));
-    steps.push({ kind: "reminder", title: r.reason, why: overdue ? `Your reminder was due ${ago(overdue)}.` : "Your reminder for today.", urgency: "now", score: 95 + Math.min(overdue, 30), reminderId: r.id });
+    const late = days(r.dueAt);
+    if (late < 0) continue;
+    steps.push({
+      kind: "reminder",
+      title: capitalize(r.reason),
+      why: late === 0 ? "Your reminder for today." : `Your reminder was due ${ago(late)}.`,
+      urgency: "now",
+      score: 95 + Math.min(late, 4),
+      reminderId: r.id,
+    });
   }
 
   if (c.pendingDrafts > 0) {
+    const one = c.pendingDrafts === 1;
     steps.push({
       kind: "send_draft",
-      title: c.pendingDrafts === 1 ? "Send the draft that's waiting" : `Send the ${c.pendingDrafts} drafts that are waiting`,
-      why: `Your assistant drafted it; reply 👍 on iMessage once it's sent.`,
+      title: one ? "Send the draft that's waiting" : `Send the ${c.pendingDrafts} drafts that are waiting`,
+      why: one ? "Your assistant drafted it; reply 👍 on iMessage once it's sent." : "Your assistant drafted them; reply 👍 on iMessage as each one is sent.",
       urgency: "now",
       score: 85,
     });
   }
 
+  // A fresh intro: reply fast. Contact around or after the intro counts as having connected.
   let introPending = false;
   if (c.introducedBy) {
-    const age = daysBetween(c.introducedBy.at, now);
-    const metSince = c.lastContactAt != null && c.lastContactAt >= c.introducedBy.at;
-    if (age <= INTRO_WINDOW_DAYS && !metSince) {
+    const age = days(c.introducedBy.at);
+    const connected = c.lastContactAt != null && days(c.introducedBy.at, c.lastContactAt) >= -INTRO_GRACE_DAYS;
+    if (age <= INTRO_WINDOW_DAYS && !connected) {
       introPending = true;
+      const who = c.introducedBy.name;
+      const identified = f.lpPipeline && isLp(c) && c.lpStage === "identified";
       steps.push({
         kind: "meet_intro",
-        title: `Follow up on ${c.introducedBy.name}'s intro`,
-        why: `${c.introducedBy.name} introduced you ${ago(age)} and you haven't connected yet.`,
+        title: identified
+          ? `Reply to ${who}'s intro and book a first meeting`
+          : age > INTRO_STALE_DAYS
+            ? `Follow up on ${who}'s intro, and own the delay`
+            : `Follow up on ${who}'s intro`,
+        why: c.lastContactAt
+          ? `${who} introduced you ${ago(age)}; you haven't been in touch since.`
+          : `${who} introduced you ${ago(age)} and you haven't connected yet.`,
         urgency: "now",
-        score: 80 + Math.min(Math.max(age, 0), 14),
+        // Fresh intros matter most: a reply within a day or two is what counts.
+        score: 92 - Math.min(Math.max(age, 0), 20) / 2,
+        nextStage: identified ? "intro_made" : undefined,
       });
     }
   }
 
-  const activeLp = f.lpPipeline && c.lpStage != null && ACTIVE_LP_STAGES.includes(c.lpStage) && c.roles.includes("prospective_lp");
-  let raiseStepAdded = false;
-  if (activeLp && c.lpStage) {
-    const play = LP_PLAYBOOK[c.lpStage];
+  // The raise: one step per LP in an active stage (prospects and re-upping LPs alike).
+  let raiseStepAdded = introPending;
+  if (!introPending && f.lpPipeline && c.lpStage && ACTIVE_LP_STAGES.includes(c.lpStage) && isLp(c)) {
+    raiseStepAdded = true;
     const stage = LP_STAGE_LABELS[c.lpStage];
+    const play = LP_PLAYBOOK[c.lpStage];
     const aim = play.next ? ` Next milestone: ${LP_STAGE_LABELS[play.next]}.` : "";
-    if (since == null || since >= LP_MOMENTUM_DAYS) {
-      raiseStepAdded = true;
+    const nextStage = play.next ?? undefined;
+    if (c.health === "cold" && since != null) {
       steps.push({
         kind: "advance_lp",
-        title: play.step,
-        why: `In your raise at ${stage}; ${since == null ? "no touch yet" : `last touch ${ago(since)}`}.${aim}`,
+        title: "Re-engage: share a fund update and ask if it's still a fit",
+        why: `In your raise at ${stage}, but it's been ${gap(since)}.`,
         urgency: "now",
-        score: 70 + (c.health === "cold" ? 10 : 0),
-        nextStage: play.next ?? undefined,
+        score: 80,
+      });
+    } else if (since == null) {
+      steps.push({ kind: "advance_lp", title: lpStep(c, c.lpStage), why: `In your raise at ${stage}; nothing logged yet.${aim}`, urgency: "soon", score: 60, nextStage });
+    } else if (since >= LP_MOMENTUM_DAYS || c.health === "due") {
+      steps.push({
+        kind: "advance_lp",
+        title: lpStep(c, c.lpStage),
+        why: `In your raise at ${stage}; last touch ${ago(since)}.${aim}`,
+        urgency: c.health === "due" ? "now" : "soon",
+        score: 70,
+        nextStage,
       });
     } else {
-      steps.push({ kind: "raise_next", title: play.step, why: `In your raise at ${stage}; you were in touch ${ago(since)}.${aim}`, urgency: "later", score: 20, nextStage: play.next ?? undefined });
+      steps.push({ kind: "raise_next", title: lpStep(c, c.lpStage), why: `In your raise at ${stage}; you were in touch ${ago(since)}.${aim}`, urgency: "later", score: 20, nextStage });
     }
   }
 
-  if (c.health === "never" && !introPending && !raiseStepAdded) {
+  if (c.health === "never" && !raiseStepAdded) {
     const t = tailoredFirstContact(c, f);
-    steps.push({ kind: "first_contact", title: t ?? "Reach out for the first time", why: `You added ${c.name} but haven't been in touch yet.`, urgency: "soon", score: 60, generic: !t });
+    steps.push({ kind: "first_contact", title: t ?? "Get in touch", why: `Nothing logged with ${c.name} yet.`, urgency: "soon", score: 60, generic: !t });
   }
 
+  // Close the loop with whoever made an intro you've since followed up on.
   for (const intro of c.introsGiven) {
-    if (!intro.metAt || daysBetween(intro.metAt, now) > INTRO_WINDOW_DAYS) continue;
-    if (c.lastContactAt && c.lastContactAt >= intro.metAt) continue;
+    if (!intro.metAt || days(intro.at) > INTRO_LOOKBACK_DAYS || days(intro.metAt) > INTRO_WINDOW_DAYS) continue;
+    if (c.lastNonIntroContactAt && c.lastNonIntroContactAt >= intro.metAt) continue;
     steps.push({
       kind: "close_intro_loop",
       title: `Thank ${c.name} and say how it went with ${intro.toName}`,
-      why: `${c.name} introduced you to ${intro.toName}, and you've since met.`,
+      why: `${c.name} introduced you to ${intro.toName}, and you've since been in touch.`,
       urgency: "soon",
       score: 55,
     });
     break;
   }
 
-  if ((c.health === "cold" || c.health === "due") && !raiseStepAdded && since != null && c.cadenceDays) {
+  if (!raiseStepAdded && c.cadenceDays && since != null) {
     const t = tailoredReachOut(c, f);
-    const over = since / c.cadenceDays - 1;
-    steps.push({
-      kind: "reach_out",
-      title: t ?? "Reach out",
-      why: `It's been ${plural(since, "day")}; you aim for every ${c.cadenceDays}.`,
-      urgency: c.health === "cold" ? "now" : "soon",
-      score: c.health === "cold" ? 50 + Math.min(Math.round(over * 10), 20) : 40,
-      generic: !t,
-    });
+    const quality = f.dealSources && c.roles.includes("deal_source") ? (c.dealSourceQuality === "high" ? 5 : c.dealSourceQuality === "low" ? -10 : 0) : 0;
+    if (c.health === "cold" || c.health === "due") {
+      const over = since / c.cadenceDays - 1;
+      steps.push({
+        kind: "reach_out",
+        title: t ?? "Reach out",
+        why: `It's been ${gap(since)}; you aim for ${every(c.cadenceDays)}.`,
+        urgency: c.health === "cold" ? "now" : "soon",
+        score: (c.health === "cold" ? 50 + Math.min(Math.round(over * 10), 20) : 40) + quality,
+        generic: !t,
+      });
+    } else if (c.health === "fresh" || c.health === "warm") {
+      const dueBy = new Date(c.lastContactAt!.getTime() + c.cadenceDays * 86_400_000);
+      if (days(now, dueBy) <= 0) {
+        // Health counts 24-hour periods; by the calendar the next touch is due today.
+        steps.push({ kind: "reach_out", title: t ?? "Reach out", why: `You aim for ${every(c.cadenceDays)}, and that's today.`, urgency: "soon", score: 38 + quality, generic: !t });
+      } else {
+        steps.push({
+          kind: "all_good",
+          title: "Nothing needed right now",
+          why: `You were in touch ${ago(since)}; next touch around ${dueBy.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: tz })}.`,
+          urgency: "later",
+          score: 0,
+          dueBy,
+        });
+      }
+    }
   }
 
   if (c.health === "no_cadence") {
     steps.push({ kind: "set_cadence", title: "Decide how often to keep in touch", why: "With no schedule, they won't come up on This week.", urgency: "later", score: 5 });
   }
 
-  if ((c.health === "fresh" || c.health === "warm") && c.lastContactAt && c.cadenceDays) {
-    const dueBy = new Date(c.lastContactAt.getTime() + c.cadenceDays * 86_400_000);
-    steps.push({
-      kind: "all_good",
-      title: "Nothing needed right now",
-      why: `You were in touch ${ago(since ?? 0)}; next touch around ${dueBy.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}.`,
-      urgency: "later",
-      score: 0,
-      dueBy,
-    });
-  }
+  return rank(steps);
+}
 
-  return steps.sort((a, b) => b.score - a.score);
+/**
+ * Order the steps. A specific reason to get in touch stands in for a generic
+ * "Reach out", and a thank-you leads a cold introducer; "nothing needed" only
+ * stands alone; the same action never shows twice.
+ */
+function rank(steps: NextStep[]): NextStep[] {
+  let out = [...steps];
+  const reach = out.find((s) => s.kind === "reach_out");
+  if (reach) {
+    const kinds = reach.generic ? ["close_intro_loop", "promise_soon", "open_promise"] : ["close_intro_loop"];
+    const specific = out.filter((s) => kinds.includes(s.kind)).sort((a, b) => b.score - a.score)[0];
+    if (specific && specific.score <= reach.score) {
+      specific.score = reach.score + 1;
+      specific.urgency = moreUrgent(specific.urgency, reach.urgency);
+      if (reach.generic) out = out.filter((s) => s !== reach);
+    }
+  }
+  if (out.some((s) => s.kind !== "all_good" && s.kind !== "set_cadence" && s.urgency !== "later")) out = out.filter((s) => s.kind !== "all_good");
+  out.sort((a, b) => b.score - a.score);
+  const seen = new Set<string>();
+  return out.filter((s) => {
+    const key = s.title.trim().toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** The next step and up to `also` more. */
-export function topSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, also = 2): { next: NextStep | null; more: NextStep[] } {
-  const all = nextSteps(c, now, f);
+export function topSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZone = "UTC", also = 2): { next: NextStep | null; more: NextStep[] } {
+  const all = nextSteps(c, now, f, timeZone);
   return { next: all[0] ?? null, more: all.slice(1, 1 + also).filter((s) => s.kind !== "all_good") };
 }

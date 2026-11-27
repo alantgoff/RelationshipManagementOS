@@ -6,6 +6,7 @@ import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { ROLES, ROLE_LABELS, type Role } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
+import { compareForDashboard } from "@/domain/health";
 import { daysAgo, relativeDue } from "@/lib/format";
 import { getDashboard } from "@/server/queries/dashboard";
 import { nextStepsFor } from "@/server/queries/next-steps";
@@ -20,7 +21,17 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const roleFilter = f.roles && (ROLES as readonly string[]).includes(role ?? "") ? (role as Role) : undefined;
   const d = await getDashboard(roleFilter);
   const card = progressCardProps(progress);
-  const steps = await nextStepsFor(d.attention, f);
+  // This week lists who needs you, ranked by the next-step model (spec 0004): everyone due or cold by their
+  // cadence, plus anyone whose next step is urgent (an overdue promise, a fresh intro, an LP gone quiet).
+  const steps = await nextStepsFor(d.all, f);
+  const due = new Set(d.attention.map((p) => p.id));
+  const topScore = (id: string) => steps.get(id)?.[0]?.score ?? 0;
+  const rows = d.all
+    .filter((p) => {
+      const s = steps.get(p.id)?.[0];
+      return due.has(p.id) || (s != null && s.kind !== "all_good" && (s.urgency === "now" || s.score >= 60));
+    })
+    .sort((a, b) => topScore(b.id) - topScore(a.id) || compareForDashboard(a, b));
   // Controls follow the level; data always shows (spec 0003): promises the agent saved appear before the tools unlock.
   const showFollowUps = f.followUps || d.followUps.length > 0;
   const showReminders = f.reminders || d.reminders.length > 0;
@@ -31,7 +42,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <div>
           <h1 className="text-xl font-semibold">This week</h1>
           <p className="text-sm text-muted">
-            {d.attention.length} of {d.totals.withCadence} people with a cadence need attention.
+            {rows.length === 0 ? "Nobody needs you right now." : `${rows.length} ${rows.length === 1 ? "person needs" : "people need"} you this week.`}
           </p>
         </div>
         <Link href="/people/new" className="btn btn-primary">+ New person</Link>
@@ -64,18 +75,18 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
       <section className="card p-0 overflow-hidden" aria-labelledby="attention">
         <h2 id="attention" className="px-4 py-3 text-sm font-semibold border-b border-border">Reach out</h2>
-        {d.attention.length === 0 ? (
+        {rows.length === 0 ? (
           <p className="px-4 py-6 text-sm text-muted">Everyone with a cadence is warm. Nice.</p>
         ) : (
           <ul className="divide-y divide-border" data-testid="attention-list">
-            {d.attention.map((p) => (
+            {rows.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-3 px-4 py-3" data-testid="attention-row">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
                     <HealthBadge health={p.health} />
                     <span className="text-xs text-muted">
-                      {daysAgo(p.lastInteractionAt)} · every {p.cadenceDays}d
+                      {daysAgo(p.lastInteractionAt)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : ""}
                     </span>
                   </div>
                   <NextStepLine step={steps.get(p.id)?.[0]} />

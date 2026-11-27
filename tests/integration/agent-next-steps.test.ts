@@ -43,7 +43,7 @@ describe("the agent's next steps", () => {
   it("get_person leads with the next step and why, worded for the owner's level", async () => {
     const id = await priya();
     let dossier = (await call("get_person", { person_id: shortId(id) })).text.split("\n");
-    expect(dossier[1]).toBe("Next step: Reach out (It's been 30 days; you aim for every 21.)");
+    expect(dossier[1]).toBe("Next step: Reach out (It's been 30 days; you aim for every 21 days.)");
 
     await setShowAllFeatures(true);
     dossier = (await call("get_person", { person_id: shortId(id) })).text.split("\n");

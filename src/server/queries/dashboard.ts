@@ -27,6 +27,8 @@ export interface DashboardReminder {
 
 export interface Dashboard {
   attention: PersonRow[];
+  /** Every live person matching the filter, for callers that rank them another way (This week's next steps). */
+  all: PersonRow[];
   followUps: DashboardFollowUp[];
   reminders: DashboardReminder[];
   totals: { people: number; withCadence: number };
@@ -91,6 +93,7 @@ export async function getDashboard(roleFilter?: Role, now = new Date()): Promise
 
   return {
     attention,
+    all,
     followUps: fuRows.map((f) => ({ ...f, overdue: f.dueAt != null && f.dueAt < now })),
     reminders: remRows.map((r) => ({ id: r.id, reason: r.reason, dueAt: r.dueAt, personId: r.personId, personName: r.personName, overdue: r.dueAt < now })),
     totals: { people: all.length, withCadence: all.filter((p) => p.cadenceDays != null).length },

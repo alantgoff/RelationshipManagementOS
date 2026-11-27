@@ -6,6 +6,7 @@ import { encrypt } from "@/lib/crypto";
 import { logInteraction } from "@/server/actions/interactions";
 import { createPerson, setLpStage } from "@/server/actions/people";
 import { createReminder, snoozeReminder } from "@/server/actions/reminders";
+import { updateSettings } from "@/server/actions/settings";
 import { contactSnapshots, nextStepsFor } from "@/server/queries/next-steps";
 import { listPeople } from "@/server/queries/people";
 import { actAs, daysAgo, daysFromNow, resetDb, teardownDb } from "./helpers";
@@ -55,7 +56,7 @@ describe("next-step snapshots (spec 0004)", () => {
 
     const steps = await nextStepsFor(await rows(), all);
     expect(steps.get(leo.id)?.[0]).toMatchObject({ kind: "keep_promise", title: "Send Leo the memo" });
-    expect(steps.get(dana.id)?.map((s) => s.kind).slice(0, 2)).toEqual(["send_draft", "meet_intro"]);
+    expect(steps.get(dana.id)?.map((s) => s.kind).slice(0, 2)).toEqual(["meet_intro", "send_draft"]);
     expect(steps.get(dana.id)?.map((s) => s.kind)).not.toContain("reminder");
   });
 
@@ -77,6 +78,40 @@ describe("next-step snapshots (spec 0004)", () => {
     expect(full[0]).toMatchObject({ kind: "advance_lp", title: "Book a first meeting", nextStage: "first_meeting" });
     const plain = (await nextStepsFor(await rows(), featuresAt(1))).get(priya.id)!;
     expect(plain[0]).toMatchObject({ kind: "reach_out", title: "Reach out", generic: true });
+  });
+
+  it("an introducer's own intros aren't reporting back, and a meeting logged before the intro counts", async () => {
+    const leo = await createPerson({ fullName: "Leo Park", roles: ["deal_source"], cadenceDays: 30 });
+    const dana = await createPerson({ fullName: "Dr. Dana Lee", roles: ["founder"], cadenceDays: 45 });
+    const kai = await createPerson({ fullName: "Kai Wu", roles: ["founder"], cadenceDays: 45 });
+    // The owner met Dana a day before logging Leo's intro to her, then Leo sent another intro (Kai).
+    await log(dana.id, daysAgo(9));
+    await log(leo.id, daysAgo(8), { type: "intro", summary: "Intro to Dana", introducedPersonId: dana.id });
+    await log(leo.id, daysAgo(2), { type: "intro", summary: "Intro to Kai", introducedPersonId: kai.id });
+    const snaps = await contactSnapshots(await rows());
+    expect(snaps.get(leo.id)).toMatchObject({ lastNonIntroContactAt: null });
+    expect(snaps.get(leo.id)?.introsGiven.map((i) => [i.toName, i.metAt !== null])).toEqual([
+      ["Kai", false],
+      ["Dana", true],
+    ]);
+    const steps = await nextStepsFor(await rows(), all);
+    expect(steps.get(leo.id)?.[0]).toMatchObject({ kind: "close_intro_loop", title: "Thank Leo and say how it went with Dana" });
+    expect(steps.get(dana.id)?.map((s) => s.kind)).not.toContain("meet_intro");
+    expect(steps.get(kai.id)?.[0]).toMatchObject({ kind: "meet_intro", title: "Follow up on Leo's intro" });
+  });
+
+  it("counts days in the owner's timezone", async () => {
+    await updateSettings({ timezone: "America/New_York", defaultCadences: {} });
+    const sam = await createPerson({ fullName: "Sam Lee", roles: [], cadenceDays: 30 });
+    // Logged at noon New York yesterday; now is 9:30 New York.
+    const now = new Date();
+    const local = new Date(now.toLocaleString("en-US", { timeZone: "America/New_York" }));
+    const offset = now.getTime() - local.getTime();
+    const nineThirty = new Date(Date.UTC(local.getFullYear(), local.getMonth(), local.getDate(), 9, 30) + offset);
+    const yesterdayNoon = new Date(Date.UTC(local.getFullYear(), local.getMonth(), local.getDate() - 1, 12, 0) + offset);
+    await logInteraction({ personId: sam.id, type: "call", summary: "Call", occurredAt: yesterdayNoon, notes: "", introducedPersonId: null, followUps: [{ description: "send the memo", dueAt: yesterdayNoon }] });
+    const steps = await nextStepsFor(await listPeople({ sort: "name" }, nineThirty), all, nineThirty);
+    expect(steps.get(sam.id)?.[0]).toMatchObject({ kind: "keep_promise", title: "Send the memo", why: "You promised this; it was due yesterday." });
   });
 
   it("returns nothing for an empty list without querying", async () => {

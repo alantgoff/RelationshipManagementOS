@@ -55,7 +55,8 @@ test.describe("next step with each contact", () => {
     await createPerson(page, name, ["Prospective LP"]);
     await page.getByLabel("LP stage").selectOption("first_meeting");
     const card = page.getByTestId("next-step");
-    await card.getByRole("button", { name: "Log it" }).click();
+    await expect(card.getByTestId("next-step-title")).toContainText("Send the deck and offer data room access");
+    await card.getByRole("button", { name: "Log it", exact: true }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Summary").fill("Sent the deck");
     await dialog.getByLabel("Type").selectOption("email");

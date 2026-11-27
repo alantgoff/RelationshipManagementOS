@@ -130,6 +130,39 @@ describe("composeInboundText", () => {
     expect(out).not.toContain("<");
   });
 
+  it("keeps the owner's own '<' (and everything after it) when the cut lands later in their text", () => {
+    const longOwner = `Acme wants a valuation <$40M; Leo thinks it's fair. ${"Priya wants the deck; Leo is in for 100k. ".repeat(20)}`.trim();
+    const out = composeInboundText(longOwner, [contact("Tom Becker; email tom@beckerfo.com")], 300);
+    expect(out.length).toBeLessThanOrEqual(300);
+    expect(out.length).toBeGreaterThan(250);
+    expect(out).toContain("<$40M; Leo thinks it's fair. Priya wants the deck");
+    expect(longOwner.startsWith(out.slice(0, -1))).toBe(true);
+    expect(out.endsWith("…")).toBe(true);
+  });
+
+  it("keeps a voice note after owner text with a '<' when the cut lands in the transcript", () => {
+    const owner = "Term sheet: valuation <$40M, 2x liquidation pref";
+    const voice: ProcessedMedia = { kind: "audio", contentType: "audio/x-caf", derivedText: `Note to self: ${"follow up with Leo about the Acme pro rata. ".repeat(10)}` };
+    const out = composeInboundText(owner, [voice], 200);
+    expect(out.length).toBeLessThanOrEqual(200);
+    expect(out.startsWith(`${owner}\n[Voice note] Note to self: follow up with Leo`)).toBe(true);
+    expect(out.endsWith("…")).toBe(true);
+  });
+
+  it("a '<' in an unclosed owner text is kept, and a partial tag after it is still dropped", () => {
+    const owner = "Raise <$5M from Halcyon?";
+    const media = [image("A business card: Tom Becker, Partner, Becker FO. ".repeat(10))];
+    const full = uncut(owner, media);
+    const tagAt = full.indexOf("<attachment");
+    for (let k = 1; k < '<attachment type="image">'.length; k++) {
+      const out = composeInboundText(owner, media, keeping(tagAt + k));
+      expect(out, `cut ${k} chars into the tag`).toBe(`${owner}…`);
+    }
+    // Cut right inside the owner's text, just after the "<".
+    const at = owner.indexOf("<") + 2;
+    expect(composeInboundText(owner, media, keeping(at))).toBe(`${owner.slice(0, at)}…`);
+  });
+
   it("cuts an unreadable-attachment note like plain text", () => {
     const failed: ProcessedMedia = { kind: "image", contentType: "image/png", error: `download failed: HTTP 410 ${"x".repeat(200)}` };
     const out = composeInboundText(OWNER, [failed], 120);

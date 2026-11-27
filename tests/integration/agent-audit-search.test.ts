@@ -136,6 +136,15 @@ describe("audit rows keep no draft text or long free text", () => {
     expect(outcome.ok, outcome.text).toBe(true);
     expect(row).toMatchObject({ tool: "log_interaction", ok: true, input: args });
   });
+
+  it("a valid call keeps only the arguments its tool accepts, not extra keys the model added", async () => {
+    const priya = await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"] });
+    const args = { person_id: shortId(priya.id), type: "call", summary: "Quick call", message_to_send: SECRET, follow_ups: [{ description: "Send the deck", draft: SECRET }] };
+    const { outcome, row } = await audited("log_interaction", args);
+    expect(outcome.ok, outcome.text).toBe(true);
+    expect(row.input).toEqual({ person_id: shortId(priya.id), type: "call", summary: "Quick call", follow_ups: [{ description: "Send the deck" }] });
+    expect(JSON.stringify(row.input)).not.toContain("oversubscribed");
+  });
 });
 
 describe("why after the brief", () => {

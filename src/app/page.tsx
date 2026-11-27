@@ -111,13 +111,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             <p className="text-sm text-muted">Nothing due this week.</p>
           ) : (
             <ul className="grid gap-2" data-testid="followup-list">
-              {d.followUps.map((f) => (
-                <li key={f.id} className="flex items-start justify-between gap-2">
-                  <FollowUpCheckbox id={f.id} done={false} label={f.description} />
+              {d.followUps.map((fu) => (
+                <li key={fu.id} className="flex items-start justify-between gap-2">
+                  <FollowUpCheckbox id={fu.id} done={false} label={fu.description} readOnly={!f.followUps} />
                   <span className="shrink-0 text-xs text-muted text-right">
-                    <Link href={`/people/${f.personId}`} className="hover:underline">{f.personName}</Link>
+                    <Link href={`/people/${fu.personId}`} className="hover:underline">{fu.personName}</Link>
                     <br />
-                    <span className={f.overdue ? "text-red-700" : ""}>{relativeDue(f.dueAt)}</span>
+                    <span className={fu.overdue ? "text-red-700" : ""}>{relativeDue(fu.dueAt)}</span>
                   </span>
                 </li>
               ))}
@@ -139,7 +139,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                     <span className="text-muted"> · {r.reason} · </span>
                     <span className={r.overdue ? "text-red-700" : "text-muted"}>{relativeDue(r.dueAt)}</span>
                   </span>
-                  <ReminderControls id={r.id} />
+                  <ReminderControls id={r.id} readOnly={!f.reminders} />
                 </li>
               ))}
             </ul>

@@ -137,5 +137,14 @@ test.describe("guided ramp", () => {
     const card = page.getByTestId("next-step");
     await expect(card.getByTestId("next-step-title")).toContainText(promise);
     await expect(card.getByRole("button", { name: "Mark done" })).toHaveCount(0);
+
+    // This week shows the same data with the same rule: no checkbox, no reminder buttons.
+    await page.goto("/");
+    const homePromise = page.getByTestId("followup-list").getByRole("listitem").filter({ hasText: promise });
+    await expect(homePromise).toBeVisible();
+    await expect(homePromise.getByRole("checkbox")).toHaveCount(0);
+    const homeReminder = page.getByRole("region", { name: "Reminders" }).getByRole("listitem").filter({ hasText: reason });
+    await expect(homeReminder).toBeVisible();
+    await expect(homeReminder.getByRole("button")).toHaveCount(0);
   });
 });

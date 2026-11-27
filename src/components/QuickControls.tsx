@@ -123,3 +123,23 @@ export function ArchiveButton({ personId, archived }: { personId: string; archiv
     </button>
   );
 }
+
+/** A promise kept: mark the follow-up done (from a next step). */
+export function FollowUpDoneButton({ id }: { id: string }) {
+  const { pending, run } = useAction();
+  return (
+    <button type="button" className="btn" disabled={pending} onClick={() => run(() => setFollowUpDone(id, true))}>
+      Mark done
+    </button>
+  );
+}
+
+/** Move an LP to the stage a next step aims for. */
+export function AdvanceLpButton({ personId, stage }: { personId: string; stage: LpStage }) {
+  const { pending, run } = useAction();
+  return (
+    <button type="button" className="btn" disabled={pending} onClick={() => run(() => setLpStage(personId, stage))}>
+      Move to {LP_STAGE_LABELS[stage]}
+    </button>
+  );
+}

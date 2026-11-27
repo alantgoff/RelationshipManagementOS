@@ -2,12 +2,14 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { HealthBadge } from "@/components/HealthBadge";
 import { LogInteractionDialog } from "@/components/LogInteractionDialog";
+import { NextStepCard } from "@/components/NextStepCard";
 import { ArchiveButton, DealQualitySelect, FollowUpCheckbox, LpStageSelect, ReminderControls, ReminderForm } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { INTERACTION_TYPE_LABELS } from "@/domain/enums";
 import { daysAgo, formatDate, relativeDue } from "@/lib/format";
 import { listPeopleForPicker } from "@/server/queries/people";
 import { getPerson } from "@/server/queries/person";
+import { nextStepsFor } from "@/server/queries/next-steps";
 import { getProgress } from "@/server/queries/progress";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +18,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
   const { id } = await params;
   const [p, picker, { features: f }] = await Promise.all([getPerson(id), listPeopleForPicker(), getProgress()]);
   if (!p) notFound();
+  const steps = p.archivedAt ? [] : ((await nextStepsFor([p], f)).get(p.id) ?? []);
   const isLp = f.lpPipeline && (p.roles.includes("prospective_lp") || p.roles.includes("committed_lp"));
   const isDealSource = f.dealSources && p.roles.includes("deal_source");
   const openFollowUps = p.timeline.flatMap((i) => i.followUps.filter((fu) => !fu.completedAt));
@@ -61,6 +64,8 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
         )}
         {f.details && p.notes && <p className="whitespace-pre-wrap text-sm border-t border-border pt-3">{p.notes}</p>}
       </header>
+
+      <NextStepCard personId={p.id} personName={p.fullName} steps={steps} features={f} people={picker} />
 
       <div className="grid gap-6 md:grid-cols-[2fr_1fr]">
         <section aria-labelledby="timeline" className="grid content-start gap-3">

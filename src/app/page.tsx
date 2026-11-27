@@ -5,8 +5,10 @@ import { ProgressCard } from "@/components/ProgressCard";
 import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { ROLES, ROLE_LABELS, type Role } from "@/domain/enums";
+import type { NextStep } from "@/domain/next-steps";
 import { daysAgo, relativeDue } from "@/lib/format";
 import { getDashboard } from "@/server/queries/dashboard";
+import { nextStepsFor } from "@/server/queries/next-steps";
 import { getProgress, progressCardProps } from "@/server/queries/progress";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +20,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const roleFilter = f.roles && (ROLES as readonly string[]).includes(role ?? "") ? (role as Role) : undefined;
   const d = await getDashboard(roleFilter);
   const card = progressCardProps(progress);
+  const steps = await nextStepsFor(d.attention, f);
   const showFollowUps = f.followUps;
   const showReminders = f.reminders;
 
@@ -74,6 +77,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                       {daysAgo(p.lastInteractionAt)} · every {p.cadenceDays}d
                     </span>
                   </div>
+                  <NextStepLine step={steps.get(p.id)?.[0]} />
                   <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
                     {f.roles && <RoleChips roles={p.roles} />}
                     {p.lastSummary && <span className="truncate">Last: {p.lastSummary}</span>}
@@ -133,5 +137,16 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       </div>
       )}
     </div>
+  );
+}
+
+/** The decision model's next step for a row (spec 0004), when it says more than "Reach out". */
+function NextStepLine({ step }: { step: NextStep | undefined }) {
+  if (!step || step.generic || step.kind === "all_good" || step.kind === "set_cadence") return null;
+  return (
+    <p className="mt-1 text-sm" data-testid="row-next-step">
+      <span className="text-muted">Next: </span>
+      {step.title}
+    </p>
   );
 }

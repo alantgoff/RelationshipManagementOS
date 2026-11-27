@@ -94,7 +94,8 @@ export function PersonForm({
   features: FormFeatures;
 }) {
   const router = useRouter();
-  const [v, setV] = useState(initial);
+  // Before custom cadences unlock, a new person starts at "every month" so they show up on This week.
+  const [v, setV] = useState(() => (!initial.id && !features.customCadence && initial.cadenceDays === "" ? { ...initial, cadenceDays: "30" } : initial));
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const set = <K extends keyof PersonFormValues>(k: K, val: PersonFormValues[K]) => setV((s) => ({ ...s, [k]: val }));

@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { clampLevel, FEATURES, featuresAt, LEVELS, MAX_LEVEL, nextLevel, type ProgressStats } from "@/domain/progression";
+
+const none: ProgressStats = { people: 0, peopleWithCadence: 0, interactions: 0, promises: 0, promisesKept: 0, peopleWithRoles: 0, fundSignals: 0 };
+const lots: ProgressStats = { people: 99, peopleWithCadence: 99, interactions: 99, promises: 99, promisesKept: 99, peopleWithRoles: 99, fundSignals: 99 };
+
+describe("guided ramp levels", () => {
+  it("are numbered 1..n, each level after the first has goals, and every feature unlocks exactly once", () => {
+    expect(LEVELS.map((l) => l.number)).toEqual(Array.from({ length: MAX_LEVEL }, (_, i) => i + 1));
+    expect(LEVELS[0].goals).toEqual([]);
+    for (const l of LEVELS.slice(1)) {
+      expect(l.goals.length).toBeGreaterThan(0);
+      expect(l.whatsNew.length).toBeGreaterThan(0);
+      expect(l.unlocks.length).toBeGreaterThan(0);
+    }
+    const unlocked = LEVELS.flatMap((l) => l.unlocks);
+    expect([...unlocked].sort()).toEqual([...FEATURES].sort());
+  });
+
+  it("start with nothing extra, add features level by level, and show everything on request", () => {
+    expect(Object.values(featuresAt(1)).every((on) => !on)).toBe(true);
+    let previous = featuresAt(1);
+    for (let level = 2; level <= MAX_LEVEL; level++) {
+      const now = featuresAt(level);
+      for (const f of FEATURES) if (previous[f]) expect(now[f]).toBe(true); // never taken away
+      for (const f of LEVELS[level - 1].unlocks) expect([previous[f], now[f]]).toEqual([false, true]);
+      previous = now;
+    }
+    expect(Object.values(featuresAt(MAX_LEVEL)).every(Boolean)).toBe(true);
+    expect(Object.values(featuresAt(1, true)).every(Boolean)).toBe(true);
+  });
+
+  it("report progress toward the next level, capped at each target, and ready only when every goal is met", () => {
+    const start = nextLevel(1, none)!;
+    expect(start.level.number).toBe(2);
+    expect(start.ready).toBe(false);
+    expect(start.goals.every((g) => g.current === 0 && !g.done)).toBe(true);
+
+    const half = nextLevel(1, { ...none, peopleWithCadence: 5, interactions: 1 })!;
+    expect(half.goals.map((g) => [g.current, g.target, g.done])).toEqual([
+      [3, 3, true],
+      [1, 3, false],
+    ]);
+    expect(half.ready).toBe(false);
+    expect(nextLevel(1, lots)!.ready).toBe(true);
+  });
+
+  it("stop at the top level and clamp stored values into range", () => {
+    expect(nextLevel(MAX_LEVEL, lots)).toBeNull();
+    expect([clampLevel(0), clampLevel(2.7), clampLevel(99), clampLevel(Number.NaN)]).toEqual([1, 2, MAX_LEVEL, 1]);
+  });
+});

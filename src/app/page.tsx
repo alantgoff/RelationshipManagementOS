@@ -18,9 +18,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const roleFilter = f.roles && (ROLES as readonly string[]).includes(role ?? "") ? (role as Role) : undefined;
   const d = await getDashboard(roleFilter);
   const card = progressCardProps(progress);
-  // Unlocked tools always show; a list the agent filled before its tool unlocked shows too.
-  const showFollowUps = f.followUps || d.followUps.length > 0;
-  const showReminders = f.reminders || d.reminders.length > 0;
+  const showFollowUps = f.followUps;
+  const showReminders = f.reminders;
 
   return (
     <div className="grid gap-6">

@@ -1,0 +1,83 @@
+import { expect, test, type Page } from "@playwright/test";
+import postgres from "postgres";
+import { E2E_USER } from "./global-setup";
+import { logInteraction, uniq } from "./helpers";
+
+/**
+ * Spec 0003: a new owner sees a few actions, earns the next level, unlocks it,
+ * and the new tools appear. The rest of the suite runs with every feature on.
+ */
+
+const db = () => postgres(process.env.TEST_DATABASE_URL ?? "postgres://rmos:rmos@localhost:5432/rmos_test", { max: 1 });
+
+async function setRamp(state: { level: number; levelSeen: number; showAll: boolean }) {
+  const sql = db();
+  try {
+    await sql`update user_settings set level = ${state.level}, level_seen = ${state.levelSeen}, show_all_features = ${state.showAll} where user_id = ${E2E_USER}`;
+  } finally {
+    await sql.end();
+  }
+}
+
+/** Add a person through the level-1 form: a name and how often. */
+async function addPerson(page: Page, name: string) {
+  await page.goto("/people/new");
+  await expect(page.getByLabel("Email")).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: "Friend" })).toHaveCount(0);
+  await page.getByLabel("Full name").fill(name);
+  await page.getByLabel("How often do you want to be in touch?").selectOption({ label: "Every 2 weeks" });
+  await page.getByRole("button", { name: "Create person" }).click();
+  await page.waitForURL(/\/people\/[0-9a-f-]{36}$/);
+}
+
+test.describe.configure({ mode: "serial" });
+
+test.describe("guided ramp", () => {
+  test.afterAll(async () => setRamp({ level: 1, levelSeen: 1, showAll: true }));
+
+  test("level 1 is a few actions; meeting the goals unlocks Promises, one level at a time", async ({ page }) => {
+    await setRamp({ level: 1, levelSeen: 1, showAll: false });
+    await page.goto("/");
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await expect(nav.getByRole("link", { name: "Import" })).toHaveCount(0);
+    await expect(nav.getByRole("link", { name: "Settings" })).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Filter by role" })).toHaveCount(0);
+    await expect(page.getByTestId("progress-card")).toContainText("Level 1 of 5");
+
+    // Three people and three touchpoints (earlier tests may already have met the goals; this makes sure).
+    for (let i = 0; i < 3; i++) {
+      await addPerson(page, uniq("Ramp person"));
+      const dialog = page.getByRole("dialog");
+      await page.getByRole("button", { name: "Log interaction" }).click();
+      await expect(dialog.getByRole("textbox", { name: "Notes" })).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "+ Add follow-up" })).toHaveCount(0);
+      await expect(dialog.getByLabel("Type").locator("option", { hasText: "Intro" })).toHaveCount(0);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await logInteraction(page, { summary: "Caught up" });
+    }
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "Unlock Promises" }).click();
+    const news = page.getByTestId("whats-new");
+    await expect(news).toContainText("Level 2 unlocked");
+    await expect(news).toContainText("Promises");
+    await page.getByRole("button", { name: "Got it" }).click();
+    await expect(news).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Open follow-ups" })).toBeVisible();
+    await expect(page.getByTestId("progress-card")).toContainText("Level 2 of 5");
+  });
+
+  test("skip ahead shows everything; Settings brings the guided ramp back", async ({ page }) => {
+    await setRamp({ level: 1, levelSeen: 1, showAll: false });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Skip ahead and show everything" }).click();
+    await expect(page.getByRole("navigation", { name: "Filter by role" })).toBeVisible();
+    await expect(page.getByTestId("progress-card")).toHaveCount(0);
+
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("button", { name: "Back to the guided ramp" }).click();
+    await expect(page.getByRole("button", { name: "Show everything now" })).toBeVisible();
+    await page.goto("/");
+    await expect(page.getByTestId("progress-card")).toContainText("Level 1 of 5");
+  });
+});

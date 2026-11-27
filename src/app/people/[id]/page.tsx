@@ -20,9 +20,9 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
   const isDealSource = f.dealSources && p.roles.includes("deal_source");
   const openFollowUps = p.timeline.flatMap((i) => i.followUps.filter((fu) => !fu.completedAt));
   const openReminders = p.reminders.filter((r) => !r.completedAt);
-  // Controls follow the guided ramp (spec 0003); data already there (say, from the agent) still shows.
-  const showFollowUps = f.followUps || openFollowUps.length > 0;
-  const showReminders = f.reminders || openReminders.length > 0;
+  // Sections follow the guided ramp (spec 0003); promises on a logged touchpoint still show in the timeline.
+  const showFollowUps = f.followUps;
+  const showReminders = f.reminders;
   const hasContact = f.details && Boolean(p.email || p.phone || p.howWeMet);
 
   return (

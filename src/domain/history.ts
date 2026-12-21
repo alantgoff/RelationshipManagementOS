@@ -1,3 +1,4 @@
+import { localDate, safeTimeZone } from "@/lib/time";
 import type { InteractionType } from "./enums";
 
 /**
@@ -9,6 +10,14 @@ import type { InteractionType } from "./enums";
 
 /** How far back conversations are read. */
 export const HISTORY_LOOKBACK_DAYS = 730;
+/** Only gaps that closed this recently say how the two of them talk now. */
+const RHYTHM_WINDOW_DAYS = 540;
+/** Contact days this close together are one exchange, not a rhythm. */
+const EPISODE_JOIN_DAYS = 2;
+const MIN_GAPS = 4;
+const MAX_GAPS = 6;
+/** A rhythm read off less than eight weeks of contact is a burst, not a habit. */
+const MIN_SPAN_DAYS = 56;
 
 export interface Touch {
   at: Date;
@@ -53,14 +62,66 @@ export function suggestedCadence(rhythmDays: number, custom: boolean): number | 
   return ladder.find((d) => d >= 0.8 * rhythmDays) ?? null;
 }
 
+const dayNumber = (d: Date, tz: string) => Date.parse(`${localDate(d, tz)}T00:00:00Z`) / 86_400_000;
+
+interface Episode {
+  first: number;
+  last: number;
+}
+
+/** Runs of sorted contact days, each day at most EPISODE_JOIN_DAYS after the one before. */
+function episodesOf(days: number[]): Episode[] {
+  const episodes: Episode[] = [];
+  for (const day of days) {
+    const current = episodes[episodes.length - 1];
+    if (current && day - current.last <= EPISODE_JOIN_DAYS) current.last = day;
+    else episodes.push({ first: day, last: day });
+  }
+  return episodes;
+}
+
+/** The median of the used gaps, or null below any bar: enough gaps, regular, not bursty, deep enough. */
+function rhythmOf(gaps: number[], days: number[], episodes: number, today: number): Rhythm | null {
+  if (gaps.length < MIN_GAPS) return null;
+  const m = median(gaps);
+  // Tenths keep the 0.6M and 1.7M band edges, and the 0.6n bar, exact.
+  const regular = gaps.filter((g) => 10 * g >= 6 * m && 10 * g <= 17 * m).length;
+  if (10 * regular < 6 * gaps.length) return null;
+  if (days.length > 2 * episodes) return null;
+  const recent = days.filter((d) => today - d <= RHYTHM_WINDOW_DAYS);
+  if (recent[recent.length - 1] - recent[0] < MIN_SPAN_DAYS) return null;
+  return { days: m, gaps: gaps.length };
+}
+
 export function learnHistory(
   input: { touches: Touch[]; recordEditedAt: Date; lpStageSince: Date | null },
   now: Date,
   timeZone: string,
 ): Learned {
-  // Contract stub (spec 0005 §1): replaced by the signals work package.
-  void input;
-  void now;
-  void timeZone;
-  return { contactDays: 0, rhythm: null, gapsSinceEdit: 0, deepSinceStage: null };
+  const tz = safeTimeZone(timeZone);
+  const today = dayNumber(now, tz);
+  // Notes are not contact, and nothing dated after today has happened yet.
+  const talks = input.touches
+    .filter((t) => t.type !== "note")
+    .map((t) => ({ ...t, day: dayNumber(t.at, tz) }))
+    .filter((t) => t.day <= today);
+
+  const days = [...new Set(talks.filter((t) => today - t.day <= HISTORY_LOOKBACK_DAYS).map((t) => t.day))].sort((a, b) => a - b);
+  const episodes = episodesOf(days);
+  const used = episodes
+    .slice(1)
+    .map((e, i) => ({ days: e.first - episodes[i].last, closedOn: e.first }))
+    .filter((g) => today - g.closedOn <= RHYTHM_WINDOW_DAYS)
+    .slice(-MAX_GAPS);
+
+  const editedOn = dayNumber(input.recordEditedAt, tz);
+  const stageDay = input.lpStageSince && dayNumber(input.lpStageSince, tz);
+  const deep = stageDay === null ? [] : talks.filter((t) => (t.type === "meeting" || t.type === "call") && t.day > stageDay);
+
+  return {
+    contactDays: days.length,
+    rhythm: rhythmOf(used.map((g) => g.days), days, episodes.length, today),
+    gapsSinceEdit: used.filter((g) => g.closedOn > editedOn).length,
+    deepSinceStage: deep.length > 0 ? { count: deep.length, lastAt: deep.reduce((latest, t) => (t.at > latest ? t.at : latest), deep[0].at) } : null,
+  };
 }

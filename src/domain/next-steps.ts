@@ -1,6 +1,8 @@
 import { localDate, safeTimeZone } from "@/lib/time";
 import { LP_STAGE_LABELS, type DealSourceQuality, type Health, type LpStage, type Role } from "./enums";
 import type { Learned } from "./history";
+import { hasPlan, rhythmSteps, suggestedSchedule, trustedRhythm } from "./learned-steps";
+import { stageDays, stallLevel, UNSTICK } from "./lp-clock";
 import { ago, every, gap, plural } from "./phrases";
 import type { FeatureFlags } from "./progression";
 
@@ -13,6 +15,10 @@ import type { FeatureFlags } from "./progression";
  * Data always counts (a promise, reminder, draft or intro exists only if
  * someone saved it); interpretation follows the level: role wording, the LP
  * playbook and deal-source wording appear as those tools unlock.
+ *
+ * What the owner's log has taught (spec 0005) refines it: the rhythm rules are
+ * in learned-steps.ts and the LP stage clock in lp-clock.ts. A snapshot without
+ * `learned`, `lpStageSince` and `madeAt` gets spec 0004's output exactly.
  */
 
 export interface ContactSnapshot {
@@ -94,6 +100,8 @@ export const INTRO_LOOKBACK_DAYS = 120;
 export const INTRO_GRACE_DAYS = 3;
 /** After this long, an unanswered intro needs an apology too. */
 const INTRO_STALE_DAYS = 21;
+/** A promise with no date comes up by itself once it is this old, until it is too old to still be expected. */
+const UNDATED_PROMISE_DAYS = { from: 7, to: 60 };
 
 export const LP_PLAYBOOK: Record<LpStage, { step: string; next: LpStage | null }> = {
   identified: { step: "Find a warm intro, or reach out directly", next: "intro_made" },
@@ -160,6 +168,12 @@ function lpStep(c: ContactSnapshot, stage: LpStage): string {
   return LP_PLAYBOOK[stage].step;
 }
 
+/** Wording for a stage that has sat too long; family and friends at the cold-outreach stage keep the personal pitch. */
+function unstickStep(c: ContactSnapshot, stage: LpStage): string {
+  const personal = stage === "identified" && isPersonal(c.roles);
+  return (!personal && UNSTICK[stage]) || lpStep(c, stage);
+}
+
 /** Reach-out wording for this contact, given what's unlocked. Null means the plain default. */
 function tailoredReachOut(c: ContactSnapshot, f: FeatureFlags): string | null {
   if (f.lpPipeline && c.lpStage && isLp(c)) return lpStep(c, c.lpStage);
@@ -196,7 +210,12 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
   for (const fu of c.openFollowUps) {
     const title = capitalize(fu.description);
     if (!fu.dueAt) {
-      steps.push({ kind: "open_promise", title, why: "You promised this, with no date set.", urgency: "later", score: 30, followUpId: fu.id });
+      const age = fu.madeAt ? days(fu.madeAt) : null;
+      if (age != null && age >= UNDATED_PROMISE_DAYS.from && age <= UNDATED_PROMISE_DAYS.to) {
+        steps.push({ kind: "open_promise", title, why: `You promised this ${age} days ago, with no date set.`, urgency: "soon", score: 60, followUpId: fu.id });
+      } else {
+        steps.push({ kind: "open_promise", title, why: "You promised this, with no date set.", urgency: "later", score: 30, followUpId: fu.id });
+      }
       continue;
     }
     const delta = days(now, fu.dueAt);
@@ -277,17 +296,34 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
       });
     } else if (since == null) {
       steps.push({ kind: "advance_lp", title: lpStep(c, c.lpStage), why: `In your raise at ${stage}; nothing logged yet.${aim}`, urgency: "soon", score: 60, nextStage });
-    } else if (since >= LP_MOMENTUM_DAYS || c.health === "due") {
-      steps.push({
-        kind: "advance_lp",
-        title: lpStep(c, c.lpStage),
-        why: `In your raise at ${stage}; last touch ${ago(since)}.${aim}`,
-        urgency: c.health === "due" ? "now" : "soon",
-        score: 70,
-        nextStage,
-      });
     } else {
-      steps.push({ kind: "raise_next", title: lpStep(c, c.lpStage), why: `In your raise at ${stage}; you were in touch ${ago(since)}.${aim}`, urgency: "later", score: 20, nextStage });
+      const quiet = since >= LP_MOMENTUM_DAYS || c.health === "due";
+      const step: NextStep = quiet
+        ? { kind: "advance_lp", title: lpStep(c, c.lpStage), why: `In your raise at ${stage}; last touch ${ago(since)}.${aim}`, urgency: c.health === "due" ? "now" : "soon", score: 70, nextStage }
+        : { kind: "raise_next", title: lpStep(c, c.lpStage), why: `In your raise at ${stage}; you were in touch ${ago(since)}.${aim}`, urgency: "later", score: 20, nextStage };
+      // The stage clock (spec 0005): a meeting or call since the stage was set means the log has outrun it;
+      // failing that, a stage that has sat too long with nothing planned needs a move that forces an answer.
+      const early = c.lpStage === "identified" || c.lpStage === "intro_made";
+      const met = early && !isPersonal(c.roles) ? (c.learned?.deepSinceStage ?? null) : null;
+      const atStage = stageDays(c.lpStageSince, now, tz);
+      const stall = stallLevel(c.lpStage, atStage);
+      if (met) {
+        steps.push({ ...step, title: LP_PLAYBOOK.first_meeting.step, why: `You met or spoke ${ago(days(met.lastAt))}, but the stage still says ${stage}.`, nextStage: "first_meeting", learned: true });
+      } else if (stall !== "none" && !hasPlan(c, now, tz)) {
+        const stuck = stall === "stuck";
+        steps.push({
+          kind: "advance_lp",
+          title: unstickStep(c, c.lpStage),
+          why: `At ${stage} for at least ${atStage} days; you last spoke ${ago(since)}.${aim}`,
+          urgency: quiet && (c.health === "due" || c.lpStage === "data_room" || c.lpStage === "soft_commit") ? "now" : "soon",
+          // Touched lately, only a stuck stage is worth a row on This week (60+).
+          score: quiet ? (stuck ? 78 : 75) : stuck ? 62 : 40,
+          nextStage,
+          learned: true,
+        });
+      } else {
+        steps.push(step);
+      }
     }
   }
 
@@ -310,10 +346,17 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
     break;
   }
 
-  if (!raiseStepAdded && c.cadenceDays && since != null) {
+  // What the log has taught stays out of the way of a raise step or a pending intro, as a reach-out does.
+  const rhythm = raiseStepAdded ? null : trustedRhythm(c, since);
+
+  if (!raiseStepAdded && since != null) {
     const t = tailoredReachOut(c, f);
     const quality = f.dealSources && c.roles.includes("deal_source") ? (c.dealSourceQuality === "high" ? 5 : c.dealSourceQuality === "low" ? -10 : 0) : 0;
-    if (c.health === "cold" || c.health === "due") {
+    // A schedule the rhythm has outgrown, or someone slipping the schedule can't see, replaces the schedule's own step.
+    const paced = rhythm == null ? [] : rhythmSteps(c, since, rhythm, { title: t ?? "Reach out", generic: !t, quality }, { customCadence: f.customCadence, now, timeZone: tz });
+    if (paced.length > 0) {
+      steps.push(...paced);
+    } else if (c.cadenceDays && (c.health === "cold" || c.health === "due")) {
       const over = since / c.cadenceDays - 1;
       steps.push({
         kind: "reach_out",
@@ -323,7 +366,7 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
         score: (c.health === "cold" ? 50 + Math.min(Math.round(over * 10), 20) : 40) + quality,
         generic: !t,
       });
-    } else if (c.health === "fresh" || c.health === "warm") {
+    } else if (c.cadenceDays && (c.health === "fresh" || c.health === "warm")) {
       // Health counts 24-hour periods; the calendar can say the next touch is due already.
       const dueIn = c.cadenceDays - since;
       if (dueIn <= 0) {
@@ -338,7 +381,15 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
   }
 
   if (c.health === "no_cadence") {
-    steps.push({ kind: "set_cadence", title: "Decide how often to keep in touch", why: "Pick how often, and they'll come up on This week when it's time.", urgency: "later", score: 5 });
+    steps.push({
+      kind: "set_cadence",
+      title: "Decide how often to keep in touch",
+      why: "Pick how often, and they'll come up on This week when it's time.",
+      urgency: "later",
+      score: 5,
+      // When the log already shows how often they talk, the step names that schedule and offers it in one tap.
+      ...(rhythm == null ? null : suggestedSchedule(rhythm, f.customCadence)),
+    });
   }
 
   return rank(steps);
@@ -352,11 +403,12 @@ const hasTarget = (s: NextStep) => s.followUpId != null || s.reminderId != null;
  * Order the steps. A specific reason to get in touch (a promise, a thank-you)
  * stands in for a generic "Reach out" and is at least as urgent; a thank-you
  * leads a cold introducer; "nothing needed" only stands alone; the same action
- * never shows twice (a promise or reminder keeps its one-tap action).
+ * never shows twice (a promise or reminder keeps its one-tap action). Slipping
+ * is a reach-out the rhythm raised, and is treated as one.
  */
 function rank(steps: NextStep[]): NextStep[] {
   let out = [...steps];
-  const reach = out.find((s) => s.kind === "reach_out");
+  const reach = out.find((s) => s.kind === "reach_out" || s.kind === "slipping");
   if (reach) {
     const kinds: NextStepKind[] = reach.generic ? STANDS_IN : ["close_intro_loop"];
     const specific = out.filter((s) => kinds.includes(s.kind)).sort((a, b) => b.score - a.score)[0];

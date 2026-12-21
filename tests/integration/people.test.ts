@@ -1,4 +1,7 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { getDb } from "@/db/client";
+import { people } from "@/db/schema";
 import { archivePerson, createPerson, mergePeople, restorePerson, setLpStage, updatePerson } from "@/server/actions/people";
 import { logInteraction } from "@/server/actions/interactions";
 import { listPeople, listPeopleForPicker } from "@/server/queries/people";
@@ -73,6 +76,38 @@ describe("people", () => {
     expect(merged?.company).toBe("Acme");
     expect(merged?.timeline.map((i) => i.summary)).toEqual(["from source"]);
     expect(await getPerson(s.id)).toBeNull();
+  });
+
+  describe("spec 0005: a merge keeps the surviving stage's clock and commitment", () => {
+    /** An LP whose stage was set `days` ago, at a commitment or none. */
+    async function lp(fullName: string, lpStage: "first_meeting" | "soft_commit", days: number, commitmentUsd: number | null) {
+      const { id } = await createPerson({ fullName, roles: ["prospective_lp"], lpStage });
+      const since = daysAgo(days);
+      await getDb().update(people).set({ lpStageSince: since, lpCommitmentUsd: commitmentUsd }).where(eq(people.id, id));
+      return { id, since };
+    }
+    const row = async (id: string) => (await getDb().select().from(people).where(eq(people.id, id)))[0];
+
+    it("from the source, when only the source has a stage", async () => {
+      const t = await createPerson({ fullName: "Target", roles: ["friend"] });
+      const s = await lp("Source", "soft_commit", 40, 250_000);
+      await mergePeople(t.id, s.id);
+      expect(await row(t.id)).toMatchObject({ lpStage: "soft_commit", lpStageSince: s.since, lpCommitmentUsd: 250_000 });
+    });
+
+    it("from the target, when the target has a stage", async () => {
+      const t = await lp("Target", "first_meeting", 40, 100_000);
+      const s = await lp("Source", "soft_commit", 5, 250_000);
+      await mergePeople(t.id, s.id);
+      expect(await row(t.id)).toMatchObject({ lpStage: "first_meeting", lpStageSince: t.since, lpCommitmentUsd: 100_000 });
+    });
+
+    it("never pairs the target's stage with the source's commitment", async () => {
+      const t = await lp("Target", "first_meeting", 40, null);
+      const s = await lp("Source", "soft_commit", 5, 250_000);
+      await mergePeople(t.id, s.id);
+      expect(await row(t.id)).toMatchObject({ lpStage: "first_meeting", lpStageSince: t.since, lpCommitmentUsd: null });
+    });
   });
 
   it("FR-18: search matches name, company, tags, and interaction notes", async () => {

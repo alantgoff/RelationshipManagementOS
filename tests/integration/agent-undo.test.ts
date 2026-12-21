@@ -11,7 +11,7 @@ import { updateSettings } from "@/server/actions/settings";
 import { runAsOwner } from "@/server/auth";
 import { getPerson } from "@/server/queries/person";
 import type { PersonInput } from "@/server/validation";
-import { actAs, resetDb, teardownDb } from "./helpers";
+import { actAs, daysAgo, resetDb, teardownDb } from "./helpers";
 import { FakeLine, makeDeps, say, scriptedModel, text, THURSDAY_11AM_NY, toolCall } from "./agent-harness";
 
 /**
@@ -152,8 +152,39 @@ describe("undo of set_lp_stage (finding 9)", () => {
 
     await send("undo");
     const row = await personRow(id);
-    expect(row).toMatchObject({ lpStage: null, lpCommitmentUsd: null });
+    expect(row).toMatchObject({ lpStage: null, lpCommitmentUsd: null, lpStageSince: null });
     expect(row.roles).toContain("co_investor");
+  });
+
+  describe("the stage clock (spec 0005)", () => {
+    const AGED = daysAgo(40);
+    const age = (id: string) => getDb().update(people).set({ lpStageSince: AGED }).where(eq(people.id, id));
+
+    it("restarts when undo puts the previous stage back", async () => {
+      const { send } = await connect();
+      const { id } = await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"], lpStage: "first_meeting" });
+      await tool("set_lp_stage", { person_id: shortId(id), stage: "soft_commit", commitment_usd: 250000 });
+      await age(id);
+
+      await send("undo");
+      const row = await personRow(id);
+      expect(row.lpStage).toBe("first_meeting");
+      expect(row.lpStageSince).not.toBeNull();
+      expect(row.lpStageSince!.getTime()).toBeGreaterThan(AGED.getTime());
+      expect(row.lpStageSince!.getTime()).toBeLessThanOrEqual(Date.now());
+    });
+
+    it("is left alone when only a commitment is undone", async () => {
+      const { send } = await connect();
+      const { id } = await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"], lpStage: "soft_commit" });
+      await setLpStage(id, "soft_commit", 100000);
+      await age(id);
+      await tool("set_lp_stage", { person_id: shortId(id), stage: "soft_commit", commitment_usd: 250000 });
+      expect(await personRow(id)).toMatchObject({ lpCommitmentUsd: 250000, lpStageSince: AGED });
+
+      expect(await send("undo")).toEqual(["Undid: Priya Patel: LP stage Soft commit → Soft commit at $250,000."]);
+      expect(await personRow(id)).toMatchObject({ lpStage: "soft_commit", lpCommitmentUsd: 100000, lpStageSince: AGED });
+    });
   });
 });
 

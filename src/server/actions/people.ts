@@ -17,6 +17,16 @@ async function setPersonTags(db: Executor, userId: string, personId: string, nam
   if (ids.length) await db.insert(personTags).values(ids.map((tagId) => ({ personId, tagId })));
 }
 
+/**
+ * `lp_stage_since` for a write that stores `stage` (spec 0005): restarted only when
+ * the stage really changes, cleared with it. Decided in SQL against the stage the
+ * row holds, so a resubmitted form or a commitment-only edit never resets the clock.
+ */
+function stageClock(stage: LpStage | null) {
+  if (stage === null) return null;
+  return sql`case when ${people.lpStage} is distinct from ${stage}::lp_stage then now() else ${people.lpStageSince} end`;
+}
+
 export async function createPerson(raw: PersonInput): Promise<{ id: string }> {
   const userId = await requireUserId();
   const parsed = normalizePerson(personInput.parse(raw), await getCadenceOverrides());
@@ -24,7 +34,7 @@ export async function createPerson(raw: PersonInput): Promise<{ id: string }> {
   const db = getDb();
   const [row] = await db
     .insert(people)
-    .values({ ...fields, userId })
+    .values({ ...fields, userId, lpStageSince: fields.lpStage ? sql`now()` : null })
     .returning({ id: people.id });
   await setPersonTags(db, userId, row.id, tagNames);
   revalidateApp();
@@ -39,7 +49,12 @@ export async function updatePerson(id: string, raw: PersonInput): Promise<void> 
   const db = getDb();
   const updated = await db
     .update(people)
-    .set({ ...fields, updatedAt: new Date() })
+    .set({
+      ...fields,
+      // The clock follows the stage this write stores; a form without a stage field leaves both alone.
+      ...(fields.lpStage !== undefined ? { lpStageSince: stageClock(fields.lpStage) } : {}),
+      updatedAt: new Date(),
+    })
     .where(and(eq(people.id, id), eq(people.userId, userId)))
     .returning({ id: people.id });
   if (updated.length === 0) throw new Error("Person not found");
@@ -58,7 +73,8 @@ function withLpRoles(current: Role[], stage: LpStage | null): Role[] {
 /**
  * Set a person's LP stage, and optionally their commitment in whole USD.
  * Setting a stage on someone without an LP role adds `prospective_lp`;
- * `committed` also adds `committed_lp`.
+ * `committed` also adds `committed_lp`. The stage clock restarts only when
+ * the stage changes, so a commitment-only edit keeps it.
  */
 export async function setLpStage(id: string, stage: LpStage | null, commitmentUsd?: number | null): Promise<void> {
   const userId = await requireUserId();
@@ -76,6 +92,7 @@ export async function setLpStage(id: string, stage: LpStage | null, commitmentUs
     .update(people)
     .set({
       lpStage: stage,
+      lpStageSince: stageClock(stage),
       roles: withLpRoles(row.roles, stage),
       ...(commitmentUsd !== undefined ? { lpCommitmentUsd: commitmentUsd === null ? null : Math.round(commitmentUsd) } : {}),
       updatedAt: new Date(),
@@ -117,7 +134,7 @@ export async function advanceLpStage(
     }
     await tx
       .update(people)
-      .set({ lpStage: toStage, roles: withLpRoles(row.roles, toStage), updatedAt: new Date() })
+      .set({ lpStage: toStage, lpStageSince: sql`now()`, roles: withLpRoles(row.roles, toStage), updatedAt: new Date() })
       .where(and(owned, eq(people.lpStage, fromStage)));
     return { moved: true, stage: toStage };
   });
@@ -194,6 +211,8 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
 
     const roles = [...new Set([...target.roles, ...source.roles])];
     const fill = <K extends keyof typeof target>(k: K) => target[k] ?? source[k];
+    // A stage travels with its clock and its commitment: all three come from the record that supplied it.
+    const lp = !target.lpStage && source.lpStage ? source : target;
     await tx
       .update(people)
       .set({
@@ -210,7 +229,9 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
           target.cadenceDays != null && source.cadenceDays != null
             ? Math.min(target.cadenceDays, source.cadenceDays)
             : fill("cadenceDays"),
-        lpStage: fill("lpStage"),
+        lpStage: lp.lpStage,
+        lpStageSince: lp.lpStageSince,
+        lpCommitmentUsd: lp.lpCommitmentUsd,
         dealSourceQuality: fill("dealSourceQuality"),
         updatedAt: new Date(),
       })

@@ -99,7 +99,14 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
       const roles = op.rolesAdded ? row.roles.filter((role) => !op.rolesAdded!.includes(role)) : (op.roles ?? row.roles);
       await db
         .update(people)
-        .set({ lpStage: op.stage, roles, lpCommitmentUsd: op.commitmentUsd, updatedAt: new Date() })
+        .set({
+          lpStage: op.stage,
+          roles,
+          lpCommitmentUsd: op.commitmentUsd,
+          // The stage clock restarts only when the stage itself is put back, not for a commitment alone.
+          ...(op.stage !== row.stage ? { lpStageSince: op.stage ? new Date() : null } : {}),
+          updatedAt: new Date(),
+        })
         .where(and(eq(people.id, op.id), eq(people.userId, userId)));
       revalidateApp([`/people/${op.id}`]);
       return null;

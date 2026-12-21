@@ -1,7 +1,10 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { getDb } from "@/db/client";
+import { people } from "@/db/schema";
 import { advanceLpStage, createPerson, setLpStage } from "@/server/actions/people";
 import { getPerson } from "@/server/queries/person";
-import { actAs, resetDb, teardownDb } from "./helpers";
+import { actAs, daysAgo, resetDb, teardownDb } from "./helpers";
 
 beforeEach(async () => {
   actAs("test-user");
@@ -47,6 +50,23 @@ describe("advanceLpStage", () => {
     const p = await getPerson(id);
     expect(p?.lpStage).toBe("committed");
     expect(p?.roles).toEqual(expect.arrayContaining(["prospective_lp", "committed_lp"]));
+  });
+
+  it("spec 0005: a move restarts the stage clock, and a stale tap leaves it alone", async () => {
+    const { id } = await createPerson({ fullName: "Nina LP", roles: ["prospective_lp"], lpStage: "first_meeting" });
+    const aged = daysAgo(40);
+    const age = () => getDb().update(people).set({ lpStageSince: aged }).where(eq(people.id, id));
+    const clock = async () => (await getDb().select({ at: people.lpStageSince }).from(people).where(eq(people.id, id)))[0].at;
+
+    await age();
+    expect((await advanceLpStage(id, "first_meeting", "data_room")).moved).toBe(true);
+    const moved = await clock();
+    expect(moved).not.toBeNull();
+    expect(Math.abs(Date.now() - moved!.getTime())).toBeLessThan(60_000);
+
+    await age();
+    expect(await advanceLpStage(id, "first_meeting", "data_room")).toEqual({ moved: false, stage: "data_room" });
+    expect(await clock()).toEqual(aged);
   });
 
   it("is owner-scoped and validates its input", async () => {

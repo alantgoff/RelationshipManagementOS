@@ -5,7 +5,8 @@ import { defineConfig, devices } from "@playwright/test";
 const chromiumPath = process.env.PW_CHROMIUM_PATH ?? "/opt/pw-browsers/chromium";
 const launchOptions = existsSync(chromiumPath) ? { executablePath: chromiumPath } : {};
 
-const PORT = 3100;
+/** E2E_PORT lets two checkouts run their suites side by side. */
+const PORT = Number(process.env.E2E_PORT ?? 3100);
 const E2E_DB = process.env.TEST_DATABASE_URL ?? "postgres://rmos:rmos@localhost:5432/rmos_test";
 
 export default defineConfig({

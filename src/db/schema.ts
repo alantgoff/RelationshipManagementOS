@@ -42,6 +42,8 @@ export const people = pgTable(
     roles: roleEnum("roles").array().notNull().default(sql`'{}'::role[]`),
     cadenceDays: integer("cadence_days"),
     lpStage: lpStageEnum("lp_stage"),
+    /** When lp_stage last changed to its current value (spec 0005); backfilled from updated_at, a lower bound. */
+    lpStageSince: timestamp("lp_stage_since", { withTimezone: true }),
     dealSourceQuality: dealSourceQualityEnum("deal_source_quality"),
     /** Committed or soft-circled amount for LPs, in whole US dollars. */
     lpCommitmentUsd: bigint("lp_commitment_usd", { mode: "number" }),

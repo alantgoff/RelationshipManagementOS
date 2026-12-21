@@ -43,6 +43,13 @@
       "when": 1795804854775,
       "tag": "0005_agent_audit_scrub",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797895327428,
+      "tag": "0006_lp_stage_clock",
+      "breakpoints": true
     }
   ]
 }

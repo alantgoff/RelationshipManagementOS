@@ -1,5 +1,7 @@
 import { localDate, safeTimeZone } from "@/lib/time";
 import { LP_STAGE_LABELS, type DealSourceQuality, type Health, type LpStage, type Role } from "./enums";
+import type { Learned } from "./history";
+import { ago, every, gap, plural } from "./phrases";
 import type { FeatureFlags } from "./progression";
 
 /**
@@ -25,7 +27,8 @@ export interface ContactSnapshot {
   roles: Role[];
   lpStage: LpStage | null;
   dealSourceQuality: DealSourceQuality | null;
-  openFollowUps: { id: string; description: string; dueAt: Date | null }[];
+  /** Open promises. `madeAt` is the date of the conversation each was made in. */
+  openFollowUps: { id: string; description: string; dueAt: Date | null; madeAt?: Date | null }[];
   /** Open reminders with their effective due date (snoozes applied). */
   openReminders: { id: string; reason: string; dueAt: Date }[];
   pendingDrafts: number;
@@ -33,6 +36,10 @@ export interface ContactSnapshot {
   introducedBy: { name: string; at: Date } | null;
   /** Intros this person made: to whom, when, and when the owner first met that person around or after it. */
   introsGiven: { toName: string; at: Date; metAt: Date | null }[];
+  /** What the log has taught about this relationship (spec 0005). Absent: spec 0004's output exactly. */
+  learned?: Learned | null;
+  /** When the LP stage last changed to its current value; a lower bound for stages set before spec 0005. */
+  lpStageSince?: Date | null;
 }
 
 export type NextStepKind =
@@ -44,10 +51,12 @@ export type NextStepKind =
   | "first_contact"
   | "close_intro_loop"
   | "reach_out"
+  | "slipping"
   | "promise_soon"
   | "open_promise"
   | "raise_next"
   | "set_cadence"
+  | "fit_cadence"
   | "all_good";
 
 export interface NextStep {
@@ -66,6 +75,12 @@ export interface NextStep {
   nextStage?: LpStage;
   /** all_good: the calendar day (YYYY-MM-DD, owner's timezone) the next touch is due. */
   dueOn?: string;
+  /** The reason cites what the log has taught (spec 0005). */
+  learned?: boolean;
+  /** The one learned sentence a list row shows ("You two usually talk about every 6 weeks."). */
+  learnedNote?: string;
+  /** set_cadence / fit_cadence: the schedule one tap would set. */
+  suggestedCadence?: { days: number; label: string };
 }
 
 export const ACTIVE_LP_STAGES: LpStage[] = ["identified", "intro_made", "first_meeting", "data_room", "soft_commit"];
@@ -120,28 +135,6 @@ export function calendarDaysBetween(from: Date, to: Date, tz: string): number {
 /** The calendar day `n` days after `d` in `tz`, as YYYY-MM-DD. */
 function dayAfter(d: Date, n: number, tz: string): string {
   return new Date((dayNumber(d, tz) + n) * 86_400_000).toISOString().slice(0, 10);
-}
-
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
-function ago(days: number): string {
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  return `${days} days ago`;
-}
-
-function gap(days: number): string {
-  if (days >= 365) return "over a year";
-  if (days >= 60) return `about ${Math.round(days / 30)} months`;
-  return plural(days, "day");
-}
-
-function every(cadence: number): string {
-  if (cadence === 1) return "every day";
-  if (cadence === 7) return "every week";
-  if (cadence === 14) return "every 2 weeks";
-  if (cadence === 30) return "every month";
-  return `every ${cadence} days`;
 }
 
 /** "it was due yesterday", "it's due today", "it's due tomorrow", "it's due in 3 days" */

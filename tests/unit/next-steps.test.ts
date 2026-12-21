@@ -70,6 +70,9 @@ describe("next-step decision model (spec 0004)", () => {
       expect(kinds(contact({ health: "due", lastContactAt: daysAgo(25), openFollowUps: memo(daysAgo(-1)) }))).toEqual(["promise_soon"]);
       expect(kinds(contact({ health: "cold", lastContactAt: daysAgo(40), openFollowUps: memo(daysAgo(-1)) }))).toEqual(["promise_soon"]);
       expect(kinds(contact({ health: "cold", lastContactAt: daysAgo(40), openFollowUps: memo(daysAgo(2)) }))).toEqual(["keep_promise"]);
+      // A promise that already outscores a cold contact's "Reach out" is still at least as urgent as it.
+      expect(top(contact({ health: "cold", lastContactAt: daysAgo(33), openFollowUps: memo(daysAgo(-1)) }))).toMatchObject({ kind: "promise_soon", score: 65, urgency: "now" });
+      expect(top(contact({ health: "due", lastContactAt: daysAgo(25), openFollowUps: memo(daysAgo(-1)) }))).toMatchObject({ kind: "promise_soon", urgency: "soon" });
     });
 
     it("never shows the same action twice, keeping the promise's one-tap action", () => {
@@ -273,7 +276,7 @@ describe("next-step decision model (spec 0004)", () => {
 
     it("asks for a cadence when there is none, and ignores reminders not yet due", () => {
       const none = contact({ health: "no_cadence", cadenceDays: null, openReminders: [{ id: "r", reason: "Later", dueAt: daysAgo(-2) }] });
-      expect(steps(none)).toEqual([expect.objectContaining({ kind: "set_cadence", why: "With no schedule, they only come up on This week when something's due." })]);
+      expect(steps(none)).toEqual([expect.objectContaining({ kind: "set_cadence", why: "Pick how often, and they'll come up on This week when it's time." })]);
     });
   });
 

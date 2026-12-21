@@ -345,7 +345,7 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
   }
 
   if (c.health === "no_cadence") {
-    steps.push({ kind: "set_cadence", title: "Decide how often to keep in touch", why: "With no schedule, they only come up on This week when something's due.", urgency: "later", score: 5 });
+    steps.push({ kind: "set_cadence", title: "Decide how often to keep in touch", why: "Pick how often, and they'll come up on This week when it's time.", urgency: "later", score: 5 });
   }
 
   return rank(steps);
@@ -368,10 +368,10 @@ function rank(steps: NextStep[]): NextStep[] {
     const kinds: NextStepKind[] = reach.generic ? STANDS_IN : ["close_intro_loop"];
     const specific = out.filter((s) => kinds.includes(s.kind)).sort((a, b) => b.score - a.score)[0];
     if (specific) {
-      if (specific.score <= reach.score) {
-        specific.score = reach.score + 1;
-        specific.urgency = moreUrgent(specific.urgency, reach.urgency);
-      }
+      const lifted = specific.score <= reach.score;
+      if (lifted) specific.score = reach.score + 1;
+      // Whatever leads or replaces the reach-out is at least as urgent as it was.
+      if (lifted || reach.generic) specific.urgency = moreUrgent(specific.urgency, reach.urgency);
       if (reach.generic) out = out.filter((s) => s !== reach);
     }
   }

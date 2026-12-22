@@ -136,6 +136,8 @@ export const reminders = pgTable(
 export const userSettings = pgTable("user_settings", {
   userId: text("user_id").primaryKey(),
   timezone: text("timezone").notNull().default("UTC"),
+  /** False until the owner picks a timezone in Settings; until then the browser's is adopted (spec 0006). */
+  timezoneChosen: boolean("timezone_chosen").notNull().default(false),
   /** Per-role cadence overrides, e.g. { "prospective_lp": 14 } */
   defaultCadences: jsonb("default_cadences").$type<Record<string, number>>().notNull().default({}),
   /** Agent: whether it may send unprompted messages (briefs, nudges). `stop` turns this off. */

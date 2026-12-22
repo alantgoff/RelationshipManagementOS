@@ -50,6 +50,13 @@
       "when": 1797895327428,
       "tag": "0006_lp_stage_clock",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797969185881,
+      "tag": "0007_timezone_chosen",
+      "breakpoints": true
     }
   ]
 }

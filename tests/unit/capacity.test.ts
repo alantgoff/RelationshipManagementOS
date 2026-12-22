@@ -50,12 +50,13 @@ describe("learnCapacity (spec 0005 §3)", () => {
     expect(learn([...fifteen, ...again, touch("someone-new", `${addDays(MONDAY, -5)}T12:00:00Z`)])).toEqual({ typical: 3, focusSize: 4, reachedThisWeek: 0 });
   });
 
-  it("takes the median of the active weeks, a half rounding up, and clamps the focus to 3..12", () => {
+  it("takes the median of the active weeks, a half rounding up, and aims one past it, never below 3", () => {
     expect(learn(weeks([3, 4, 0, 3, 4, 0, 3, 4]))).toEqual({ typical: 4, focusSize: 5, reachedThisWeek: 0 }); // 3.5
     expect(learn(weeks([1, 1, 1, 1, 12, 0, 0, 0]))).toEqual({ typical: 1, focusSize: 3, reachedThisWeek: 0 });
     expect(learn(weeks([2, 2, 2, 5, 5, 0, 0, 0]))).toEqual({ typical: 2, focusSize: 3, reachedThisWeek: 0 });
     expect(learn(weeks([11, 11, 11, 11, 11, 0, 0, 0]))).toEqual({ typical: 11, focusSize: 12, reachedThisWeek: 0 });
-    expect(learn(weeks([14, 14, 14, 14, 14, 0, 0, 0]))).toEqual({ typical: 14, focusSize: 12, reachedThisWeek: 0 });
+    // The pace is not capped here: the cap is on what is left of the week (splitFocus).
+    expect(learn(weeks([14, 14, 14, 14, 14, 0, 0, 0]))).toEqual({ typical: 14, focusSize: 15, reachedThisWeek: 0 });
   });
 
   it("measures only the 8 complete weeks before this one", () => {
@@ -173,9 +174,25 @@ describe("splitFocus (spec 0005 §3)", () => {
     expect(split(rows("m1", "n1", "n2", "a", "b", "c", "d", "e"))).toEqual({ focus: "m1 n1 a b c", later: "n2 d e" });
   });
 
-  it("leaves the focus short rather than fill it with new rows", () => {
-    expect(split(rows("n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"))).toEqual({ focus: "n1", later: "n2 n3 n4 n5 n6 n7 n8" });
-    expect(split(rows("n1", "a", "n2", "n3", "n4", "n5", "n6"))).toEqual({ focus: "n1 a", later: "n2 n3 n4 n5 n6" });
+  it("gives new rows the places nobody else wants, so a list of new people is not left nearly empty", () => {
+    expect(split(rows("n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"))).toEqual({ focus: "n1 n2 n3 n4 n5", later: "n6 n7 n8" });
+    expect(split(rows("n1", "a", "n2", "n3", "n4", "n5", "n6"))).toEqual({ focus: "n1 a n2 n3 n4", later: "n5 n6" });
+  });
+
+  it("does not collapse when one more new person is added", () => {
+    expect(split(rows("n1", "n2", "n3", "n4", "n5", "n6"))).toEqual({ focus: "n1 n2 n3 n4 n5 n6", later: "" });
+    expect(split(rows("n1", "n2", "n3", "n4", "n5", "n6", "n7"))).toEqual({ focus: "n1 n2 n3 n4 n5", later: "n6 n7" });
+  });
+
+  it("sizes a busy owner's list from what is left of their week, capped at 12", () => {
+    const many = rows(...Array.from({ length: 20 }, (_, i) => `r${i + 1}`));
+    const lead = (reachedThisWeek: number) => split(many, cap({ typical: 16, focusSize: 17, reachedThisWeek })).focus.split(" ").length;
+    expect(lead(0)).toBe(12);
+    expect(lead(5)).toBe(12);
+    // Ten reached of a usual sixteen: seven places left, not the floor of two.
+    expect(lead(10)).toBe(7);
+    expect(lead(15)).toBe(2);
+    expect(lead(40)).toBe(2);
   });
 
   it("a must-do with nothing logged is a must-do, not a new row", () => {

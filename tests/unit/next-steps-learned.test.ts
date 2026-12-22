@@ -31,7 +31,7 @@ function contact(over: Partial<ContactSnapshot> = {}): ContactSnapshot {
 }
 
 /** A rhythm of `days`, with enough gaps since the last edit to be trusted over a schedule. */
-const rhythm = (days: number, over: Partial<Learned> = {}): Learned => ({ contactDays: 7, rhythm: { days, gaps: 6 }, gapsSinceEdit: 2, deepSinceStage: null, ...over });
+const rhythm = (days: number, over: Partial<Learned> = {}): Learned => ({ contactDays: 7, rhythm: { days, gaps: 6 }, gapsSinceEdit: 4, deepSinceStage: null, ...over });
 
 const steps = (c: ContactSnapshot, f = all, tz = "UTC", now = NOW) => nextSteps(c, now, f, tz);
 const top = (c: ContactSnapshot, f = all, tz = "UTC", now = NOW) => steps(c, f, tz, now)[0];
@@ -96,8 +96,14 @@ describe("learned signals in the decision model (spec 0005 §2)", () => {
     });
 
     it("off when not trusted: one gap since the record was edited isn't enough to second-guess a schedule", () => {
+      // Six gaps are read: against a set schedule, most of them (four) must have closed since the edit.
       expect(steps(monthly(50, { learned: rhythm(45, { gapsSinceEdit: 1 }) }), level1)).toStrictEqual([plain]);
-      expect(top(monthly(50, { learned: rhythm(45, { gapsSinceEdit: 2 }) }), level1).learned).toBe(true);
+      expect(steps(monthly(50, { learned: rhythm(45, { gapsSinceEdit: 3 }) }), level1)).toStrictEqual([plain]);
+      expect(top(monthly(50, { learned: rhythm(45, { gapsSinceEdit: 4 }) }), level1).learned).toBe(true);
+      // A rhythm read from two gaps needs both.
+      const two = (gapsSinceEdit: number): Learned => ({ contactDays: 5, rhythm: { days: 45, gaps: 2 }, gapsSinceEdit, deepSinceStage: null });
+      expect(steps(monthly(50, { learned: two(1) }), level1)).toStrictEqual([plain]);
+      expect(top(monthly(50, { learned: two(2) }), level1).learned).toBe(true);
     });
 
     it("off when the rhythm is just under 1.5 times the schedule", () => {
@@ -173,6 +179,10 @@ describe("learned signals in the decision model (spec 0005 §2)", () => {
 
     it("off with a plan: a future reminder", () => {
       expect(kinds(quarterly(45, { openReminders: [{ id: "r", reason: "Call about the board seat", dueAt: daysAgo(-10) }] }))).toEqual(["all_good"]);
+    });
+
+    it("still slipping when the only reminder is months away", () => {
+      expect(kinds(quarterly(45, { openReminders: [{ id: "r", reason: "Birthday", dueAt: daysAgo(-200) }] }))).toContain("slipping");
     });
 
     it("off with a plan: a reminder snoozed to a later day (the snapshot carries its effective date)", () => {
@@ -408,12 +418,18 @@ describe("learned signals in the decision model (spec 0005 §2)", () => {
       expect(hasPlan(reminder(daysAgo(-10)), NOW, "UTC")).toBe(true);
       expect(hasPlan(reminder(daysAgo(0)), NOW, "UTC")).toBe(true);
       expect(hasPlan(reminder(daysAgo(1)), NOW, "UTC")).toBe(false);
+      // A date a month out is a plan; a birthday next summer is not.
+      expect(hasPlan(reminder(daysAgo(-30)), NOW, "UTC")).toBe(true);
+      expect(hasPlan(reminder(daysAgo(-31)), NOW, "UTC")).toBe(false);
+      expect(hasPlan(reminder(daysAgo(-200)), NOW, "UTC")).toBe(false);
     });
 
     it("a promise due today or later is a plan; an overdue or undated one is not", () => {
       expect(hasPlan(promise(daysAgo(-3)), NOW, "UTC")).toBe(true);
       expect(hasPlan(promise(daysAgo(0)), NOW, "UTC")).toBe(true);
       expect(hasPlan(promise(daysAgo(1)), NOW, "UTC")).toBe(false);
+      expect(hasPlan(promise(daysAgo(-30)), NOW, "UTC")).toBe(true);
+      expect(hasPlan(promise(daysAgo(-31)), NOW, "UTC")).toBe(false);
       expect(hasPlan(promise(null), NOW, "UTC")).toBe(false);
       expect(hasPlan(contact(), NOW, "UTC")).toBe(false);
     });

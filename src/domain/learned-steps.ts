@@ -1,4 +1,4 @@
-import { localDate, safeTimeZone } from "@/lib/time";
+import { addDays, localDate, safeTimeZone } from "@/lib/time";
 import { suggestedCadence } from "./history";
 import type { ContactSnapshot, NextStep } from "./next-steps";
 import { aboutEvery, every, everyWords, gap } from "./phrases";
@@ -18,6 +18,9 @@ const STRETCH_FACTOR = 1.5;
 /** Shorter rhythms are too noisy to call a couple of missed beats slipping. */
 const SLIPPING_MIN_RHYTHM = 10;
 
+/** A reminder or promise further out than this is a date on the calendar, not a plan for the relationship. */
+const PLAN_HORIZON_DAYS = 30;
+
 /** How a reach-out to this contact is worded, and what their deal-source rating adds to its score. */
 export interface ReachOutWording {
   title: string;
@@ -26,26 +29,34 @@ export interface ReachOutWording {
 }
 
 /**
- * The owner already has a plan for this person: an open reminder dated today
- * or later (snoozes applied), or an open promise due today or later.
+ * The owner already has a plan for this person: an open reminder (snoozes
+ * applied) or an open promise dated from today to a month out. A birthday
+ * reminder next summer says nothing about this month.
  */
 export function hasPlan(c: ContactSnapshot, now: Date, timeZone: string): boolean {
   const tz = safeTimeZone(timeZone);
   const today = localDate(now, tz);
-  const ahead = (d: Date | null) => d != null && localDate(d, tz) >= today;
+  const horizon = addDays(today, PLAN_HORIZON_DAYS);
+  const ahead = (d: Date | null) => {
+    const day = d && localDate(d, tz);
+    return day != null && day >= today && day <= horizon;
+  };
   return c.openReminders.some((r) => ahead(r.dueAt)) || c.openFollowUps.some((fu) => ahead(fu.dueAt));
 }
 
 /**
  * The rhythm to act on, in days, or null. It must be live, and trusted: a
- * record the owner just edited isn't second-guessed from older history, so a
- * set schedule needs two gaps since the edit and no schedule needs one.
+ * record the owner just edited isn't second-guessed from older history. With
+ * no schedule, one gap since the edit is enough. Against a schedule the owner
+ * set, most of the gaps the rhythm is read from must have closed since, so
+ * the median is theirs and not what the schedule was meant to change.
  */
 export function trustedRhythm(c: ContactSnapshot, since: number | null): number | null {
   const learned = c.learned;
   const rhythm = learned?.rhythm?.days;
   if (!learned || !rhythm || since == null || since > LIVE_FACTOR * rhythm) return null;
-  return learned.gapsSinceEdit >= (c.cadenceDays ? 2 : 1) ? rhythm : null;
+  const needed = c.cadenceDays ? Math.max(2, Math.floor(learned.rhythm!.gaps / 2) + 1) : 1;
+  return learned.gapsSinceEdit >= needed ? rhythm : null;
 }
 
 const note = (rhythm: number) => `You two usually talk ${aboutEvery(rhythm)}.`;

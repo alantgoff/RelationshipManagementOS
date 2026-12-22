@@ -68,21 +68,25 @@ row shows) and `suggestedCadence { days, label }`. New kinds: `slipping`,
 
 Let `R = learned.rhythm.days`, `C = cadenceDays`, `since` = days since last
 contact. A rhythm is **live** when `since <= 4R`, and **trusted** when
-`gapsSinceEdit >= 2` (a schedule is set) or `>= 1` (none is set): a record the
-owner just edited is not second-guessed from older history. Every rule below
+`gapsSinceEdit >= 1` with no schedule set, or, against a set schedule, when
+most of the gaps the rhythm is read from closed since the edit
+(`gapsSinceEdit >= max(2, floor(gaps / 2) + 1)`): a record the owner just
+edited is not second-guessed from older history, and a median still made of
+older gaps is older history. Every rule below
 needs a live rhythm; all but the LP rules are off when a raise step or pending
 intro exists (as reach-out is today).
 
-`hasPlan(c)`: an open reminder whose effective date is today or later, or an
-open promise due today or later. The owner already has a plan; the app stays
-quiet (used by slipping and by LP stalls).
+`hasPlan(c)`: an open reminder whose effective date is from today to 30 days
+out, or an open promise due in that window. The owner already has a plan; the
+app stays quiet (used by slipping and by LP stalls). A reminder further out (a
+birthday next summer) is a date, not a plan for this month.
 
 | Rule | When | Step |
 |------|------|------|
 | Stretched schedule | `C` set, health due or cold, trusted, `R >= 1.5C` | replaces the reach-out: kind `reach_out`, same title rules; `since <= R` score 36 later; `<= 1.5R` 40 soon; beyond `50 + min(round((since/R - 1) * 10), 20)` now; deal-source adjustment as today. Why: "It's been {gap}. You aim for {every(C)}, but you two usually talk {aboutEvery(R)}." |
 | Slipping | health fresh, warm or no_cadence; trusted; `R >= 10`; `max(2R, R + 14) <= since <= 3R`; no plan | kind `slipping`, title as reach-out, soon, score `46 + min(round((since/R - 2) * 4), 8)` plus the deal-source adjustment. Why: "It's been {gap}; you two usually talk {aboutEvery(R)}." It replaces "nothing needed" and the calendar-due reach-out. `rank()` treats it exactly like `reach_out` (a promise or thank-you stands in for a generic one); whatever then leads is marked `slipping: true` and carries the learned sentence. |
 | Suggested schedule | health no_cadence, `gapsSinceEdit >= 1`, `S = suggestedCadence(R, customCadence)` exists | the `set_cadence` step (score 5) becomes "Keep in touch {everyWords(S)}", why "No schedule set; you two usually talk {aboutEvery(R)}.", `suggestedCadence` |
-| Fit the schedule | `customCadence`; `C` set; health due or cold; `gapsSinceEdit >= 2`; `R >= 1.5C`; `S = suggestedCadence(R, true)` exists and `S > C` | kind `fit_cadence`, "Change the schedule to {everyWords(S)}", why "That's closer to how often you two actually talk.", later, score 8, `suggestedCadence`. Only ever loosens; never the top step. |
+| Fit the schedule | `customCadence`; `C` set; health due or cold; trusted; `R >= 1.5C`; `S = suggestedCadence(R, true)` exists and `S > C` | kind `fit_cadence`, "Change the schedule to {everyWords(S)}", why "That's closer to how often you two actually talk.", later, score 8, `suggestedCadence`. Only ever loosens; never the top step. |
 
 Stretched, slipping and the two schedule steps set `learned` and
 `learnedNote = "You two usually talk {aboutEvery(R)}."`.
@@ -133,16 +137,19 @@ false) the list is split into `rows` (focus) and `later`:
 one, `p_w` = distinct people with a conversation. Null unless at least 5 weeks
 have `p_w >= 1`, the sum is at least 16, and the owner's first log was saved at
 least 35 days ago (so a backfilled history is not mistaken for a measured
-pace). `typical` = median of the active weeks; `focusSize = clamp(typical + 1,
-3, 12)`; `reachedThisWeek` = distinct people this week.
+pace). `typical` = median of the active weeks; `focusSize = max(typical + 1,
+3)`; `reachedThisWeek` = distinct people this week.
 
 **Split.** A must-do row has a top step that is urgent now and is a promise,
 reminder, draft or intro; must-dos are never folded. A new row is one with
-nothing logged that is not a must-do. `k = max(mustDo, min(n, max(focusSize -
-reachedThisWeek, 2)))`. Nothing folds when fewer than 2 rows would wait.
-Otherwise focus is every must-do plus the highest-ranked others up to `k`,
-with new rows taking at most `max(1, floor(k / 3))` of the places; both lists
-keep ranked order. `laterLabel` = "{n} more can wait". `note`:
+nothing logged that is not a must-do. `k = max(mustDo, min(n, 12, max(focusSize -
+reachedThisWeek, 2)))`: what is left of the week's pace, capped at 12, so a
+busy owner mid-week still sees what their pace allows. Nothing folds when
+fewer than 2 rows would wait. Otherwise focus is every must-do plus the
+highest-ranked others up to `k`, with new rows taking at most
+`max(1, floor(k / 3))` of the places while anyone else wants them; places
+nobody else wants go to new rows in ranked order, so a list of new people
+(a conference's worth) is sized like any other. Both lists keep ranked order. `laterLabel` = "{n} more can wait". `note`:
 
 - reached below typical: "You usually reach about {typical} people a week.
   Start with these {focus}; {later} more can wait."

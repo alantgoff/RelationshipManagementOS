@@ -54,35 +54,42 @@ export function learnCapacity(touches: { personId: string; at: Date }[], firstLo
   if (active.length < MIN_ACTIVE_WEEKS || active.reduce((a, b) => a + b, 0) < MIN_PEOPLE_REACHED) return null;
 
   const typical = median(active);
-  return { typical, focusSize: Math.min(Math.max(typical + 1, 3), 12), reachedThisWeek: reached.get(thisWeek)?.size ?? 0 };
+  return { typical, focusSize: Math.max(typical + 1, 3), reachedThisWeek: reached.get(thisWeek)?.size ?? 0 };
 }
+
+/** However many the owner reaches in a week, a list longer than this stops being a place to start. */
+const MAX_FOCUS = 12;
 
 /**
  * Split ranked rows into the ones to lead with and the ones that can wait.
- * Must-dos are never folded; new rows take at most a third of the places.
+ * Must-dos are never folded. New rows take at most a third of the places while
+ * anyone else wants them; places nobody else wants are theirs.
  */
 export function splitFocus<T>(rows: T[], isMustDo: (r: T) => boolean, isNew: (r: T) => boolean, cap: Capacity): { focus: T[]; later: T[] } {
   const must = rows.map(isMustDo);
   const mustDos = must.filter(Boolean).length;
-  // Even an owner past their usual week is shown two rows to pick from.
-  const k = Math.max(mustDos, Math.min(rows.length, Math.max(cap.focusSize - cap.reachedThisWeek, 2)));
+  // What is left of the week's pace, capped; even an owner past their usual week is shown two rows to pick from.
+  const k = Math.max(mustDos, Math.min(rows.length, MAX_FOCUS, Math.max(cap.focusSize - cap.reachedThisWeek, 2)));
   if (rows.length - k < 2) return { focus: rows, later: [] };
 
   let open = k - mustDos;
   let openToNew = Math.max(1, Math.floor(k / 3));
-  const focus: T[] = [];
-  const later: T[] = [];
-  rows.forEach((row, i) => {
-    const fresh = !must[i] && isNew(row);
-    if (must[i] || (open > 0 && (!fresh || openToNew > 0))) {
-      focus.push(row);
-      if (!must[i]) open--;
-      if (fresh) openToNew--;
-    } else {
-      later.push(row);
-    }
+  const picked = rows.map((row, i) => {
+    if (must[i]) return true;
+    const fresh = isNew(row);
+    if (open === 0 || (fresh && openToNew === 0)) return false;
+    open--;
+    if (fresh) openToNew--;
+    return true;
   });
-  return { focus, later };
+  // Everyone left is new: they fill the places nobody else wanted, best first.
+  for (let i = 0; i < rows.length && open > 0; i++) {
+    if (!picked[i]) {
+      picked[i] = true;
+      open--;
+    }
+  }
+  return { focus: rows.filter((_, i) => picked[i]), later: rows.filter((_, i) => !picked[i]) };
 }
 
 const people = (n: number) => (n === 1 ? "1 person" : `${n} people`);

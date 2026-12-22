@@ -3,7 +3,7 @@ import type { LpStage } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
 import { LogInteractionDialog } from "./LogInteractionDialog";
-import { AdvanceLpButton, FollowUpDoneButton, ReminderControls } from "./QuickControls";
+import { AdvanceLpButton, FollowUpDoneButton, ReminderControls, UseCadenceButton } from "./QuickControls";
 
 const URGENCY_STYLE: Record<NextStep["urgency"], string> = {
   now: "bg-red-50 text-red-800",
@@ -24,14 +24,21 @@ interface Props {
    * button is not offered.
    */
   currentStage?: LpStage | null;
+  /**
+   * The person's schedule in days as this page loaded it (null: none set). "Use
+   * every 6 weeks" sets a suggested schedule only from this one, so a stale tap
+   * changes nothing; without it the button is not offered.
+   */
+  currentCadence?: number | null;
 }
 
 /**
  * The decision model's answer for one person (spec 0004): the next step, why,
  * one-tap action, and up to two more. Actions follow the guided ramp (spec
  * 0003): a promise or reminder step shows without its control below its level.
+ * A schedule the log suggests (spec 0005) is one tap wherever its step shows.
  */
-export function NextStepCard({ personId, personName, steps, features, people, currentStage }: Props) {
+export function NextStepCard({ personId, personName, steps, features, people, currentStage, currentCadence }: Props) {
   const [next, ...rest] = steps;
   if (!next) return null;
   const more = rest.filter((s) => s.kind !== "all_good").slice(0, 2);
@@ -46,14 +53,17 @@ export function NextStepCard({ personId, personName, steps, features, people, cu
           </p>
           <p className="text-sm text-muted" data-testid="next-step-why">{next.why}</p>
         </div>
-        <StepAction step={next} personId={personId} personName={personName} features={features} people={people} currentStage={currentStage} />
+        <StepAction step={next} personId={personId} personName={personName} features={features} people={people} currentStage={currentStage} currentCadence={currentCadence} />
       </div>
       {more.length > 0 && (
         <ul className="grid gap-1 border-t border-border pt-2 text-sm" aria-label="Also">
           {more.map((s) => (
-            <li key={`${s.kind}-${s.followUpId ?? s.reminderId ?? s.title}`}>
-              <span className="text-muted">Also: </span>
-              {s.title} <span className="text-xs text-muted">· {s.why}</span>
+            <li key={`${s.kind}-${s.followUpId ?? s.reminderId ?? s.title}`} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>
+                <span className="text-muted">Also: </span>
+                {s.title} <span className="text-xs text-muted">· {s.why}</span>
+              </span>
+              {cadenceOffer(s, personId, currentCadence)}
             </li>
           ))}
         </ul>
@@ -62,7 +72,20 @@ export function NextStepCard({ personId, personName, steps, features, people, cu
   );
 }
 
-function StepAction({ step, personId, personName, features, people, currentStage }: { step: NextStep } & Omit<Props, "steps">) {
+const editHref = (personId: string) => `/people/${personId}/edit`;
+
+/** "Use every 6 weeks" for a step that suggests a schedule, with the edit page one link away; null when there is no one-tap offer. */
+function cadenceOffer(step: NextStep, personId: string, currentCadence: number | null | undefined) {
+  if (!step.suggestedCadence || currentCadence === undefined) return null;
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <UseCadenceButton personId={personId} from={currentCadence} to={step.suggestedCadence.days} label={step.suggestedCadence.label} />
+      <Link href={editHref(personId)} className="text-sm text-muted underline hover:text-foreground">or choose</Link>
+    </span>
+  );
+}
+
+function StepAction({ step, personId, personName, features, people, currentStage, currentCadence }: { step: NextStep } & Omit<Props, "steps">) {
   const logTestId = `next-step-log-${personId}`;
   switch (step.kind) {
     case "keep_promise":
@@ -72,7 +95,8 @@ function StepAction({ step, personId, personName, features, people, currentStage
     case "reminder":
       return features.reminders && step.reminderId ? <ReminderControls id={step.reminderId} /> : null;
     case "set_cadence":
-      return <Link href={`/people/${personId}/edit`} className="btn">Set it</Link>;
+    case "fit_cadence":
+      return cadenceOffer(step, personId, currentCadence) ?? <Link href={editHref(personId)} className="btn">Set it</Link>;
     case "advance_lp":
     case "raise_next":
       return (
@@ -82,6 +106,7 @@ function StepAction({ step, personId, personName, features, people, currentStage
         </span>
       );
     case "reach_out":
+    case "slipping":
     case "first_contact":
     case "meet_intro":
     case "close_intro_loop":

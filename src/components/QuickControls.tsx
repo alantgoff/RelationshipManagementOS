@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { DEAL_SOURCE_QUALITIES, LP_STAGES, LP_STAGE_LABELS, type DealSourceQuality, type LpStage } from "@/domain/enums";
 import { toDateInput } from "@/lib/format";
+import { setCadence } from "@/server/actions/cadence";
 import { setFollowUpDone } from "@/server/actions/interactions";
 import { advanceLpStage, archivePerson, restorePerson, setDealSourceQuality, setLpStage } from "@/server/actions/people";
 import { completeReminder, createReminder, snoozeReminder } from "@/server/actions/reminders";
@@ -187,6 +188,20 @@ export function AdvanceLpButton({ personId, from, to }: { personId: string; from
   return (
     <button type="button" className="btn" disabled={pending} onClick={() => run(() => advanceLpStage(personId, from, to))}>
       Move to {LP_STAGE_LABELS[to]}
+    </button>
+  );
+}
+
+/**
+ * Set the schedule a next step suggests (`to` days, worded as `label`) from the
+ * one the page showed (`from`; null when none is set). The server sets it only
+ * while it is still `from`, so a tap on a stale page changes nothing.
+ */
+export function UseCadenceButton({ personId, from, to, label }: { personId: string; from: number | null; to: number; label: string }) {
+  const { pending, run } = useAction();
+  return (
+    <button type="button" className="btn" disabled={pending} onClick={() => run(() => setCadence(personId, from, to))}>
+      Use {label}
     </button>
   );
 }

@@ -9,6 +9,9 @@ test.describe("v1 acceptance criteria", () => {
     await expect(page.locator("[data-health=never]")).toBeVisible();
 
     await page.goto("/");
+    // A long run of never-contacted people folds to five (spec 0005); the newest may be waiting under it.
+    const canWait = page.getByTestId("can-wait");
+    if (await canWait.count()) await canWait.locator("summary").click();
     const row = page.getByTestId("attention-row").filter({ hasText: name });
     await expect(row).toBeVisible();
     await expect(row.locator("[data-health=never]")).toBeVisible();

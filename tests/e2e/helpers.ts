@@ -1,4 +1,6 @@
 import { expect, type Page } from "@playwright/test";
+import postgres from "postgres";
+import { E2E_USER } from "./global-setup";
 
 export const isoDaysAgo = (n: number): string => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 export const isoDaysFromNow = (n: number): string => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
@@ -51,4 +53,39 @@ export async function logInteraction(page: Page, opts: LogOptions): Promise<void
   }
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toBeHidden();
+}
+
+/** A connection to the e2e database, for state the UI can't produce (a record's age, a past the owner never typed in). End it when done. */
+export const e2eDb = () => postgres(process.env.TEST_DATABASE_URL ?? "postgres://rmos:rmos@localhost:5432/rmos_test", { max: 1 });
+
+export interface SeedPerson {
+  name: string;
+  /** Days between touches the owner aims for; no schedule when omitted. */
+  cadenceDays?: number;
+  /** The record was created, and last edited, this many days ago (default: now). */
+  recordAgeDays?: number;
+  /** One meeting for each entry, that many days ago. */
+  metDaysAgo?: number[];
+}
+
+/**
+ * Insert a person with a past: an old record and meetings on past days. The
+ * meetings are saved now, as a backfill would be, so they teach a rhythm (spec
+ * 0005) without giving the owner a measured weekly pace. Returns the person's id.
+ */
+export async function seedPerson(o: SeedPerson): Promise<string> {
+  const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
+  const sql = e2eDb();
+  try {
+    const edited = daysAgo(o.recordAgeDays ?? 0);
+    const [{ id }] = await sql<{ id: string }[]>`
+      insert into people (user_id, full_name, cadence_days, created_at, updated_at)
+      values (${E2E_USER}, ${o.name}, ${o.cadenceDays ?? null}, ${edited}, ${edited}) returning id`;
+    for (const n of o.metDaysAgo ?? []) {
+      await sql`insert into interactions (user_id, person_id, type, occurred_at, summary) values (${E2E_USER}, ${id}, 'meeting', ${daysAgo(n)}, ${`Met ${n} days ago`})`;
+    }
+    return id;
+  } finally {
+    await sql.end();
+  }
 }

@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState, useTransition } from "react";
+import { dueDateHint, suggestDueDate } from "@/domain/due-dates";
 import { INTERACTION_TYPES, INTERACTION_TYPE_LABELS, type InteractionType } from "@/domain/enums";
 import type { FeatureFlags } from "@/domain/progression";
 import { toDateInput } from "@/lib/format";
@@ -26,6 +27,17 @@ const BASIC_TYPES: InteractionType[] = ["meeting", "call", "message", "email"];
 interface FollowUpRow {
   description: string;
   dueAt: string;
+  /** The owner set or cleared the date: it is theirs, and is never filled in for them again. */
+  dateEdited: boolean;
+  /** Where a filled-in date was read from: "Due Fri, Dec 25 (from 'Friday')". */
+  hint: string | null;
+}
+
+/** Today's calendar date where the owner is sitting, YYYY-MM-DD (toDateInput() gives the UTC day). */
+function localToday(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 export function LogInteractionDialog({ personId, personName, people = [], label = "Log interaction", className = "btn", testId, features }: Props) {
@@ -34,7 +46,7 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
   const types = INTERACTION_TYPES.filter((t) => (t === "intro" ? canIntro : features.richLogging || BASIC_TYPES.includes(t)));
   // One page can hold several dialogs for the same person (header and next step), so ids come from useId.
   const uid = useId();
-  const ids = { type: `${uid}-type`, date: `${uid}-date`, summary: `${uid}-summary`, intro: `${uid}-intro`, notes: `${uid}-notes` };
+  const ids = { type: `${uid}-type`, date: `${uid}-date`, summary: `${uid}-summary`, intro: `${uid}-intro`, notes: `${uid}-notes`, dueHint: (i: number) => `${uid}-due-hint-${i}` };
   const ref = useRef<HTMLDialogElement>(null);
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -54,6 +66,21 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
     setIntroduced("");
     setFollowUps([]);
     setError(null);
+  }
+
+  const patchFollowUp = (i: number, patch: Partial<FollowUpRow>) => setFollowUps((rows) => rows.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+
+  /** Read the day out of a promise's words ("by Friday") when its date is still empty and untouched (spec 0005). */
+  function suggestDue(i: number) {
+    const today = localToday();
+    // Decided on the row as it is when the update runs, so a row removed in the same moment can't hand its date to the next one.
+    setFollowUps((rows) =>
+      rows.map((row, j) => {
+        if (j !== i || row.dueAt || row.dateEdited) return row;
+        const found = suggestDueDate(row.description, today);
+        return found ? { ...row, dueAt: found.date, hint: dueDateHint(found) } : row;
+      }),
+    );
   }
 
   function submit(e: React.FormEvent) {
@@ -138,19 +165,22 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
                   placeholder="Send the deck"
                   aria-label={`Follow-up ${i + 1}`}
                   value={f.description}
-                  onChange={(e) => setFollowUps(followUps.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))}
+                  onChange={(e) => patchFollowUp(i, { description: e.target.value })}
+                  onBlur={() => suggestDue(i)}
                 />
                 <input
                   className="input sm:w-36"
                   type="date"
                   aria-label={`Follow-up ${i + 1} due date`}
+                  aria-describedby={f.hint ? ids.dueHint(i) : undefined}
                   value={f.dueAt}
-                  onChange={(e) => setFollowUps(followUps.map((x, j) => (j === i ? { ...x, dueAt: e.target.value } : x)))}
+                  onChange={(e) => patchFollowUp(i, { dueAt: e.target.value, dateEdited: true, hint: null })}
                 />
                 <button type="button" className="btn" aria-label="Remove follow-up" onClick={() => setFollowUps(followUps.filter((_, j) => j !== i))}>×</button>
+                {f.hint && <p id={ids.dueHint(i)} className="col-span-full text-xs text-muted" data-testid="due-hint">{f.hint}</p>}
               </div>
             ))}
-            <button type="button" className="btn w-fit" onClick={() => setFollowUps([...followUps, { description: "", dueAt: "" }])}>
+            <button type="button" className="btn w-fit" onClick={() => setFollowUps([...followUps, { description: "", dueAt: "", dateEdited: false, hint: null }])}>
               + Add follow-up
             </button>
           </fieldset>

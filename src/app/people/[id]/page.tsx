@@ -67,7 +67,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
         {p.notes && <p className="whitespace-pre-wrap text-sm border-t border-border pt-3">{p.notes}</p>}
       </header>
 
-      <NextStepCard personId={p.id} personName={p.fullName} steps={steps} features={f} people={picker} currentStage={p.lpStage} />
+      <NextStepCard personId={p.id} personName={p.fullName} steps={steps} features={f} people={picker} currentStage={p.lpStage} currentCadence={p.cadenceDays} />
 
       <div className="grid gap-6 md:grid-cols-[2fr_1fr]">
         <section aria-labelledby="timeline" className="grid content-start gap-3">

@@ -6,9 +6,11 @@ import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { ROLES, ROLE_LABELS, type Role } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
+import type { FeatureFlags } from "@/domain/progression";
 import { daysAgo, relativeDue } from "@/lib/format";
 import { getDashboard } from "@/server/queries/dashboard";
 import { thisWeek } from "@/server/queries/next-steps";
+import type { PersonRow } from "@/server/queries/people";
 import { getProgress, progressCardProps } from "@/server/queries/progress";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +23,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const d = await getDashboard(roleFilter);
   const card = progressCardProps(progress);
   // Who needs you, ranked by the next-step model (spec 0004); the agent lists the same rows.
-  const { rows, steps } = await thisWeek(d, f);
+  // The list is sized to the owner's week and the rest can wait (spec 0005); a role filter shows everyone.
+  const { rows, steps, later, laterLabel, note } = await thisWeek(d, f, new Date(), { fold: !roleFilter });
   // Controls follow the level; data always shows (spec 0003): promises the agent saved appear before the tools unlock.
   const showFollowUps = f.followUps || d.followUps.length > 0;
   const showReminders = f.reminders || d.reminders.length > 0;
@@ -32,7 +35,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <div>
           <h1 className="text-xl font-semibold">This week</h1>
           <p className="text-sm text-muted">
-            {rows.length === 0 ? "Nobody needs you right now." : `${rows.length} ${rows.length === 1 ? "person needs" : "people need"} you this week.`}
+            {note ?? (rows.length === 0 ? "Nobody needs you right now." : `${rows.length} ${rows.length === 1 ? "person needs" : "people need"} you this week.`)}
           </p>
         </div>
         <Link href="/people/new" className="btn btn-primary">+ New person</Link>
@@ -69,26 +72,18 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <p className="px-4 py-6 text-sm text-muted">Everyone with a cadence is warm. Nice.</p>
         ) : (
           <ul className="divide-y divide-border" data-testid="attention-list">
-            {rows.map((p) => (
-              <li key={p.id} className="flex flex-wrap items-center gap-3 px-4 py-3" data-testid="attention-row">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
-                    <HealthBadge health={p.health} />
-                    <span className="text-xs text-muted">
-                      {daysAgo(p.lastInteractionAt)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : ""}
-                    </span>
-                  </div>
-                  <NextStepLine step={steps.get(p.id)?.[0]} />
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
-                    {f.roles && <RoleChips roles={p.roles} />}
-                    {p.lastSummary && <span className="truncate">Last: {p.lastSummary}</span>}
-                  </div>
-                </div>
-                <LogInteractionDialog personId={p.id} personName={p.fullName} features={f} label="Log" className="btn btn-primary" />
-              </li>
-            ))}
+            {rows.map((p) => <AttentionRow key={p.id} person={p} step={steps.get(p.id)?.[0]} features={f} />)}
           </ul>
+        )}
+        {later.length > 0 && (
+          <details className="border-t border-border" data-testid="can-wait">
+            <summary className="cursor-pointer px-4 py-3 text-sm text-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
+              {laterLabel}
+            </summary>
+            <ul className="divide-y divide-border border-t border-border">
+              {later.map((p) => <AttentionRow key={p.id} person={p} step={steps.get(p.id)?.[0]} features={f} />)}
+            </ul>
+          </details>
         )}
       </section>
 
@@ -139,6 +134,31 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       </div>
       )}
     </div>
+  );
+}
+
+/** Someone who needs the owner: the same row, with its Log button, in the list and among those who can wait. */
+function AttentionRow({ person: p, step, features: f }: { person: PersonRow; step: NextStep | undefined; features: FeatureFlags }) {
+  return (
+    <li className="flex flex-wrap items-center gap-3 px-4 py-3" data-testid="attention-row">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
+          <HealthBadge health={p.health} />
+          <span className="text-xs text-muted">
+            {daysAgo(p.lastInteractionAt)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : ""}
+          </span>
+        </div>
+        <NextStepLine step={step} />
+        {/* What the log has taught about the two of them (spec 0005), when that is why they are here. */}
+        {step?.learnedNote && <p className="mt-1 text-xs text-muted" data-testid="row-why">{step.learnedNote}</p>}
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
+          {f.roles && <RoleChips roles={p.roles} />}
+          {p.lastSummary && <span className="truncate">Last: {p.lastSummary}</span>}
+        </div>
+      </div>
+      <LogInteractionDialog personId={p.id} personName={p.fullName} features={f} label="Log" className="btn btn-primary" />
+    </li>
   );
 }
 

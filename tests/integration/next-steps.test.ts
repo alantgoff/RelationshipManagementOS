@@ -49,6 +49,9 @@ describe("next-step snapshots (spec 0004)", () => {
     expect(l).toMatchObject({ name: "Leo", pendingDrafts: 0, introducedBy: null });
     expect(l.openFollowUps.map((f) => f.description)).toEqual(["Send Leo the memo"]);
     expect(l.introsGiven).toEqual([{ toName: "Dana", at: expect.any(Date), metAt: null }]);
+    // What spec 0005's rules read: when the promise was made, and what the log has taught so far.
+    expect(l.openFollowUps[0].madeAt).toEqual(l.introsGiven[0].at);
+    expect(l.learned).toEqual({ contactDays: 1, rhythm: null, gapsSinceEdit: 0, deepSinceStage: null });
     const d = snaps.get(dana.id)!;
     expect(d.introducedBy).toEqual({ name: "Leo", at: expect.any(Date) });
     expect(d.pendingDrafts).toBe(1);
@@ -140,8 +143,10 @@ describe("next-step snapshots (spec 0004)", () => {
 
     const d = await getDashboard();
     expect(d.attention.map((p) => p.fullName)).toEqual(["Carla Cold", "Dev Due"]); // health order
-    const { rows: week, steps } = await thisWeek(d, all);
+    const { rows: week, steps, ...fold } = await thisWeek(d, all);
     expect(week.map((p) => p.fullName)).toEqual(["Dev Due", "Wes New", "Carla Cold"]);
+    // No measured pace and few new people: nothing is folded (spec 0005, LS-10).
+    expect(fold).toEqual({ later: [], laterLabel: null, note: null });
     expect(steps.get(dev.id)?.[0]).toMatchObject({ kind: "keep_promise" });
     expect(steps.get(wes.id)?.[0]).toMatchObject({ kind: "meet_intro", title: "Follow up on Ivy's intro" });
   });

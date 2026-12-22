@@ -47,11 +47,15 @@ null.
 stays and always equals the linked company's name, so search, the forms and
 the assistant keep working. **Writing a company name anywhere links it:**
 `createPerson`, `updatePerson`, import and merge call
-`linkCompany(name, hintKind)`, which finds the owner's company of that name or
-creates it. A new company's kind is taken from the person: a founder gives
-`startup`; a co-investor `investor`; an LP role `lp`; otherwise `other`.
-Clearing the name unlinks. Renaming a company renames it on its people.
-Archiving a company unlinks nothing and hides it from lists.
+`linkCompany(db, userId, name, hintKind)` (`src/server/company-helpers.ts`),
+which finds the owner's company of that name or creates it, and write the
+company's own spelling back to the person. A new company's kind is taken from
+the person (`kindForRoles`): a founder gives `startup`; else an LP role `lp`;
+else a co-investor `investor`; otherwise `other`. An existing company's kind
+is never changed by linking. Clearing the name unlinks. Renaming a company
+renames it on its people; renaming it to another company's name is refused.
+Archiving a company unlinks nothing and hides it from lists. Undoing an
+assistant's edit of a person restores the name and the link together.
 
 Migration: one company per owner and distinct company name already on people
 (kind inferred the same way, from any person there), and each person linked.
@@ -78,9 +82,16 @@ A company of kind `startup` can carry a deal: `deal_stage`,
 `setDealStage(companyId, stage, { revisitOn?, passReason? })` and
 `advanceDealStage(companyId, from, to)` (stale-safe, like `advanceLpStage`).
 Moving to `won` sets kind `portfolio`. Moving to `tracking` without a date
-sets `revisit_on` 90 days out. Logging a first meeting or call with someone at
-a `new` company does not move the stage by itself; the next step offers it
-(section 3).
+sets `revisit_on` 90 days out; leaving `tracking` clears it. `pass_reason` is
+kept only on `passed` and `lost`. Setting a stage on a company that is not a
+startup makes it one. Logging a first meeting or call with someone at a `new`
+company does not move the stage by itself; the next step offers it
+(section 3). `clearDeal(companyId)` removes the deal and keeps the company.
+
+**Who sent it.** `source_person_id` is set on the company form or the deal
+card. Logging an intro (`type: intro` with an introduced person) to someone at
+a startup with no source makes the introducer its source, and gives the
+company a deal at `new` if it has none.
 
 ## 3. Next steps from the deal (`src/domain/deal-steps.ts`)
 
@@ -89,8 +100,10 @@ The decision model stays about people: a deal's step belongs to the company's
 company with nobody attached shows on the Deals page with "Add who you're
 talking to" and nowhere else. `ContactSnapshot` gains `deal` (for the lead
 contact) and `sourced` (deals this person sent). Days are calendar days in the
-owner's timezone. "Since" is days since the last conversation with anyone at
-the company; "at stage" is days since `deal_stage_since`.
+owner's timezone. "At stage" is days since `deal_stage_since`; "since" is days
+since the last conversation with anyone at the company, or "at stage" when
+none is logged. Like the LP playbook, deal steps appear once the deal-flow
+tools are unlocked (`features.dealFlow`); the data counts at any level.
 
 | When | Step (title) | Why | Urgency, score |
 |------|--------------|-----|----------------|
@@ -136,7 +149,9 @@ membership rule (now, or 60 and over) is unchanged.
   round and sector. "+ New company". At the top, **This week's deal flow**:
   plain text for the Monday meeting, copyable in one tap: companies added in
   the last 7 days (with who sent them), stage moves in the last 7 days, and
-  what is waiting on the owner.
+  what is waiting on the owner. "Added" is a deal at New whose clock started
+  in the last 7 days; "moved" is any other stage whose clock started then;
+  "waiting on you" is every open deal whose step is `now`.
 - **Company** (`/companies/[id]`, `/companies/new`, edit): name, kind, round,
   sector, domain; the deal card (stage, one-tap move to the next stage, check
   back date, who sent it, raising, pass reason); the people there; one
@@ -163,9 +178,11 @@ level; data always shows.
 | 6 | Your assistant | You've logged plenty by hand. Time for help: an assistant you text. | agent, settings |
 
 `dealFlow` gates the Deals and Companies nav entries, the company form and the
-deal controls. A company linked from a person's record exists at any level.
-Level goals are unchanged except level 4, which adds "Add a company to your
-deal flow".
+deal controls. The person form asks for a company from level 1 (name,
+company, schedule): for an investor a person without their company is half a
+record. A company linked that way exists at any level, and no longer counts
+toward "Add details for 3 people". Level goals are otherwise unchanged except
+level 4, which adds "Add a company to your deal flow" (`deals`, 1).
 
 Roles, re-labelled and extended: Founder, Investor (`co_investor`), Deal
 source, Prospective LP, Committed LP, Operator (`operator`, new: executives
@@ -208,8 +225,13 @@ text arrives with pass 3.
   typed on a person is still saved and shown.
 - VC-10 The web and the assistant list the same people, in the same order,
   with the same next steps.
-- VC-11 No screen at any level says friend or family unless the owner chose
-  that role for someone.
+- VC-11 Outside the role picker, no screen at any level says friend or family
+  unless the owner chose that role for someone.
+- VC-12 An intro logged to someone at a startup with no source names the
+  introducer as who sent it, and they are asked to hear how it went once the
+  deal moves.
+- VC-13 Upgrading keeps every company name already written: each becomes one
+  company per owner, with everyone there linked.
 
 ## 8. Not in this pass
 

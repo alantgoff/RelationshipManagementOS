@@ -57,6 +57,13 @@
       "when": 1797969185881,
       "tag": "0007_timezone_chosen",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797970639824,
+      "tag": "0008_companies",
+      "breakpoints": true
     }
   ]
 }

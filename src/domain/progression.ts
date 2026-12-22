@@ -32,6 +32,8 @@ export const FEATURES = [
   "dealSources",
   /** Intros: the intro type, who was introduced, intro counts. */
   "intros",
+  /** Deal flow (spec 0007): the Deals and Companies pages, the company form and a deal's controls. */
+  "dealFlow",
   /** The iMessage agent's settings and what it knows. */
   "agent",
   /** Settings page: timezone and export. */
@@ -62,6 +64,8 @@ export interface ProgressStats {
   peopleWithDetails: number;
   /** People with an LP stage, a deal-source quality, or an intro logged. */
   fundSignals: number;
+  /** Companies not archived that carry a deal. */
+  deals: number;
 }
 
 export interface Goal {
@@ -118,7 +122,7 @@ export const LEVELS: Level[] = [
     number: 3,
     name: "Who's who",
     tagline: "Say who each person is to you: friend, founder, prospective LP.",
-    unlocks: ["roles", "customCadence", "archive"],
+    unlocks: ["dealFlow", "roles", "customCadence", "archive"],
     whatsNew: [
       "Say who someone is to you (friend, founder, prospective LP…) and they get a suggested schedule, or set exact days.",
       "Filter This week by role to see your raise on its own.",

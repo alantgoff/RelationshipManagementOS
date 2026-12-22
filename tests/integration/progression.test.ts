@@ -65,6 +65,7 @@ describe("guided ramp (spec 0003)", () => {
       peopleWithRoles: 2, // setting Ben's LP stage made him a prospective LP
       peopleWithDetails: 0,
       fundSignals: 1,
+      deals: 0,
     });
   });
 

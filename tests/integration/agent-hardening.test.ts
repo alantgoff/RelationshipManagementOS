@@ -111,12 +111,12 @@ describe("names the model can tell apart (findings 14, 15)", () => {
     const res = await call("find_people", { query: "Ana Rivera" });
     expect(res.text).toBe(
       `No exact match for "Ana Rivera". Partial matches on "rivera" only:\n` +
-        `- Mike Rivera [${shortId(mike.id)}] · Co-investor · never contacted, every 60d\n` +
+        `- Mike Rivera [${shortId(mike.id)}] · Investor · never contacted, every 60d\n` +
         "If none of these is who the owner means, it may be someone new: confirm with the owner, then create_person.",
     );
     expect(res.summary).toBe('Searched "Ana Rivera": no exact match, 1 partial');
     expect((await call("find_people", { query: "Mike Rivera" })).text).toBe(
-      `1 match:\n- Mike Rivera [${shortId(mike.id)}] · Co-investor · never contacted, every 60d`,
+      `1 match:\n- Mike Rivera [${shortId(mike.id)}] · Investor · never contacted, every 60d`,
     );
   });
 });

@@ -12,6 +12,7 @@ const none: ProgressStats = {
   peopleWithRoles: 0,
   peopleWithDetails: 0,
   fundSignals: 0,
+  deals: 0,
 };
 const lots: ProgressStats = Object.fromEntries(Object.keys(none).map((k) => [k, 99])) as unknown as ProgressStats;
 

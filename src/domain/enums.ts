@@ -11,21 +11,42 @@ export const ROLES = [
   "co_investor",
   "service_provider",
   "other",
+  // Added by spec 0007; a Postgres enum only grows at the end, so display order is ROLE_ORDER.
+  "operator",
+  "corporate",
 ] as const;
 export type Role = (typeof ROLES)[number];
 
 export const ROLE_LABELS: Record<Role, string> = {
   friend: "Friend",
   family: "Family",
-  mentor: "Mentor",
+  mentor: "Advisor",
   prospective_lp: "Prospective LP",
   committed_lp: "Committed LP",
   deal_source: "Deal source",
   founder: "Founder",
-  co_investor: "Co-investor",
+  co_investor: "Investor",
   service_provider: "Service provider",
   other: "Other",
+  operator: "Operator",
+  corporate: "Corporate",
 };
+
+/** The order every role list and picker uses: the job first, personal ties last (spec 0007). */
+export const ROLE_ORDER: readonly Role[] = [
+  "founder",
+  "co_investor",
+  "deal_source",
+  "prospective_lp",
+  "committed_lp",
+  "operator",
+  "corporate",
+  "mentor",
+  "service_provider",
+  "friend",
+  "family",
+  "other",
+];
 
 export const LP_STAGES = [
   "identified",
@@ -47,6 +68,58 @@ export const LP_STAGE_LABELS: Record<LpStage, string> = {
   committed: "Committed",
   passed: "Passed",
 };
+
+/** What a company is to the owner (spec 0007). */
+export const COMPANY_KINDS = ["startup", "portfolio", "investor", "lp", "other"] as const;
+export type CompanyKind = (typeof COMPANY_KINDS)[number];
+
+export const COMPANY_KIND_LABELS: Record<CompanyKind, string> = {
+  startup: "Startup",
+  portfolio: "Portfolio",
+  investor: "Investor",
+  lp: "LP",
+  other: "Other",
+};
+
+export const ROUNDS = ["pre_seed", "seed", "series_a", "series_b", "growth"] as const;
+export type Round = (typeof ROUNDS)[number];
+
+export const ROUND_LABELS: Record<Round, string> = {
+  pre_seed: "Pre-seed",
+  seed: "Seed",
+  series_a: "Series A",
+  series_b: "Series B",
+  growth: "Growth",
+};
+
+/** A startup's deal, in pipeline order; the last four are where a deal rests (spec 0007 section 2). */
+export const DEAL_STAGES = [
+  "new",
+  "met",
+  "diligence",
+  "partner_meeting",
+  "term_sheet",
+  "won",
+  "passed",
+  "lost",
+  "tracking",
+] as const;
+export type DealStage = (typeof DEAL_STAGES)[number];
+
+export const DEAL_STAGE_LABELS: Record<DealStage, string> = {
+  new: "New",
+  met: "Met",
+  diligence: "Diligence",
+  partner_meeting: "Partner meeting",
+  term_sheet: "Term sheet",
+  won: "Invested",
+  passed: "Passed",
+  lost: "Lost",
+  tracking: "Tracking",
+};
+
+/** Deals still being worked, in the order a deal moves through them. */
+export const OPEN_DEAL_STAGES: readonly DealStage[] = ["new", "met", "diligence", "partner_meeting", "term_sheet"];
 
 export const DEAL_SOURCE_QUALITIES = ["unknown", "low", "medium", "high"] as const;
 export type DealSourceQuality = (typeof DEAL_SOURCE_QUALITIES)[number];

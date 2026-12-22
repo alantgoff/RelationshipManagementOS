@@ -4,6 +4,7 @@ import {
   boolean,
   index,
   integer,
+  date,
   jsonb,
   pgEnum,
   pgTable,
@@ -12,13 +13,25 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
-import { DEAL_SOURCE_QUALITIES, INTERACTION_TYPES, LP_STAGES, ROLES } from "@/domain/enums";
+import {
+  COMPANY_KINDS,
+  DEAL_SOURCE_QUALITIES,
+  DEAL_STAGES,
+  INTERACTION_TYPES,
+  LP_STAGES,
+  ROLES,
+  ROUNDS,
+} from "@/domain/enums";
 
 export const roleEnum = pgEnum("role", ROLES);
 export const lpStageEnum = pgEnum("lp_stage", LP_STAGES);
 export const dealSourceQualityEnum = pgEnum("deal_source_quality", DEAL_SOURCE_QUALITIES);
 export const interactionTypeEnum = pgEnum("interaction_type", INTERACTION_TYPES);
+export const companyKindEnum = pgEnum("company_kind", COMPANY_KINDS);
+export const roundEnum = pgEnum("round", ROUNDS);
+export const dealStageEnum = pgEnum("deal_stage", DEAL_STAGES);
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -34,7 +47,9 @@ export const people = pgTable(
     preferredName: text("preferred_name"),
     email: text("email"),
     phone: text("phone"),
+    /** Always the linked company's name (spec 0007); kept so search, forms and the agent read one field. */
     company: text("company"),
+    companyId: uuid("company_id").references((): AnyPgColumn => companies.id, { onDelete: "set null" }),
     title: text("title"),
     location: text("location"),
     howWeMet: text("how_we_met"),
@@ -53,6 +68,45 @@ export const people = pgTable(
   (t) => [
     index("people_user_idx").on(t.userId),
     index("people_user_email_idx").on(t.userId, t.email),
+    index("people_company_idx").on(t.companyId),
+  ],
+);
+
+/**
+ * A company is a record of its own (spec 0007): where people work, and, for a
+ * startup, the deal the owner is working. One row per owner and name, compared
+ * without case.
+ */
+export const companies = pgTable(
+  "companies",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: text("user_id").notNull(),
+    name: text("name").notNull(),
+    domain: text("domain"),
+    kind: companyKindEnum("kind").notNull().default("other"),
+    sector: text("sector"),
+    round: roundEnum("round"),
+    location: text("location"),
+    notes: text("notes"),
+    /** Null: no deal. Only a startup (or, once won, a portfolio company) carries one. */
+    dealStage: dealStageEnum("deal_stage"),
+    /** When deal_stage last changed to its current value. */
+    dealStageSince: timestamp("deal_stage_since", { withTimezone: true }),
+    /** tracking: the calendar day to check back, YYYY-MM-DD in the owner's timezone. */
+    revisitOn: date("revisit_on"),
+    /** Who sent the deal. */
+    sourcePersonId: uuid("source_person_id").references((): AnyPgColumn => people.id, { onDelete: "set null" }),
+    /** What they are raising, in whole US dollars. */
+    raisingUsd: bigint("raising_usd", { mode: "number" }),
+    passReason: text("pass_reason"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("companies_user_name_idx").on(t.userId, sql`lower(${t.name})`),
+    index("companies_user_stage_idx").on(t.userId, t.dealStage),
+    index("companies_source_idx").on(t.sourcePersonId),
   ],
 );
 
@@ -365,6 +419,8 @@ export const remindersRelations = relations(reminders, ({ one }) => ({
   person: one(people, { fields: [reminders.personId], references: [people.id] }),
 }));
 
+export type Company = typeof companies.$inferSelect;
+export type NewCompany = typeof companies.$inferInsert;
 export type Person = typeof people.$inferSelect;
 export type NewPerson = typeof people.$inferInsert;
 export type Tag = typeof tags.$inferSelect;

@@ -1,5 +1,6 @@
 import { localDate, safeTimeZone } from "@/lib/time";
-import { LP_STAGE_LABELS, type DealSourceQuality, type Health, type LpStage, type Role } from "./enums";
+import type { DealSnapshot, SourcedDeal } from "./deal-steps";
+import { LP_STAGE_LABELS, type DealSourceQuality, type DealStage, type Health, type LpStage, type Role } from "./enums";
 import type { Learned } from "./history";
 import { hasPlan, rhythmSteps, suggestedSchedule, trustedRhythm } from "./learned-steps";
 import { stageDays, stallLevel, UNSTICK } from "./lp-clock";
@@ -46,6 +47,10 @@ export interface ContactSnapshot {
   learned?: Learned | null;
   /** When the LP stage last changed to its current value; a lower bound for stages set before spec 0005. */
   lpStageSince?: Date | null;
+  /** The deal at their company, when they are its lead contact (spec 0007). */
+  deal?: DealSnapshot | null;
+  /** Deals this person sent the owner (spec 0007). */
+  sourced?: SourcedDeal[];
 }
 
 export type NextStepKind =
@@ -63,6 +68,8 @@ export type NextStepKind =
   | "raise_next"
   | "set_cadence"
   | "fit_cadence"
+  | "deal"
+  | "source_loop"
   | "all_good";
 
 export interface NextStep {
@@ -89,6 +96,11 @@ export interface NextStep {
   suggestedCadence?: { days: number; label: string };
   /** Leads for someone who is also slipping by their own rhythm, so they still belong on This week. */
   slipping?: boolean;
+  /** deal / source_loop: the company the step is about. */
+  companyId?: string;
+  company?: string;
+  /** deal: the stage one tap would move the deal to ("Move Acme to Met"). */
+  dealStageTo?: DealStage;
 }
 
 /** True of a person's top step when they are slipping by their rhythm, whichever step leads. */

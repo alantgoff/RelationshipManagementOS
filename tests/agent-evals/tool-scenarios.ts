@@ -32,7 +32,7 @@ export const EVAL_WORKING_SET = `People in play (mentioned recently):
 - Priya Patel [a1b2c3d4] · Prospective LP · Partner at Halcyon Family Office · due, last contact 2026-08-10, every 21d · LP stage First meeting
 - Raj Mehta [b2c3d4e5] · Founder · CEO at Acme Robotics · warm, last contact 2026-09-01, every 45d
 - Sarah Chen [c3d4e5f6] · Deal source · Scout at Sequoia · fresh, last contact 2026-09-20, every 30d
-- Leo Park [d4e5f6a7] · Co-investor · Partner at Northstar Ventures · warm, last contact 2026-08-30, every 60d
+- Leo Park [d4e5f6a7] · Investor · Partner at Northstar Ventures · warm, last contact 2026-08-30, every 60d
 - Dana Lee [e5f6a7b8] · Friend · cold, last contact 2026-06-02, every 45d
 
 Due:

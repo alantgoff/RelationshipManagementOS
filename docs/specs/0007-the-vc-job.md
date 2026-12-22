@@ -22,7 +22,7 @@ It ships in passes. This document specifies pass 1 and names the rest.
 | Pass | What the owner gets |
 |------|--------------------|
 | **1. Companies and deal flow** (this spec) | Companies as records; a deal pipeline with a clock and a "check back on" date; who sent each deal; next steps that come from the deal; a Deals page with notes for the Monday meeting; the whole product worded for a VC |
-| 2. Portfolio support | Portfolio companies with their open asks (a hire, a customer, investors for the next round) and who in the network can help |
+| 2. Portfolio support (spec 0008) | Portfolio companies with their open asks (a hire, a customer, investors for the next round), who in the network can help, and a record of help given |
 | 3. Say it in a sentence (spec 0006, extended) | "Met Jane, CEO of Acme, seed fintech, intro from Paul; check back in March" files the person, the company, the deal, the source and the date |
 | 4. Network intelligence | Deal sources ranked by what their intros became; "who do I know at / who can introduce me to"; investor coverage for a portfolio company's next round; LinkedIn import |
 

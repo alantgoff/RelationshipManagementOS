@@ -1,0 +1,219 @@
+# Spec 0007: Built for the VC job
+
+The owner is an investor at Headline. From here on the product has one
+purpose: to make that job go better. The job is three loops run over one
+network of people:
+
+- **Source.** Find companies early, never drop a founder, decide quickly,
+  pass well, and close the loop with whoever sent the deal.
+- **Support.** Make portfolio companies better off: the hire, the customer,
+  the next round's investors.
+- **Raise.** Keep Headline's LPs and prospective LPs warm and moving.
+
+Everything already built stays in service of those loops: schedules and
+health, the next-step model (0004), what the log has taught (0005), the
+texting assistant (0002), the guided ramp (0003). What is missing is the
+thing a VC's work is organised around: **companies**. Today a company is a
+word on a person's record. This spec makes it a record of its own, with a deal
+that moves, and re-words the product for the job.
+
+It ships in passes. This document specifies pass 1 and names the rest.
+
+| Pass | What the owner gets |
+|------|--------------------|
+| **1. Companies and deal flow** (this spec) | Companies as records; a deal pipeline with a clock and a "check back on" date; who sent each deal; next steps that come from the deal; a Deals page with notes for the Monday meeting; the whole product worded for a VC |
+| 2. Portfolio support | Portfolio companies with their open asks (a hire, a customer, investors for the next round) and who in the network can help |
+| 3. Say it in a sentence (spec 0006, extended) | "Met Jane, CEO of Acme, seed fintech, intro from Paul; check back in March" files the person, the company, the deal, the source and the date |
+| 4. Network intelligence | Deal sources ranked by what their intros became; "who do I know at / who can introduce me to"; investor coverage for a portfolio company's next round; LinkedIn import |
+
+## 1. Companies
+
+A `companies` row belongs to one owner: `name` (unique per owner, compared
+without case), `domain`, `kind`, `sector`, `round`, `location`, `notes`, the
+deal fields in section 2, `archived_at`.
+
+| kind | meaning |
+|------|---------|
+| `startup` | a company the owner is looking at, or might |
+| `portfolio` | a company Headline has invested in |
+| `investor` | another fund or angel group |
+| `lp` | an institution or family office that invests, or might, in Headline's funds |
+| `other` | anywhere else people work |
+
+`round` is one of `pre_seed`, `seed`, `series_a`, `series_b`, `growth`, or
+null.
+
+`people.company_id` links a person to a company. `people.company` (text)
+stays and always equals the linked company's name, so search, the forms and
+the assistant keep working. **Writing a company name anywhere links it:**
+`createPerson`, `updatePerson`, import and merge call
+`linkCompany(name, hintKind)`, which finds the owner's company of that name or
+creates it. A new company's kind is taken from the person: a founder gives
+`startup`; a co-investor `investor`; an LP role `lp`; otherwise `other`.
+Clearing the name unlinks. Renaming a company renames it on its people.
+Archiving a company unlinks nothing and hides it from lists.
+
+Migration: one company per owner and distinct company name already on people
+(kind inferred the same way, from any person there), and each person linked.
+
+## 2. The deal
+
+A company of kind `startup` can carry a deal: `deal_stage`,
+`deal_stage_since` (set whenever the stage changes, as the LP clock is),
+`revisit_on` (a date), `source_person_id` (who sent it), `raising_usd`,
+`pass_reason`.
+
+| stage | label | meaning |
+|-------|-------|---------|
+| `new` | New | heard of, not yet spoken to |
+| `met` | Met | first conversation had |
+| `diligence` | Diligence | doing the work |
+| `partner_meeting` | Partner meeting | in front of the partnership |
+| `term_sheet` | Term sheet | offer out |
+| `won` | Invested | done; the company becomes `portfolio` |
+| `passed` | Passed | we said no |
+| `lost` | Lost | they went elsewhere |
+| `tracking` | Tracking | too early: check back on `revisit_on` |
+
+`setDealStage(companyId, stage, { revisitOn?, passReason? })` and
+`advanceDealStage(companyId, from, to)` (stale-safe, like `advanceLpStage`).
+Moving to `won` sets kind `portfolio`. Moving to `tracking` without a date
+sets `revisit_on` 90 days out. Logging a first meeting or call with someone at
+a `new` company does not move the stage by itself; the next step offers it
+(section 3).
+
+## 3. Next steps from the deal (`src/domain/deal-steps.ts`)
+
+The decision model stays about people: a deal's step belongs to the company's
+**lead contact** (its first founder by date added, else its first person). A
+company with nobody attached shows on the Deals page with "Add who you're
+talking to" and nowhere else. `ContactSnapshot` gains `deal` (for the lead
+contact) and `sourced` (deals this person sent). Days are calendar days in the
+owner's timezone. "Since" is days since the last conversation with anyone at
+the company; "at stage" is days since `deal_stage_since`.
+
+| When | Step (title) | Why | Urgency, score |
+|------|--------------|-----|----------------|
+| `new`, nothing logged, sent by someone | "Take {Source}'s intro to {Co}" | "{Source} sent you {Co} {n} days ago." | now, 84 |
+| `new`, nothing logged, no source | "Reach out to {Co}" | "New in your deal flow {n} days ago; nothing logged yet." | soon, 58; now, 66 after 7 days |
+| `new`, a meeting or call logged since | "Move {Co} to Met" (one tap) | "You spoke {ago}, but the deal still says New." | soon, 64 |
+| `met`, at stage under 7 days | "Send {Co} a follow-up and decide the next step" | "First conversation {ago}." | later, 30 |
+| `met`, at stage 7 to 13 days | "Decide on {Co}: a next meeting, or a clear pass" | "It's been {n} days since you met." | soon, 68 |
+| `met`, at stage 14 days or more | same title | "{n} days since you met: founders remember a slow no." | now, 76 |
+| `diligence`, since 7 days or more | "Move {Co}'s diligence forward" | "In diligence for {n} days; last conversation {ago}." | soon, 70; now, 77 at stage 21+ |
+| `partner_meeting`, since 3 days or more | "Give {Co} an answer after the partner meeting" | "At partner meeting for {n} days." | now, 82 |
+| `term_sheet`, since 2 days or more | "Close {Co}: where is the term sheet?" | "Term sheet out for {n} days." | now, 88 |
+| `tracking`, `revisit_on` within 7 days | "Check back with {Co}" | "You planned to check back on {date}." | soon, 62 |
+| `tracking`, `revisit_on` today or past | same title | "You planned to check back on {date}; that was {n} days ago." | now, 72 |
+| `passed` within 14 days, nothing logged since the pass | "Tell {Founder} it's a pass, and why" | "You passed on {Co} {ago} and haven't told them." | soon, 63 |
+| `won` | none here (pass 2 gives portfolio its own steps) | | |
+
+A deal step is a raise-style step: it takes the place of the schedule's own
+reach-out for that person, and the rhythm rules (0005) stand aside. The
+owner's own plan wins as in 0005: an open reminder or promise for that person
+dated today or later silences the `met`, `diligence` and `tracking` steps.
+
+**Closing the loop with the source.** For the person who sent a deal, when
+its stage reached `met` or beyond (or `passed`, `lost`) in the last 30 days
+and nothing is logged with them since:
+
+| Stage reached | Step for the source | Score |
+|---------------|--------------------|-------|
+| `won` | "Thank {Source}: {Co} became an investment" | now, 80 |
+| `met` to `term_sheet` | "Tell {Source} how it's going with {Co}" | soon, 55 |
+| `passed`, `lost` | "Tell {Source} you passed on {Co}, and what you're looking for" | soon, 55 |
+
+These rank and stand in for a generic reach-out exactly as today's
+`close_intro_loop` does. New kinds: `deal` and `source_loop`; This week's
+membership rule (now, or 60 and over) is unchanged.
+
+## 4. Pages
+
+- **Deals** (`/deals`): the pipeline as sections in stage order, open stages
+  first (New, Met, Diligence, Partner meeting, Term sheet), then Tracking by
+  `revisit_on`, then Invested, Passed and Lost collapsed. A row: company,
+  round and sector, lead contact, days at stage, the next step. Filter by
+  round and sector. "+ New company". At the top, **This week's deal flow**:
+  plain text for the Monday meeting, copyable in one tap: companies added in
+  the last 7 days (with who sent them), stage moves in the last 7 days, and
+  what is waiting on the owner.
+- **Company** (`/companies/[id]`, `/companies/new`, edit): name, kind, round,
+  sector, domain; the deal card (stage, one-tap move to the next stage, check
+  back date, who sent it, raising, pass reason); the people there; one
+  timeline of every conversation with them; notes.
+- **Companies** (`/companies`): every company, filter by kind, search. This is
+  "who do I know at …".
+- **Person**: the company name links to its page and shows the deal stage.
+  The person form's company field links or creates.
+- **This week**: unchanged in shape. Deal steps appear as each lead contact's
+  Next line; the row also names the company.
+
+## 5. The ramp and the words
+
+The six levels stay, re-worded and re-ordered for the job. Controls follow the
+level; data always shows.
+
+| Level | Name | Tagline | Unlocks |
+|-------|------|---------|---------|
+| 1 | Your network | Add the founders, investors and operators you need to stay close to, and log it when you talk. | (people, schedule, log) |
+| 2 | Keep your word | Write down what you promised, and tick it off when it's done. | followUps, reminders |
+| 3 | Deal flow | Track the companies you're looking at, from first call to decision. | dealFlow, roles, customCadence, archive |
+| 4 | Know them | Jot down the details that make the next conversation better. | details, richLogging, peopleFilters |
+| 5 | Portfolio and LPs | Work the raise and the people who send you deals. | lpPipeline, dealSources, intros, import |
+| 6 | Your assistant | You've logged plenty by hand. Time for help: an assistant you text. | agent, settings |
+
+`dealFlow` gates the Deals and Companies nav entries, the company form and the
+deal controls. A company linked from a person's record exists at any level.
+Level goals are unchanged except level 4, which adds "Add a company to your
+deal flow".
+
+Roles, re-labelled and extended: Founder, Investor (`co_investor`), Deal
+source, Prospective LP, Committed LP, Operator (`operator`, new: executives
+and talent), Corporate (`corporate`, new: customers, partners, acquirers),
+Advisor (`mentor`), Service provider, Friend, Family, Other. Friend and Family
+stay, last in every list. Default schedules: operator 90 days, corporate 90;
+the rest as they are.
+
+Every example, placeholder, empty state and level note speaks the job
+("Priya Shah, founder at Halcyon", not "a friend"). The demo seed becomes a
+VC's book with invented names: founders in each deal stage, two portfolio
+companies, co-investors, LPs, sources whose intros went somewhere, and the six
+months of history spec 0005 learns from.
+
+## 6. The assistant
+
+Read side only in this pass: a person's dossier names their company, its kind
+and deal stage; `whats_due`, the brief and the context carry deal and source
+steps because they share the model. No tool schema changes. Moving a deal by
+text arrives with pass 3.
+
+## 7. Acceptance
+
+- VC-1 Typing a company on a person creates it once and links both; a second
+  person with the same name, any case, joins the same company; renaming the
+  company renames it on both.
+- VC-2 A founder's company is a startup; an LP's is an LP; the kind can be
+  changed.
+- VC-3 Each row of the table in section 3, at its boundary days, gives that
+  title, why, urgency and score, on the lead contact only.
+- VC-4 A deal sent by someone puts that person on This week once it moves,
+  until a conversation with them is logged; then it stops.
+- VC-5 Moving to Invested makes the company portfolio; moving to Tracking
+  without a date sets one 90 days out; a stale one-tap move changes nothing.
+- VC-6 The Deals page lists every open deal under its stage, and its Monday
+  notes name exactly the companies added and moved in the last seven days.
+- VC-7 A company page shows one timeline across everyone there.
+- VC-8 One owner can never read, link to or move another owner's company.
+- VC-9 At level 1 there is no Deals entry and no deal control; a company
+  typed on a person is still saved and shown.
+- VC-10 The web and the assistant list the same people, in the same order,
+  with the same next steps.
+- VC-11 No screen at any level says friend or family unless the owner chose
+  that role for someone.
+
+## 8. Not in this pass
+
+Portfolio asks and matching; reading companies and deals from a sentence;
+moving a deal by text; learned source quality; LinkedIn, calendar and email
+connections; sharing with colleagues at Headline (this stays one person's
+tool).

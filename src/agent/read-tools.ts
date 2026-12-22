@@ -1,6 +1,7 @@
 import { and, desc, eq, ilike, isNull, or, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { memoryFacts, people } from "@/db/schema";
+import type { NextStep } from "@/domain/next-steps";
 import { localDate } from "@/lib/time";
 import { getDashboard } from "@/server/queries/dashboard";
 import { listPeople, type PersonRow } from "@/server/queries/people";
@@ -12,6 +13,8 @@ import { personLine, resolvePerson, shortId, ToolUserError, type Args, type Tool
 /** Read-only tools: they never change records, so they record no undo. */
 
 const MAX_DUE_ITEMS = 10;
+/** People who can wait are counted, and only the first few are named. */
+const MAX_LATER_NAMES = 3;
 
 /** Words of a search text: letters and digits, so "priya@acme.com" yields priya, acme, com. */
 const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -55,6 +58,9 @@ export async function findPeople(a: Args<"find_people">, ctx: ToolContext): Prom
   };
 }
 
+/** A step as the person's page words it. A suggested schedule adds the days its one-tap button sets ("every 6 weeks" is 45). */
+const stepText = (s: NextStep) => `${s.title} (${s.why})${s.suggestedCadence ? ` · cadence_days ${s.suggestedCadence.days}` : ""}`;
+
 export async function personDossier(id: string, ctx: ToolContext): Promise<string> {
   const p = await getPerson(id, ctx.now);
   if (!p) throw new ToolUserError("Person not found.");
@@ -70,8 +76,8 @@ export async function personDossier(id: string, ctx: ToolContext): Promise<strin
   if (!p.archivedAt) {
     const features = await ownerFeatures(ctx.userId);
     const [next, ...more] = (await nextStepsFor([p], features, ctx.now)).get(p.id) ?? [];
-    if (next) lines.push(`Next step: ${next.title} (${next.why})`);
-    for (const s of more.filter((x) => x.kind !== "all_good").slice(0, 2)) lines.push(`Also: ${s.title} (${s.why})`);
+    if (next) lines.push(`Next step: ${stepText(next)}`);
+    for (const s of more.filter((x) => x.kind !== "all_good").slice(0, 2)) lines.push(`Also: ${stepText(s)}`);
   }
   if (p.email || p.phone) lines.push([p.email, p.phone].filter(Boolean).join(" · "));
   if (p.tags.length) lines.push(`Tags: ${p.tags.join(", ")}`);
@@ -117,22 +123,33 @@ function capped<T>(items: T[], render: (x: T) => string, max = MAX_DUE_ITEMS): s
 
 export async function whatsDueTool(a: Args<"whats_due">, ctx: ToolContext): Promise<ToolOutcome> {
   const d = await getDashboard(a.role, ctx.now);
-  // The same people, in the same order, as This week (HAC-3).
-  const { rows, steps } = await thisWeek(d, await ownerFeatures(ctx.userId), ctx.now);
+  // The same people, in the same order, as This week (HAC-3). An answer about one role lists everyone (spec 0005 §6).
+  const { rows, steps, later, laterLabel, note } = await thisWeek(d, await ownerFeatures(ctx.userId), ctx.now, { fold: !a.role });
   const nextFor = (id: string) => {
     const s = steps.get(id)?.[0];
     return s && !s.generic && s.kind !== "all_good" ? ` · next: ${s.title}` : "";
+  };
+  // What the log has taught about the two of them, as the row shows it on the web.
+  const whyFor = (id: string) => {
+    const learned = steps.get(id)?.[0]?.learnedNote;
+    return learned ? ` · ${learned}` : "";
   };
   const today = localDate(ctx.now, ctx.tz);
   const inScope = (date: Date | null) => a.scope !== "today" || !date || localDate(date, ctx.tz) <= today;
   const fus = d.followUps.filter((f) => inScope(f.dueAt));
   const rems = d.reminders.filter((r) => inScope(r.dueAt));
-  const lines: string[] = [];
-  lines.push(
+  const attention = [
     rows.length
-      ? `Needs attention (${rows.length}, most urgent first):\n${capped(rows, (p) => `- ${personLine(p, ctx.tz)}${nextFor(p.id)}${p.lastSummary ? ` · last: ${p.lastSummary}` : ""}`)}`
+      ? `Needs attention (${rows.length}, most urgent first):\n${capped(rows, (p) => `- ${personLine(p, ctx.tz)}${nextFor(p.id)}${p.lastSummary ? ` · last: ${p.lastSummary}` : ""}${whyFor(p.id)}`)}`
       : "Nobody needs attention right now.",
-  );
+  ];
+  if (laterLabel) {
+    const named = later.slice(0, MAX_LATER_NAMES).map((p) => p.fullName);
+    if (later.length > named.length) named.push(`and ${later.length - named.length} more`);
+    attention.push(`${laterLabel}: ${named.join(", ")}.`);
+    if (note) attention.push(note);
+  }
+  const lines = [attention.join("\n")];
   if (fus.length) {
     lines.push(
       `Open follow-ups:\n${capped(fus, (f) => `- [${shortId(f.id)}] ${f.description} → ${f.personName}${f.dueAt ? ` (due ${localDate(f.dueAt, ctx.tz)}${f.overdue ? ", overdue" : ""})` : ""}`)}`,
@@ -141,7 +158,8 @@ export async function whatsDueTool(a: Args<"whats_due">, ctx: ToolContext): Prom
   if (rems.length) {
     lines.push(`Reminders:\n${capped(rems, (r) => `- [${shortId(r.id)}] ${r.reason} → ${r.personName} (${localDate(r.dueAt, ctx.tz)}${r.overdue ? ", overdue" : ""})`)}`);
   }
-  return { ok: true, text: lines.join("\n\n"), summary: `Checked what's due (${rows.length} need attention)` };
+  const waiting = later.length ? `, ${later.length} can wait` : "";
+  return { ok: true, text: lines.join("\n\n"), summary: `Checked what's due (${rows.length} need attention${waiting})` };
 }
 
 const RECALL_LIMIT = 20;

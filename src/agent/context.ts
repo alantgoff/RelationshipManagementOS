@@ -190,11 +190,15 @@ export async function buildWorkingSet(input: WorkingSetInput): Promise<{ text: s
   }
 
   const d = await getDashboard(undefined, now);
-  const { rows } = await thisWeek(d, await ownerFeatures(userId), now);
+  // This week's people in This week's order, with what the log has taught and how many can wait (spec 0005 §6).
+  const { rows, steps, laterLabel } = await thisWeek(d, await ownerFeatures(userId), now);
   const dueLines: string[] = [];
   if (rows.length) {
-    const top = rows.slice(0, 5).map((p) => `${p.fullName} [${shortId(p.id)}] (${p.health})`);
-    dueLines.push(`${rows.length} ${rows.length === 1 ? "person needs" : "people need"} attention; most urgent: ${top.join(", ")}`);
+    const top = rows.slice(0, 5).map((p) => {
+      const learned = steps.get(p.id)?.[0]?.learnedNote;
+      return `${p.fullName} [${shortId(p.id)}] (${p.health}${learned ? `; ${learned}` : ""})`;
+    });
+    dueLines.push(`${rows.length} ${rows.length === 1 ? "person needs" : "people need"} attention${laterLabel ? ` (${laterLabel})` : ""}; most urgent: ${top.join(", ")}`);
   }
   for (const f of d.followUps.slice(0, 6)) {
     dueLines.push(`follow-up [${shortId(f.id)}] ${f.description} → ${f.personName}${f.dueAt ? `, due ${localDate(f.dueAt, tz)}` : ""}${f.overdue ? " (overdue)" : ""}`);

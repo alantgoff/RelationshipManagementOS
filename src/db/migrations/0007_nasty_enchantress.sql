@@ -1,1 +1,0 @@
-ALTER TABLE "user_settings" ADD COLUMN "timezone_chosen" boolean DEFAULT false NOT NULL;

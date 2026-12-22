@@ -36,6 +36,7 @@ export async function progressStats(userId: string): Promise<ProgressStats> {
     db.select({ n: count() }).from(people).where(and(live, isNotNull(people.cadenceDays))),
     db.select({ n: count() }).from(people).where(and(live, sql`exists (select 1 from ${interactions} i where i.person_id = ${people.id})`)),
     db.select({ n: count() }).from(people).where(and(live, sql`cardinality(${people.roles}) > 0`)),
+    // A company is asked for from level 1 (spec 0007), so it is not a detail.
     db
       .select({ n: count() })
       .from(people)
@@ -46,7 +47,6 @@ export async function progressStats(userId: string): Promise<ProgressStats> {
             sql`coalesce(${people.preferredName}, '') <> ''`,
             sql`coalesce(${people.email}, '') <> ''`,
             sql`coalesce(${people.phone}, '') <> ''`,
-            sql`coalesce(${people.company}, '') <> ''`,
             sql`coalesce(${people.title}, '') <> ''`,
             sql`coalesce(${people.location}, '') <> ''`,
             sql`coalesce(${people.howWeMet}, '') <> ''`,

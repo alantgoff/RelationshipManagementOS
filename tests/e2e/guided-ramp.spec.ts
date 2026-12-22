@@ -5,7 +5,8 @@ import { logInteraction, uniq } from "./helpers";
 
 /**
  * Spec 0003: a new owner sees a few actions, earns the next level, unlocks it,
- * and the new tools appear. The rest of the suite runs with every feature on.
+ * and the new tools appear. The levels are an investor's (spec 0007 section 5).
+ * The rest of the suite runs with every feature on.
  */
 
 const db = () => postgres(process.env.TEST_DATABASE_URL ?? "postgres://rmos:rmos@localhost:5432/rmos_test", { max: 1 });
@@ -32,12 +33,14 @@ async function setPhone(connected: boolean) {
   }
 }
 
-/** Add a person through the level-1 form: a name and how often. */
-async function addPerson(page: Page, name: string) {
+/** Add a person through the level-1 form: a name, their company and how often. */
+async function addPerson(page: Page, name: string, company?: string) {
   await page.goto("/people/new");
   await expect(page.getByLabel("Email")).toHaveCount(0);
-  await expect(page.getByRole("checkbox", { name: "Friend" })).toHaveCount(0);
+  await expect(page.getByLabel("Title")).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: "Founder" })).toHaveCount(0);
   await page.getByLabel("Full name").fill(name);
+  if (company) await page.getByLabel("Company").fill(company);
   await page.getByLabel("How often would you like to be in touch?").selectOption({ label: "Every 2 weeks" });
   await page.getByRole("button", { name: "Create person" }).click();
   await page.waitForURL(/\/people\/[0-9a-f-]{36}$/);
@@ -56,11 +59,11 @@ test.describe("guided ramp", () => {
     await expect(nav.getByRole("link", { name: "Import" })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Settings" })).toHaveCount(0);
     await expect(page.getByRole("navigation", { name: "Filter by role" })).toHaveCount(0);
-    await expect(page.getByTestId("progress-card")).toContainText("Level 1 of 6");
+    await expect(page.getByTestId("progress-card")).toContainText("Level 1 of 6 · Your network");
 
     // Three people and three touchpoints (earlier tests may already have met the goals; this makes sure).
     for (let i = 0; i < 3; i++) {
-      await addPerson(page, uniq("Ramp person"));
+      await addPerson(page, uniq("Ramp founder"));
       const dialog = page.getByRole("dialog");
       await page.getByRole("button", { name: "Log interaction" }).click();
       await expect(dialog.getByRole("textbox", { name: "Notes" })).toHaveCount(0);
@@ -79,6 +82,23 @@ test.describe("guided ramp", () => {
     await expect(news).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Open follow-ups" })).toBeVisible();
     await expect(page.getByTestId("progress-card")).toContainText("Level 2 of 6");
+  });
+
+  test("VC-9: at level 1 there is no deal flow, and a company typed on a person is saved and shown", async ({ page }) => {
+    await setRamp({ level: 1, levelSeen: 1, showAll: false });
+    const name = uniq("Priya Shah");
+    const company = uniq("Halcyon");
+    await addPerson(page, name, company);
+    const personUrl = page.url();
+    await expect(page.getByRole("main")).toContainText(company);
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await expect(nav.getByRole("link", { name: "Deals" })).toHaveCount(0);
+    await expect(nav.getByRole("link", { name: "Companies" })).toHaveCount(0);
+
+    await page.goto("/people");
+    await expect(page.getByTestId("person-row").filter({ hasText: name })).toContainText(company);
+    await page.goto(`${personUrl}/edit`);
+    await expect(page.getByLabel("Company")).toHaveValue(company);
   });
 
   test("with a phone connected, Settings stays reachable at level 1 so the agent can be paused", async ({ page }) => {

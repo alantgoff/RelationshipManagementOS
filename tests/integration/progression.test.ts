@@ -1,12 +1,13 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
-import { userSettings } from "@/db/schema";
+import { companies, userSettings } from "@/db/schema";
 import { MAX_LEVEL } from "@/domain/progression";
 import { logInteraction, setFollowUpDone } from "@/server/actions/interactions";
 import { archivePerson, createPerson, setLpStage } from "@/server/actions/people";
 import { acknowledgeLevel, setShowAllFeatures, unlockNextLevel } from "@/server/actions/progress";
 import { createReminder } from "@/server/actions/reminders";
+import { getPerson } from "@/server/queries/person";
 import { getProgress, progressCardProps, progressStats } from "@/server/queries/progress";
 import { actAs, daysAgo, daysFromNow, resetDb, teardownDb } from "./helpers";
 
@@ -17,6 +18,9 @@ beforeEach(async () => {
   await resetDb();
 });
 afterAll(teardownDb);
+
+/** A startup with a deal at New, as the company form would save it. */
+const DEAL = { kind: "startup" as const, dealStage: "new" as const, dealStageSince: new Date() };
 
 async function meet(personId: string, summary = "Coffee") {
   return logInteraction({ personId, type: "meeting", summary, occurredAt: daysAgo(1), notes: "", introducedPersonId: null, followUps: [] });
@@ -105,17 +109,57 @@ describe("guided ramp (spec 0003)", () => {
     expect(p.features.roles).toBe(false);
   });
 
-  it("counts distinct days in the owner's timezone, details beyond name and cadence, and a connected phone", async () => {
+  it("counts distinct days in the owner's timezone, details beyond name, company and cadence, and a connected phone", async () => {
     await getDb().insert(userSettings).values({ userId: OWNER, timezone: "America/New_York" });
-    const a = await createPerson({ fullName: "Ana", cadenceDays: 30, roles: [], company: "Acme" });
+    const a = await createPerson({ fullName: "Ana", cadenceDays: 30, roles: [], title: "Partner" });
     const b = await createPerson({ fullName: "Ben", cadenceDays: 30, roles: [], tags: ["climate"] });
-    await createPerson({ fullName: "Cy", cadenceDays: 30, roles: [] });
+    // A company is asked for from level 1, so by itself it is not a detail (spec 0007).
+    await createPerson({ fullName: "Cy", cadenceDays: 30, roles: [], company: "Halcyon" });
     // 02:00 UTC is still the previous evening in New York: same local day as 23:00 the day before.
     await logInteraction({ personId: a.id, type: "call", summary: "a", occurredAt: new Date("2026-09-10T02:00:00Z"), notes: "", introducedPersonId: null, followUps: [] });
     await logInteraction({ personId: b.id, type: "call", summary: "b", occurredAt: new Date("2026-09-09T23:00:00Z"), notes: "", introducedPersonId: null, followUps: [] });
     await logInteraction({ personId: b.id, type: "call", summary: "c", occurredAt: new Date("2026-09-12T15:00:00Z"), notes: "", introducedPersonId: null, followUps: [] });
     expect(await progressStats(OWNER)).toMatchObject({ activeDays: 2, peopleContacted: 2, peopleWithDetails: 2 });
     expect((await getProgress()).phoneConnected).toBe(false);
+  });
+
+  it("VC-9: at level 1 a company typed on a person is saved and shown, with no deal-flow tools and no detail counted", async () => {
+    const { id } = await createPerson({ fullName: "Priya Shah", cadenceDays: 30, roles: [], company: "Halcyon" });
+    const p = await getProgress();
+    expect(p.level).toBe(1);
+    expect(p.features).toMatchObject({ dealFlow: false, details: false });
+    expect((await getPerson(id))?.company).toBe("Halcyon");
+    expect(await progressStats(OWNER)).toMatchObject({ people: 1, peopleWithDetails: 0, deals: 0 });
+  });
+
+  it("counts the owner's companies that carry a deal, not archived ones, plain companies or another owner's", async () => {
+    await getDb()
+      .insert(companies)
+      .values([
+        { userId: OWNER, name: "Halcyon", ...DEAL },
+        { userId: OWNER, name: "Tessel", ...DEAL, dealStage: "passed" as const },
+        { userId: OWNER, name: "Gone Co", ...DEAL, archivedAt: new Date() },
+        { userId: OWNER, name: "Northgate Capital", kind: "investor" as const },
+        { userId: "someone-else", name: "Not mine", ...DEAL },
+      ]);
+    expect((await progressStats(OWNER)).deals).toBe(2);
+  });
+
+  it("level 4 waits for a company in the deal flow, which level 3's tools can add", async () => {
+    await getDb().insert(userSettings).values({ userId: OWNER, level: 3, levelSeen: 3 });
+    const people = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => createPerson({ fullName: `Person ${i}`, cadenceDays: 30, roles: i < 3 ? ["founder"] : [] })),
+    );
+    for (const [i, person] of people.slice(0, 3).entries()) {
+      await logInteraction({ personId: person.id, type: "call", summary: "Call", occurredAt: daysAgo(i + 1), notes: "", introducedPersonId: null, followUps: [] });
+    }
+    const p = await getProgress();
+    expect(p.features.dealFlow).toBe(true);
+    expect(p.next!.goals.filter((g) => !g.done)).toEqual([{ label: "Add a company to your deal flow", current: 0, target: 1, done: false, href: "/companies/new" }]);
+    await expect(unlockNextLevel()).rejects.toThrow(/finish the goals/);
+
+    await getDb().insert(companies).values({ userId: OWNER, name: "Halcyon", ...DEAL });
+    expect(await unlockNextLevel()).toBe(4);
   });
 
   it("an out-of-range stored level is clamped, and the top level has no next goal", async () => {

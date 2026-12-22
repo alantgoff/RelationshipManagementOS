@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
-import { interactions, people } from "@/db/schema";
+import { followUps, interactions, people } from "@/db/schema";
 import { featuresAt, MAX_LEVEL } from "@/domain/progression";
 import { setCadence } from "@/server/actions/cadence";
 import { logInteraction } from "@/server/actions/interactions";
@@ -70,6 +70,20 @@ describe("learned signals from the log (spec 0005)", () => {
       },
       { kind: "set_cadence", title: "Keep in touch every 3 weeks", suggestedCadence: { days: 21, label: "every 3 weeks" } },
     ]);
+  });
+
+  it("stays on This week when an old promise leads instead of 'Reach out'", async () => {
+    const { id } = await createPerson({ fullName: "Rosa Rhythm", roles: [] });
+    await met(id, EVERY_THREE_WEEKS);
+    await editedAt(id, ago(200));
+    // Promised 71 days ago with no date: too old to come up by itself, but a better thing to say than "Reach out".
+    const [meeting] = await getDb().select({ id: interactions.id }).from(interactions).where(eq(interactions.personId, id)).orderBy(interactions.occurredAt).offset(4).limit(1);
+    await getDb().insert(followUps).values({ userId: OWNER, interactionId: meeting.id, description: "Send the reading list" });
+
+    const { rows, steps } = await week();
+    expect(rows.map((p) => p.fullName)).toEqual(["Rosa Rhythm"]);
+    expect(steps.get(id)?.[0]).toMatchObject({ kind: "open_promise", title: "Send the reading list", urgency: "soon", score: 49, slipping: true, learnedNote: "You two usually talk about every 3 weeks." });
+    expect(steps.get(id)?.map((s) => s.kind)).toEqual(["open_promise", "set_cadence"]);
   });
 
   it("a record edited today is not second-guessed from older history", async () => {

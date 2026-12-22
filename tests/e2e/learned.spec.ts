@@ -42,7 +42,7 @@ test.describe("learned signals", () => {
     await expect(row.getByRole("button", { name: "Log" })).toBeVisible();
   });
 
-  test("a promise's date is read from its words, once, and the owner's own edit stands", async ({ page }) => {
+  test("a promise's date follows its words until the owner sets their own", async ({ page }) => {
     await createPerson(page, uniq("Dana Dates"));
     await page.getByRole("button", { name: "Log interaction" }).click();
     const dialog = page.getByRole("dialog");
@@ -59,16 +59,33 @@ test.describe("learned signals", () => {
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
     });
 
-    await promise.fill("Send the deck Friday");
+    const tomorrow = await page.evaluate(() => {
+      const d = new Date();
+      d.setDate(d.getDate() + 1);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    });
+
+    await promise.fill("Send the deck");
     await expect(due).toHaveValue("");
-    await promise.blur();
+    await expect(hint).toHaveCount(0);
+    await promise.fill("Send the deck Friday");
     await expect(due).toHaveValue(friday);
     await expect(hint).toHaveText(/^Due Fri, [A-Z][a-z]{2} \d{1,2} \(from 'Friday'\)$/);
 
+    // The date follows the words while it is still the app's, and goes when they name no day.
+    await promise.fill("Send the deck tomorrow");
+    await expect(due).toHaveValue(tomorrow);
+    await expect(hint).toHaveText(/\(from 'tomorrow'\)$/);
+    await promise.fill("Send the deck");
+    await expect(due).toHaveValue("");
+    await expect(hint).toHaveCount(0);
+
+    // Once the owner sets or clears the date, it is theirs.
+    await promise.fill("Send the deck Friday");
     await due.fill("");
     await expect(hint).toHaveCount(0);
-    await promise.focus();
-    await promise.blur();
+    await promise.fill("Send the deck by Friday, promise");
     await expect(due).toHaveValue("");
     await expect(hint).toHaveCount(0);
   });

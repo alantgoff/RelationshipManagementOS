@@ -27,7 +27,7 @@ const BASIC_TYPES: InteractionType[] = ["meeting", "call", "message", "email"];
 interface FollowUpRow {
   description: string;
   dueAt: string;
-  /** The owner set or cleared the date: it is theirs, and is never filled in for them again. */
+  /** The owner set or cleared the date: it is theirs, and no longer follows the words. */
   dateEdited: boolean;
   /** Where a filled-in date was read from: "Due Fri, Dec 25 (from 'Friday')". */
   hint: string | null;
@@ -70,17 +70,28 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
 
   const patchFollowUp = (i: number, patch: Partial<FollowUpRow>) => setFollowUps((rows) => rows.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
-  /** Read the day out of a promise's words ("by Friday") when its date is still empty and untouched (spec 0005). */
-  function suggestDue(i: number) {
+  /**
+   * A promise's words, and the day read out of them ("by Friday") while the
+   * owner hasn't set a date of their own (spec 0005). The date follows the
+   * words as they change, and goes when they stop naming a day.
+   */
+  function describeFollowUp(i: number, description: string) {
     const today = localToday();
     // Decided on the row as it is when the update runs, so a row removed in the same moment can't hand its date to the next one.
     setFollowUps((rows) =>
       rows.map((row, j) => {
-        if (j !== i || row.dueAt || row.dateEdited) return row;
-        const found = suggestDueDate(row.description, today);
-        return found ? { ...row, dueAt: found.date, hint: dueDateHint(found) } : row;
+        if (j !== i) return row;
+        if (row.dateEdited) return { ...row, description };
+        const found = suggestDueDate(description, today);
+        return { ...row, description, dueAt: found?.date ?? "", hint: found ? dueDateHint(found) : null };
       }),
     );
+  }
+
+  function open() {
+    // The owner's own calendar day; the first render can only know the server's.
+    setDate(localToday());
+    ref.current?.showModal();
   }
 
   function submit(e: React.FormEvent) {
@@ -109,7 +120,7 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
 
   return (
     <>
-      <button type="button" className={className} onClick={() => ref.current?.showModal()} data-testid={testId ?? `log-${personId}`}>
+      <button type="button" className={className} onClick={open} data-testid={testId ?? `log-${personId}`}>
         {label}
       </button>
       <dialog
@@ -165,8 +176,7 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
                   placeholder="Send the deck"
                   aria-label={`Follow-up ${i + 1}`}
                   value={f.description}
-                  onChange={(e) => patchFollowUp(i, { description: e.target.value })}
-                  onBlur={() => suggestDue(i)}
+                  onChange={(e) => describeFollowUp(i, e.target.value)}
                 />
                 <input
                   className="input sm:w-36"

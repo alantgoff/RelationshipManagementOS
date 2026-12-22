@@ -80,7 +80,7 @@ quiet (used by slipping and by LP stalls).
 | Rule | When | Step |
 |------|------|------|
 | Stretched schedule | `C` set, health due or cold, trusted, `R >= 1.5C` | replaces the reach-out: kind `reach_out`, same title rules; `since <= R` score 36 later; `<= 1.5R` 40 soon; beyond `50 + min(round((since/R - 1) * 10), 20)` now; deal-source adjustment as today. Why: "It's been {gap}. You aim for {every(C)}, but you two usually talk {aboutEvery(R)}." |
-| Slipping | health fresh, warm or no_cadence; trusted; `R >= 10`; `max(2R, R + 14) <= since <= 3R`; no plan | kind `slipping`, title as reach-out, soon, score `46 + min(round((since/R - 2) * 4), 8)` plus the deal-source adjustment. Why: "It's been {gap}; you two usually talk {aboutEvery(R)}." It replaces "nothing needed" and the calendar-due reach-out. `rank()` treats it exactly like `reach_out` (a promise or thank-you stands in for a generic one). |
+| Slipping | health fresh, warm or no_cadence; trusted; `R >= 10`; `max(2R, R + 14) <= since <= 3R`; no plan | kind `slipping`, title as reach-out, soon, score `46 + min(round((since/R - 2) * 4), 8)` plus the deal-source adjustment. Why: "It's been {gap}; you two usually talk {aboutEvery(R)}." It replaces "nothing needed" and the calendar-due reach-out. `rank()` treats it exactly like `reach_out` (a promise or thank-you stands in for a generic one); whatever then leads is marked `slipping: true` and carries the learned sentence. |
 | Suggested schedule | health no_cadence, `gapsSinceEdit >= 1`, `S = suggestedCadence(R, customCadence)` exists | the `set_cadence` step (score 5) becomes "Keep in touch {everyWords(S)}", why "No schedule set; you two usually talk {aboutEvery(R)}.", `suggestedCadence` |
 | Fit the schedule | `customCadence`; `C` set; health due or cold; `gapsSinceEdit >= 2`; `R >= 1.5C`; `S = suggestedCadence(R, true)` exists and `S > C` | kind `fit_cadence`, "Change the schedule to {everyWords(S)}", why "That's closer to how often you two actually talk.", later, score 8, `suggestedCadence`. Only ever loosens; never the top step. |
 
@@ -125,7 +125,7 @@ a lower bound, so every sentence says "at least".
 ## 3. This week (`thisWeek`, `src/domain/capacity.ts`)
 
 `thisWeek(d, features, now, { fold })` returns `{ rows, steps, later,
-laterLabel, note }`. Membership adds rows whose top step is `slipping`.
+laterLabel, note }`. Membership adds rows whose top step is `slipping` or marked `slipping` (`isSlipping`).
 Ranking is unchanged. When `fold` is not false (role-filtered views pass
 false) the list is split into `rows` (focus) and `later`:
 
@@ -166,13 +166,17 @@ browser) returns `{ date, phrase }` or null; it never invents a date and never
 returns a day before today. The match that starts earliest wins, the longest at
 the same place:
 
-1. today, tonight, eod, end of day: today. tomorrow, tmrw: +1.
+1. today, tonight, eod, end of day, close of business: today. "The end of the
+   day" counts only directly after by, before, until, till (elsewhere it is a
+   figure of speech). tomorrow, tmrw: +1. Followed by tomorrow or a weekday
+   ("EOD Friday", "end of the day on Thursday"), any of them means that day.
 2. in N (or a, an, one..six) days, weeks, months: +N, +7N, +30N, at most 365.
 3. next week: Friday of next week. this week, end of (the) week, eow: this
    Friday (today from Friday to Sunday).
 4. end of (the) month, eom: last day of this month. next month: last day of
    next month.
-5. next {weekday}: that day in the next Monday-Sunday week.
+5. next {weekday}, {weekday} (of) next week, next week (on) {weekday}: that day
+   in the next Monday-Sunday week.
 6. A weekday name (full anywhere; mon, tue, tues, wed, thu, thur, thurs, fri,
    sat, sun only directly after by, on, this, before, until, till): the first
    such day on or after today. Skipped after last, from, since, for, of, about,
@@ -184,9 +188,10 @@ the same place:
 
 `dueDateHint`: "Due Fri, Dec 25 (from 'Friday')".
 
-Web: in the log dialog, leaving a promise's text with its date empty and never
-edited fills the date and shows the hint; editing or clearing the date leaves
-it alone from then on. Agent: `log_interaction` fills a missing `due_on` when a
+Web: in the log dialog, a promise's date follows its words as they are typed,
+with the hint beneath, and empties when they stop naming a day; once the owner
+sets or clears the date it is theirs and is left alone. The dialog's own date
+defaults to the owner's local day. Agent: `log_interaction` fills a missing `due_on` when a
 phrase is found (a supplied date always wins) and states the date in its
 result; `add_follow_up` uses the phrase before its existing one-week default.
 No tool schema or prompt changes.

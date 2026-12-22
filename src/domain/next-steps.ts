@@ -87,7 +87,12 @@ export interface NextStep {
   learnedNote?: string;
   /** set_cadence / fit_cadence: the schedule one tap would set. */
   suggestedCadence?: { days: number; label: string };
+  /** Leads for someone who is also slipping by their own rhythm, so they still belong on This week. */
+  slipping?: boolean;
 }
+
+/** True of a person's top step when they are slipping by their rhythm, whichever step leads. */
+export const isSlipping = (s: NextStep): boolean => s.kind === "slipping" || s.slipping === true;
 
 export const ACTIVE_LP_STAGES: LpStage[] = ["identified", "intro_made", "first_meeting", "data_room", "soft_commit"];
 /** An active LP untouched this long needs the raise moved forward, whatever the cadence says. */
@@ -404,11 +409,13 @@ const hasTarget = (s: NextStep) => s.followUpId != null || s.reminderId != null;
  * stands in for a generic "Reach out" and is at least as urgent; a thank-you
  * leads a cold introducer; "nothing needed" only stands alone; the same action
  * never shows twice (a promise or reminder keeps its one-tap action). Slipping
- * is a reach-out the rhythm raised, and is treated as one.
+ * is a reach-out the rhythm raised, and is treated as one; whatever leads in
+ * its place is marked `slipping`.
  */
 function rank(steps: NextStep[]): NextStep[] {
   let out = [...steps];
   const reach = out.find((s) => s.kind === "reach_out" || s.kind === "slipping");
+  const slip = reach?.kind === "slipping" ? reach : null;
   if (reach) {
     const kinds: NextStepKind[] = reach.generic ? STANDS_IN : ["close_intro_loop"];
     const specific = out.filter((s) => kinds.includes(s.kind)).sort((a, b) => b.score - a.score)[0];
@@ -435,6 +442,8 @@ function rank(steps: NextStep[]): NextStep[] {
       kept[i] = { ...s, score: kept[i].score, urgency: moreUrgent(kept[i].urgency, s.urgency) };
     }
   }
+  // When a promise or thank-you leads instead, it says they are slipping and why, so This week still lists them.
+  if (slip && kept[0] && kept[0] !== slip) kept[0] = { ...kept[0], slipping: true, learnedNote: kept[0].learnedNote ?? slip.learnedNote };
   return kept;
 }
 

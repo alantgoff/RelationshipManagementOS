@@ -3,7 +3,7 @@ import { getDb } from "@/db/client";
 import { followUps, interactions, pendingActions, people, reminders, userSettings } from "@/db/schema";
 import { capacityLine, splitFocus } from "@/domain/capacity";
 import { compareForDashboard } from "@/domain/health";
-import { calendarDaysBetween, INTRO_GRACE_DAYS, INTRO_LOOKBACK_DAYS, nextSteps, type ContactSnapshot, type NextStep, type NextStepKind } from "@/domain/next-steps";
+import { calendarDaysBetween, INTRO_GRACE_DAYS, INTRO_LOOKBACK_DAYS, isSlipping, nextSteps, type ContactSnapshot, type NextStep, type NextStepKind } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
 import { safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
@@ -190,7 +190,7 @@ export async function thisWeek(d: Pick<Dashboard, "all" | "attention">, features
   const rows = d.all
     .filter((p) => {
       const s = top(p.id);
-      return due.has(p.id) || (s != null && s.kind !== "all_good" && (s.urgency === "now" || s.score >= 60 || s.kind === "slipping"));
+      return due.has(p.id) || (s != null && s.kind !== "all_good" && (s.urgency === "now" || s.score >= 60 || isSlipping(s)));
     })
     .sort((a, b) => (top(b.id)?.score ?? 0) - (top(a.id)?.score ?? 0) || compareForDashboard(a, b));
   const everyone: ThisWeek = { rows, steps, later: [], laterLabel: null, note: null };

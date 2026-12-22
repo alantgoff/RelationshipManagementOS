@@ -78,7 +78,7 @@ export const toolSchemas = {
   },
   add_follow_up: {
     description:
-      "Add a promise the owner made to a person when nothing new happened with them (stored as a dated reminder; defaults to one week out). If they just talked, use log_interaction with follow_ups instead.",
+      "Add a promise the owner made to a person when nothing new happened with them (stored as a dated reminder: due_on, else a day named in the description, else a week out). If they just talked, use log_interaction with follow_ups instead.",
     input: z.object({ person_id: personId, description: z.string().min(1), due_on: isoDate.optional() }),
   },
   complete_follow_up: {
@@ -98,7 +98,7 @@ export const toolSchemas = {
     }),
   },
   whats_due: {
-    description: "List who needs attention (cold, due, never contacted), open follow-ups, and reminders.",
+    description: "List who needs attention this week and why, who can wait, open follow-ups, and reminders.",
     input: z.object({
       scope: z.enum(["today", "week"]).optional(),
       role: z.enum(ROLES).optional(),

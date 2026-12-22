@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Learned } from "@/domain/history";
 import { fitCadence, hasPlan } from "@/domain/learned-steps";
-import { nextSteps, type ContactSnapshot } from "@/domain/next-steps";
+import { isSlipping, nextSteps, type ContactSnapshot } from "@/domain/next-steps";
 import { featuresAt, MAX_LEVEL } from "@/domain/progression";
 
 const NOW = new Date("2026-09-24T15:00:00Z");
@@ -216,6 +216,24 @@ describe("learned signals in the decision model (spec 0005 §2)", () => {
       const thanks = { introsGiven: [{ toName: "Alex", at: daysAgo(50), metAt: daysAgo(46) }] };
       expect(kinds(quarterly(45, thanks), level1)).toEqual(["close_intro_loop"]);
       expect(kinds(quarterly(45, { ...thanks, roles: ["friend"] }), featuresAt(3))).toEqual(["close_intro_loop", "slipping"]);
+    });
+
+    it("marks whatever leads in its place, with the learned sentence, so This week still lists them", () => {
+      // A promise too old to come up by itself stands in for the generic step: without the mark nothing says they are slipping.
+      const stale = quarterly(45, { openFollowUps: [{ id: "f", description: "Send the memo", dueAt: null, madeAt: daysAgo(70) }] });
+      expect(steps(stale, level1)).toEqual([expect.objectContaining({ kind: "open_promise", score: 48, urgency: "soon", slipping: true, learnedNote: THREE_WEEKS })]);
+      expect(isSlipping(top(stale, level1))).toBe(true);
+      // A thank-you outranks a tailored slipping step, which stays second.
+      const thanks = quarterly(45, { roles: ["friend"], introsGiven: [{ toName: "Alex", at: daysAgo(50), metAt: daysAgo(46) }] });
+      const [lead, second] = steps(thanks, featuresAt(3));
+      expect(lead).toMatchObject({ kind: "close_intro_loop", score: 55, slipping: true, learnedNote: THREE_WEEKS });
+      expect(second).toMatchObject({ kind: "slipping", title: "Make plans to catch up" });
+      expect(second.slipping).toBeUndefined();
+      // The slipping step itself needs no mark, and nobody else gets one.
+      expect(top(quarterly(45)).slipping).toBeUndefined();
+      expect(isSlipping(top(quarterly(45)))).toBe(true);
+      expect(isSlipping(top(monthly(80), level1))).toBe(false);
+      expect(isSlipping(top(quarterly(20)))).toBe(false);
     });
 
     it("is worded like a reach-out: tailored once roles unlock, plain 'Reach out' at level 1", () => {

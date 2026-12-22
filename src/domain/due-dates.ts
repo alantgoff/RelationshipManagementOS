@@ -28,6 +28,12 @@ const BEFORE_NUMBERS = "by|on|before|due|until";
 /** Peeks at a year written after the day ("Jan 15, 2028") without making it part of the phrase. */
 const YEAR_AHEAD = String.raw`(?=(?:,?\s+(20\d\d)\b)?)`;
 
+/** Ways of writing "by the end of the working day". */
+const END_OF_DAY = String.raw`eod|close\s+of\s+business|end\s+of\s+day`;
+/** "At the end of the day" is usually a figure of speech: with "the", it is a deadline only after one of these, or before a day. */
+const END_OF_THE_DAY = String.raw`(?:the\s+)?end\s+of\s+the\s+day`;
+const BEFORE_END_OF_THE_DAY = "by|before|until|till";
+
 const COUNT: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
 const UNIT_DAYS: Record<string, number> = { day: 1, week: 7, month: 30 };
 const MAX_DAYS_AHEAD = 365;
@@ -80,11 +86,23 @@ interface Rule {
 
 const when = (pattern: string, day: Rule["day"], phrase = 0): Rule => ({ re: new RegExp(pattern, "gi"), day, phrase });
 
+/** The weekday named, in the week after today's. */
+const inNextWeek = (today: string, weekday: string) => addDays(today, 7 - weekdayOf(today) + weekdayNamed(weekday));
+/** The first such weekday on or after today. */
+const comingWeekday = (today: string, weekday: string) => addDays(today, (weekdayNamed(weekday) - weekdayOf(today) + 7) % 7);
+
 /** Spec 0005 §4, rules 1 to 8. A phrase always ends its match. */
 const RULES: Rule[] = [
   // 1. Today and tomorrow.
-  when(String.raw`\b(?:today|tonight|eod|end\s+of\s+day)\b`, (_, today) => today),
+  when(String.raw`\b(?:today|tonight|${END_OF_DAY})\b`, (_, today) => today),
+  when(String.raw`\b(?:${BEFORE_END_OF_THE_DAY})\s+(${END_OF_THE_DAY})\b`, (_, today) => today, 1),
   when(String.raw`\b(?:tomorrow|tmrw)\b`, (_, today) => addDays(today, 1)),
+  // Two phrases that name one day together: the longer reading starts where the shorter would, so it wins.
+  // "EOD Friday" is Friday, not today; "Friday next week" is next week's Friday, not the coming one.
+  when(String.raw`\b(?:${END_OF_DAY}|${END_OF_THE_DAY})\s+(?:on\s+)?(?:tomorrow|tmrw)\b`, (_, today) => addDays(today, 1)),
+  when(String.raw`\b(?:${END_OF_DAY}|${END_OF_THE_DAY})\s+(?:on\s+)?(next\s+)?(${WEEKDAY})\b`, (m, today) => (m[1] ? inNextWeek(today, m[2]) : comingWeekday(today, m[2]))),
+  when(String.raw`\b(${WEEKDAY})\s+(?:of\s+)?next\s+week\b`, (m, today) => inNextWeek(today, m[1])),
+  when(String.raw`\bnext\s+week\s+(?:on\s+)?(${WEEKDAY})\b`, (m, today) => inNextWeek(today, m[1])),
   // 2. "in 3 days", "in a month": a month is 30 days, and nothing beyond a year is a due date.
   when(String.raw`\bin\s+(\d{1,3}|an?|one|two|three|four|five|six)\s+(day|week|month)s?\b`, (m, today) => {
     const days = (COUNT[m[1].toLowerCase()] ?? Number(m[1])) * UNIT_DAYS[m[2].toLowerCase()];
@@ -97,7 +115,7 @@ const RULES: Rule[] = [
   when(String.raw`\b(?:end\s+of\s+(?:the\s+)?month|eom)\b`, (_, today) => monthEnd(today, 0)),
   when(String.raw`\bnext\s+month\b`, (_, today) => monthEnd(today, 1)),
   // 5. "next Friday" is the Friday of next week, not the coming one.
-  when(String.raw`\bnext\s+(${WEEKDAY})\b`, (m, today) => addDays(today, 7 - weekdayOf(today) + weekdayNamed(m[1]))),
+  when(String.raw`\bnext\s+(${WEEKDAY})\b`, (m, today) => inNextWeek(today, m[1])),
   // 6. A weekday alone is the first one on or after today.
   when(
     String.raw`(?:\b(${[...NOT_A_DEADLINE, ...BEFORE_SHORT_WEEKDAY].join("|")})\s+)?\b(${WEEKDAY})\b(?!['’]s)`,
@@ -106,7 +124,7 @@ const RULES: Rule[] = [
       // Every full name is longer than every short one.
       const short = m[2].length <= 5;
       if (before ? NOT_A_DEADLINE.includes(before) : short) return null;
-      return addDays(today, (weekdayNamed(m[2]) - weekdayOf(today) + 7) % 7);
+      return comingWeekday(today, m[2]);
     },
     2,
   ),

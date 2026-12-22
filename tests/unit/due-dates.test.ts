@@ -48,6 +48,38 @@ describe("suggestDueDate (spec 0005 §4)", () => {
     expect(suggestDueDate("intro to Dana at Sequoia", MONDAY)).toBeNull();
   });
 
+  describe("two phrases that name one day together", () => {
+    it.each([
+      ["send it by EOD Friday", "2026-12-25", "EOD Friday"],
+      ["by end of day on Thursday", "2026-12-24", "end of day on Thursday"],
+      ["by the end of the day Wednesday", "2026-12-23", "the end of the day Wednesday"],
+      ["close of business tomorrow", "2026-12-22", "close of business tomorrow"],
+      ["EOD next Tuesday", "2026-12-29", "EOD next Tuesday"],
+      ["send the deck Friday next week", "2027-01-01", "Friday next week"],
+      ["Monday of next week", "2026-12-28", "Monday of next week"],
+      ["by wed next week", "2026-12-30", "wed next week"],
+      ["next week on Tuesday", "2026-12-29", "next week on Tuesday"],
+      ["next week Thursday", "2026-12-31", "next week Thursday"],
+    ])("%j gives %s, read from %j", (text, expected, words) => {
+      expect(suggestDueDate(text, MONDAY)).toEqual({ date: expected, phrase: words });
+    });
+
+    it("the week after today's, whatever today is", () => {
+      for (const today of [MONDAY, FRIDAY, SUNDAY]) expect(date("Monday next week", today)).toBe("2026-12-28");
+      expect(date("EOD Friday", FRIDAY)).toBe(FRIDAY);
+      expect(date("EOD Friday", SATURDAY)).toBe("2027-01-01");
+    });
+
+    it("reads 'the end of the day' as a deadline only after by, before or until, or before a day", () => {
+      expect(suggestDueDate("send the model by the end of the day", MONDAY)).toEqual({ date: MONDAY, phrase: "the end of the day" });
+      expect(date("before end of the day")).toBe(MONDAY);
+      expect(date("close of business")).toBe(MONDAY);
+      expect(date("at the end of the day it's their call")).toBeNull();
+      expect(date("the end of the day")).toBeNull();
+      expect(date("corn on the cob")).toBeNull();
+    });
+  });
+
   describe("rule 1: today and tomorrow", () => {
     it.each(["today", "tonight", "eod", "end of day", "send it by EOD"])("%j is today", (text) => {
       expect(date(text)).toBe(MONDAY);

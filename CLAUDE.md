@@ -225,12 +225,20 @@ npx ruflo@latest doctor --fix
 
 ## Project: RelationshipManagementOS
 
-Personal relationship manager, built with a VC microfund in mind. Tracks
-friends, family, and professional contacts; logs interactions; nudges
-follow-ups by cadence. The fund use case is keeping prospective LPs,
-deal-flow sources, founders, and co-investors warm and engaged, and surfacing
-who is going cold. v1 is implemented per `docs/specs/0001-v1-core.md` and
-`docs/adr/0002-architecture.md`.
+A relationship manager built for one job: the owner's work as a venture
+investor at Headline (spec 0007). Three loops over one network of people:
+**source** (find companies early, never drop a founder, decide quickly, close
+the loop with whoever sent the deal), **support** (make portfolio companies
+better off: the hire, the customer, the next round) and **raise** (keep LPs
+warm and moving). Every feature, default, example and line of copy should
+serve that job; personal ties (friends, family) are supported but never lead.
+The app must stay simple at the start: abilities unlock level by level (spec
+0003), and it works with no LLM configured.
+
+Specs, in order: `0001` v1 core, `0002` headless iMessage agent, `0003`
+guided ramp, `0004` next-step model, `0005` learned signals, `0006` say it in
+a sentence (plain-language capture), `0007` the VC job (companies and deal
+flow), `0008` portfolio support. Architecture: `docs/adr/0002-architecture.md`.
 
 ### Commands
 ```bash
@@ -252,9 +260,13 @@ Schema changes: edit `src/db/schema.ts`, then `npm run db:generate` and commit t
 - Vitest for unit tests, Playwright for e2e
 
 ### Domain
-Person, Interaction, Cadence, Tag/Role (friend, prospective LP, deal source,
-founder, co-investor), Reminder, RelationshipHealth (recency vs cadence).
-Fund extras: LP prospect stage, deal-source quality, intro tracking.
+Person, Company (startup, portfolio, investor, LP, other) with its Deal
+(stage, clock, check-back date, who sent it), Interaction, Cadence, Role
+(founder, investor, deal source, prospective/committed LP, operator,
+corporate, advisor; friend and family last), Reminder, RelationshipHealth
+(recency vs cadence), NextStep (one decision model shared by the web and the
+agent: `src/domain/next-steps.ts`, `deal-steps.ts`, `learned-steps.ts`).
+Fund extras: LP stage with a clock, deal-source quality, intro tracking.
 
 ### Layout
 - `/src` application code, `/tests` tests, `/docs` specs and ADRs, `/scripts` tooling

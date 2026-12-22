@@ -105,36 +105,52 @@ since the last conversation with anyone at the company, or "at stage" when
 none is logged. Like the LP playbook, deal steps appear once the deal-flow
 tools are unlocked (`features.dealFlow`); the data counts at any level.
 
+Three measures, all in calendar days: **at stage** is days since
+`deal_stage_since`; **quiet** is days since the later of `deal_stage_since` and
+the last conversation with anyone at the company; a conversation is **since
+the deal** when its day is no more than 3 days before the day the stage
+started (conversations are often logged just before the deal is). `{Co}` is
+the company, `{Source}` who sent it, `{Founder}` the lead contact.
+
 | When | Step (title) | Why | Urgency, score |
 |------|--------------|-----|----------------|
-| `new`, nothing logged, sent by someone | "Take {Source}'s intro to {Co}" | "{Source} sent you {Co} {n} days ago." | now, 84 |
-| `new`, nothing logged, no source | "Reach out to {Co}" | "New in your deal flow {n} days ago; nothing logged yet." | soon, 58; now, 66 after 7 days |
-| `new`, a meeting or call logged since | "Move {Co} to Met" (one tap) | "You spoke {ago}, but the deal still says New." | soon, 64 |
+| `new`, a meeting or call since the deal | "Move {Co} to Met" (one tap, `dealStageTo: met`) | "You spoke {ago}, but the deal still says New." | soon, 64 |
+| `new`, only email or messages since the deal | "Book a first call with {Co}" | "You reached out {ago}; no call yet." | later, 30; soon, 58 once quiet 7 days |
+| `new`, nothing since the deal, sent by someone | "Take {Source}'s intro to {Co}" | "{Source} sent you {Co} {ago}." | now, 84 |
+| `new`, nothing since the deal, no source | "Reach out to {Co}" | "New in your deal flow {ago}; nothing logged yet." | soon, 58; now, 66 at stage 7 days |
 | `met`, at stage under 7 days | "Send {Co} a follow-up and decide the next step" | "First conversation {ago}." | later, 30 |
 | `met`, at stage 7 to 13 days | "Decide on {Co}: a next meeting, or a clear pass" | "It's been {n} days since you met." | soon, 68 |
 | `met`, at stage 14 days or more | same title | "{n} days since you met: founders remember a slow no." | now, 76 |
-| `diligence`, since 7 days or more | "Move {Co}'s diligence forward" | "In diligence for {n} days; last conversation {ago}." | soon, 70; now, 77 at stage 21+ |
-| `partner_meeting`, since 3 days or more | "Give {Co} an answer after the partner meeting" | "At partner meeting for {n} days." | now, 82 |
-| `term_sheet`, since 2 days or more | "Close {Co}: where is the term sheet?" | "Term sheet out for {n} days." | now, 88 |
-| `tracking`, `revisit_on` within 7 days | "Check back with {Co}" | "You planned to check back on {date}." | soon, 62 |
-| `tracking`, `revisit_on` today or past | same title | "You planned to check back on {date}; that was {n} days ago." | now, 72 |
-| `passed` within 14 days, nothing logged since the pass | "Tell {Founder} it's a pass, and why" | "You passed on {Co} {ago} and haven't told them." | soon, 63 |
-| `won` | none here (pass 2 gives portfolio its own steps) | | |
+| `diligence`, quiet 7 days or more | "Move {Co}'s diligence forward" | "In diligence for {n} days; last conversation {ago}." | soon, 70; now, 77 at stage 21 days |
+| `partner_meeting`, quiet 3 days or more | "Give {Co} an answer after the partner meeting" | "At partner meeting for {n} days." | now, 82 |
+| `term_sheet`, quiet 2 days or more | "Close {Co}: where is the term sheet?" | "Term sheet out for {n} days." | now, 88 |
+| `tracking`, `revisit_on` 1 to 7 days away | "Check back with {Co}" | "You planned to check back on {date}." | soon, 62 |
+| `tracking`, `revisit_on` today or past | same title | "You planned to check back on {date}." today; "… on {date}; that was {n} days ago." after | now, 72 |
+| `passed`, at stage 14 days or fewer, no conversation on or after the day of the pass | "Tell {Founder} it's a pass, and why" | "You passed on {Co} {ago} and haven't told them." | soon, 63 |
+| `won`, `lost`, and every case not listed | none (pass 2 gives portfolio its own steps) | | |
 
-A deal step is a raise-style step: it takes the place of the schedule's own
-reach-out for that person, and the rhythm rules (0005) stand aside. The
-owner's own plan wins as in 0005: an open reminder or promise for that person
-dated today or later silences the `met`, `diligence` and `tracking` steps.
+`{n} days` in a why is the at-stage count; `{ago}` uses the shared wording
+(`ago()`); `{date}` is "Mar 3". A deal step is specific the way a promise is:
+it takes the place of a generic reach-out for that person and is at least as
+urgent as it was, and the rhythm rules (0005) stand aside while it leads. When
+a deal proposes nothing, the person's ordinary rules apply, so a founder you
+are tracking is still kept warm by their schedule. The owner's own plan wins
+as in 0005: an open reminder or promise for that person dated today or later
+silences the `met`, `diligence` and `tracking` steps.
 
 **Closing the loop with the source.** For the person who sent a deal, when
 its stage reached `met` or beyond (or `passed`, `lost`) in the last 30 days
 and nothing is logged with them since:
 
-| Stage reached | Step for the source | Score |
-|---------------|--------------------|-------|
-| `won` | "Thank {Source}: {Co} became an investment" | now, 80 |
-| `met` to `term_sheet` | "Tell {Source} how it's going with {Co}" | soon, 55 |
-| `passed`, `lost` | "Tell {Source} you passed on {Co}, and what you're looking for" | soon, 55 |
+| Stage reached | Step for the source | Why | Urgency, score |
+|---------------|--------------------|-----|----------------|
+| `won` | "Thank {Source}: {Co} became an investment" | "You invested in {Co}, which {Source} sent you." | now, 80 |
+| `met` to `term_sheet` | "Tell {Source} how it's going with {Co}" | "{Co}, which they sent you, moved to {Stage} {ago}." | soon, 62 |
+| `passed`, `lost` | "Tell {Source} you passed on {Co}, and what you're looking for" (`lost`: "Tell {Source} how {Co} ended") | "{Co}, which they sent you, ended {ago}." | soon, 62 |
+
+"Logged with them since" ignores intros they made (as `close_intro_loop`
+does). With several deals sent, the one that matters most leads: an
+investment first, then the most recent move.
 
 These rank and stand in for a generic reach-out exactly as today's
 `close_intro_loop` does. New kinds: `deal` and `source_loop`; This week's

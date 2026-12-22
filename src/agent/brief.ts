@@ -56,10 +56,17 @@ export interface BriefData {
     facts: string[];
     /** The next-step model's suggestion (spec 0004), when it says more than "reach out". */
     nextStep: string | null;
+    /** What the log has taught about the two of them (spec 0005), when the step rests on it. */
+    why?: string;
   }[];
   dueToday: { text: string; person: string; overdue: boolean }[];
   draftsWaiting: number;
+  /** People This week leads with; the ones that can wait are counted in `laterLabel`. */
   needAttentionTotal: number;
+  /** What the people who can wait are called ("4 more can wait"), when This week was folded. */
+  laterLabel?: string | null;
+  /** This week's header sentence, sizing the list to the owner's usual week. */
+  capacityNote?: string | null;
 }
 
 /** Steps the brief already lists on their own lines: due promises and reminders, waiting drafts. */
@@ -82,8 +89,9 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
     .select({ id: pendingActions.id })
     .from(pendingActions)
     .where(and(eq(pendingActions.userId, userId), eq(pendingActions.status, "pending")));
+  const top = (id: string) => week.steps.get(id)?.[0];
   const nextFor = (id: string) => {
-    const s = week.steps.get(id)?.[0];
+    const s = top(id);
     return s && !s.generic && s.kind !== "all_good" ? s.title : null;
   };
   return {
@@ -98,6 +106,7 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
       cadenceDays: p.cadenceDays,
       facts: facts.filter((f) => f.personId === p.id).slice(0, 2).map((f) => f.fact),
       nextStep: nextFor(p.id),
+      why: top(p.id)?.learnedNote,
     })),
     dueToday: [
       // Undated follow-ups aren't "due today"; they surface through the dashboard instead.
@@ -108,6 +117,9 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
     ].slice(0, 6),
     draftsWaiting: drafts.length,
     needAttentionTotal: week.rows.length,
+    // Left out when nothing was folded, so the model is handed no empty fields.
+    laterLabel: week.laterLabel ?? undefined,
+    capacityNote: week.note ?? undefined,
   };
 }
 
@@ -121,13 +133,15 @@ export function renderBriefFallback(d: BriefData): string {
   if (d.dueToday.length) {
     lines.push(`Due: ${d.dueToday.map((x) => `${x.text} (${x.person}${x.overdue ? ", overdue" : ""})`).join("; ")}.`);
   }
-  if (d.reachOut.length) {
-    lines.push(
-      `Reach out: ${d.reachOut
-        .map((p) => `${p.name} (${p.lastContact ? `${p.health}, last ${p.lastContact}` : "never contacted"}${p.nextStep ? `; next: ${p.nextStep}` : ""})`)
-        .join("; ")}.`,
-    );
-  }
+  // The learned sentence sits inside the person's parentheses, so it gives up its own full stop.
+  const why = (p: BriefData["reachOut"][number]) => (p.why ? `; ${p.why.replace(/\.$/, "")}` : "");
+  const reachOut = d.reachOut.length
+    ? `Reach out: ${d.reachOut
+        .map((p) => `${p.name} (${p.lastContact ? `${p.health}, last ${p.lastContact}` : "never contacted"}${p.nextStep ? `; next: ${p.nextStep}` : ""}${why(p)})`)
+        .join("; ")}.`
+    : null;
+  const later = d.laterLabel ? `${d.laterLabel}.` : null;
+  if (reachOut || later) lines.push([reachOut, later].filter(Boolean).join(" "));
   if (d.draftsWaiting) lines.push(`${d.draftsWaiting} draft${d.draftsWaiting > 1 ? "s" : ""} waiting for you to send.`);
   if (lines.length === 1) lines.push("Nothing urgent today.");
   return lines.join("\n");
@@ -137,6 +151,7 @@ const BRIEF_SYSTEM = `You write a venture capital fund manager's morning brief, 
 1. One line on what's due today (promises first, overdue flagged).
 2. For each person to reach out to: name, a few words on why now (use nextStep when given: it is the suggested next step), and a one-sentence opener the owner could send, grounded in the last conversation or facts. Never invent details.
 3. If drafts are waiting, one line saying so.
+When given, use why (the reason for that person) and laterLabel or capacityNote (how many more can wait) as written, and add nothing to them.
 End with: Reply "brief" anytime, or tell me who you talked to.`;
 
 /** Compose the brief, falling back to the template if the model fails. */

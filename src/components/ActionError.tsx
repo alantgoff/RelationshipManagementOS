@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ACTION_OK } from "@/lib/act";
 
 const EVENT = "rmos:action-error";
 
@@ -10,13 +11,22 @@ export function reportActionError(err: unknown): void {
   window.dispatchEvent(new CustomEvent<string>(EVENT, { detail: message }));
 }
 
-/** One place, at the foot of every page, where a failed tap says why. It stays until dismissed or the next tap fails. */
+/**
+ * One place, at the foot of every page, where a failed tap says why. It stays
+ * until it is dismissed, the next tap fails, or the next action succeeds: once
+ * something has saved, the refusal is no longer news.
+ */
 export function ActionErrorToast() {
   const [message, setMessage] = useState<string | null>(null);
   useEffect(() => {
     const show = (e: Event) => setMessage((e as CustomEvent<string>).detail);
+    const clear = () => setMessage(null);
     window.addEventListener(EVENT, show);
-    return () => window.removeEventListener(EVENT, show);
+    window.addEventListener(ACTION_OK, clear);
+    return () => {
+      window.removeEventListener(EVENT, show);
+      window.removeEventListener(ACTION_OK, clear);
+    };
   }, []);
   if (!message) return null;
   return (

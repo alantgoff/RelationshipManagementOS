@@ -21,6 +21,13 @@ export function SettingsForm({
   const router = useRouter();
   const [pending, start] = useTransition();
   const [tz, setTz] = useState(timezone);
+  // The zone on file can change under an open form: the browser's is taken on the first page of a session.
+  // The box follows it unless the owner has typed over it, so Save never puts back a zone they did not pick.
+  const [onFile, setOnFile] = useState(timezone);
+  if (onFile !== timezone) {
+    setOnFile(timezone);
+    if (tz === onFile) setTz(timezone);
+  }
   const [cad, setCad] = useState<Record<string, string>>(
     Object.fromEntries(ROLE_ORDER.map((r) => [r, defaultCadences[r]?.toString() ?? ""])),
   );

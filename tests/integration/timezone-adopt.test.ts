@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { userSettings } from "@/db/schema";
+import { attempt } from "@/server/actions/attempt";
 import { adoptTimezone, updateSettings } from "@/server/actions/settings";
 import { actAs, resetDb, teardownDb } from "./helpers";
 
@@ -56,5 +57,15 @@ describe("adopting the browser's timezone (spec 0006 section 5)", () => {
     await adoptTimezone("Europe/Paris");
     expect(await zone()).toEqual({ timezone: "America/Chicago", chosen: false });
     expect(await zone("someone-else")).toEqual({ timezone: "Europe/Paris", chosen: false });
+  });
+});
+
+describe("saving Settings", () => {
+  it("refuses an empty timezone in the owner's words, and changes nothing", async () => {
+    await adoptTimezone("America/Chicago");
+    for (const empty of ["", "   "]) {
+      expect(await attempt(updateSettings, { timezone: empty, defaultCadences: {} })).toEqual({ ok: false, error: "Enter a timezone, like America/New_York" });
+    }
+    expect(await zone()).toEqual({ timezone: "America/Chicago", chosen: false });
   });
 });

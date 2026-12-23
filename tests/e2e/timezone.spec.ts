@@ -42,6 +42,19 @@ test.describe("the owner's timezone", () => {
     await expect.poll(savedZone).toEqual({ timezone: "America/Los_Angeles", chosen: false });
   });
 
+  test("Settings opened first shows the timezone just taken from the browser, and saving keeps it", async ({ page }) => {
+    // An owner from before the browser's timezone was offered: UTC on file, never chosen.
+    await resetOwner();
+    await page.goto("/settings");
+    await expect(page.getByLabel("Timezone")).toHaveValue("America/Los_Angeles");
+    expect(await savedZone()).toEqual({ timezone: "America/Los_Angeles", chosen: false });
+
+    // Saving for any other reason stores what the box shows: their own zone, not the one it replaced.
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+    expect(await savedZone()).toEqual({ timezone: "America/Los_Angeles", chosen: true });
+  });
+
   test("an owner who saved Settings keeps theirs", async ({ page, browser, baseURL }) => {
     await resetOwner();
     await page.goto("/settings");

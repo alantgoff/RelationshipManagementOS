@@ -88,7 +88,7 @@ export const settingsInput = z.object({
   timezone: z
     .string()
     .trim()
-    .min(1)
+    .min(1, "Enter a timezone, like America/New_York")
     .max(64)
     .refine((tz) => isValidTimeZone(tz), "Unknown timezone; use an IANA name like America/New_York"),
   defaultCadences: z.partialRecord(z.enum(ROLES), z.coerce.number().int().min(1).max(3650)),

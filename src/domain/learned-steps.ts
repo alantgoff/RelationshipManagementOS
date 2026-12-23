@@ -126,10 +126,12 @@ export function rhythmSteps(
   since: number,
   rhythm: number,
   reach: ReachOutWording,
-  o: { customCadence: boolean; now: Date; timeZone: string },
+  o: { customCadence: boolean; now: Date; timeZone: string; notedSince?: boolean },
 ): NextStep[] {
   const steps = stretched(c, since, rhythm, reach, o.customCadence);
-  return steps.length > 0 ? steps : slipping(c, since, rhythm, reach, o.now, o.timeZone);
+  const paced = steps.length > 0 ? steps : slipping(c, since, rhythm, reach, o.now, o.timeZone);
+  // `since` is days since they last talked. With a note logged later, the page's "last contact" is newer, so the reason says which it means.
+  return o.notedSince ? paced.map((s) => ({ ...s, why: s.why.replace(/^It's been ([^;.]+)/, "It's been $1 since you last talked") })) : paced;
 }
 
 /**

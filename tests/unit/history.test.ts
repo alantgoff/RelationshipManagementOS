@@ -23,12 +23,19 @@ const rhythm = (touches: Touch[], tz = "UTC") => learn(touches, {}, tz).rhythm;
 
 describe("learnHistory (spec 0005 §1)", () => {
   it("LS-1: 4 conversations give no rhythm, 5 regular ones do", () => {
-    expect(learn(on(130, 100, 70, 40))).toEqual({ contactDays: 4, rhythm: null, gapsSinceEdit: 3, deepSinceStage: null });
-    expect(learn(on(130, 100, 70, 40, 10))).toEqual({ contactDays: 5, rhythm: { days: 30, gaps: 4 }, gapsSinceEdit: 4, deepSinceStage: null });
+    expect(learn(on(130, 100, 70, 40))).toEqual({ contactDays: 4, rhythm: null, gapsSinceEdit: 3, deepSinceStage: null, lastTalkAt: daysAgo(40).at });
+    expect(learn(on(130, 100, 70, 40, 10))).toEqual({ contactDays: 5, rhythm: { days: 30, gaps: 4 }, gapsSinceEdit: 4, deepSinceStage: null, lastTalkAt: daysAgo(10).at });
+  });
+
+  it("the last talk is the latest conversation: not a note, nothing dated ahead, nothing older than the window", () => {
+    expect(learn([...on(70, 40), daysAgo(3, "note")]).lastTalkAt).toEqual(daysAgo(40).at);
+    expect(learn([...on(70, 40), daysAgo(-2)]).lastTalkAt).toEqual(daysAgo(40).at);
+    expect(learn([daysAgo(5, "note")]).lastTalkAt).toBeNull();
+    expect(learn(on(900)).lastTalkAt).toBeNull();
   });
 
   it("learns nothing from an empty log, and reads touches in any order", () => {
-    expect(learn([])).toEqual({ contactDays: 0, rhythm: null, gapsSinceEdit: 0, deepSinceStage: null });
+    expect(learn([])).toEqual({ contactDays: 0, rhythm: null, gapsSinceEdit: 0, deepSinceStage: null, lastTalkAt: null });
     expect(rhythm(on(70, 10, 130, 40, 100))).toEqual({ days: 30, gaps: 4 });
   });
 

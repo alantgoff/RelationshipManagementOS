@@ -39,6 +39,8 @@ export interface Learned {
   gapsSinceEdit: number;
   /** Meetings and calls on a day after the day the LP stage was set. */
   deepSinceStage: { count: number; lastAt: Date } | null;
+  /** The latest conversation in the lookback window. The rhythm is measured against it: a note jotted since is not a beat of it. */
+  lastTalkAt?: Date | null;
 }
 
 /** The median, with a half rounding up (an even count takes the mean of the middle two). 0 for an empty list. */
@@ -106,7 +108,8 @@ export function learnHistory(
     .map((t) => ({ ...t, day: dayNumber(t.at, tz) }))
     .filter((t) => t.day <= today);
 
-  const days = [...new Set(talks.filter((t) => today - t.day <= HISTORY_LOOKBACK_DAYS).map((t) => t.day))].sort((a, b) => a - b);
+  const recent = talks.filter((t) => today - t.day <= HISTORY_LOOKBACK_DAYS);
+  const days = [...new Set(recent.map((t) => t.day))].sort((a, b) => a - b);
   const episodes = episodesOf(days);
   const used = episodes
     .slice(1)
@@ -123,5 +126,6 @@ export function learnHistory(
     rhythm: rhythmOf(used.map((g) => g.days), days, episodes.length, today),
     gapsSinceEdit: used.filter((g) => g.closedOn > editedOn).length,
     deepSinceStage: deep.length > 0 ? { count: deep.length, lastAt: deep.reduce((latest, t) => (t.at > latest ? t.at : latest), deep[0].at) } : null,
+    lastTalkAt: recent.length > 0 ? recent.reduce((latest, t) => (t.at > latest ? t.at : latest), recent[0].at) : null,
   };
 }

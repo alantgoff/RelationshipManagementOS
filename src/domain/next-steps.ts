@@ -365,13 +365,16 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
 
   // What the log has taught stays out of the way of a raise step or a pending intro, as a reach-out does;
   // it stands aside for a deal step too, so nobody is called slipping while their deal is speaking.
-  const rhythm = raiseStepAdded || deal.length > 0 ? null : trustedRhythm(c, since);
+  // The rhythm is learned from conversations, so it is measured against the last one: a note since then is not a beat of it.
+  const talked = c.learned?.lastTalkAt ? Math.max(days(c.learned.lastTalkAt), since ?? 0) : since;
+  const rhythm = raiseStepAdded || deal.length > 0 ? null : trustedRhythm(c, talked);
 
   if (!raiseStepAdded && since != null) {
     const t = tailoredReachOut(c, f);
     const quality = f.dealSources && c.roles.includes("deal_source") ? (c.dealSourceQuality === "high" ? 5 : c.dealSourceQuality === "low" ? -10 : 0) : 0;
     // A schedule the rhythm has outgrown, or someone slipping the schedule can't see, replaces the schedule's own step.
-    const paced = rhythm == null ? [] : rhythmSteps(c, since, rhythm, { title: t ?? "Reach out", generic: !t, quality }, { customCadence: f.customCadence, now, timeZone: tz });
+    const pace = { customCadence: f.customCadence, now, timeZone: tz, notedSince: talked != null && talked > since };
+    const paced = rhythm == null || talked == null ? [] : rhythmSteps(c, talked, rhythm, { title: t ?? "Reach out", generic: !t, quality }, pace);
     if (paced.length > 0) {
       steps.push(...paced);
     } else if (c.cadenceDays && (c.health === "cold" || c.health === "due")) {

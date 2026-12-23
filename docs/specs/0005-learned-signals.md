@@ -67,8 +67,12 @@ spec 0004 (`tests/unit/next-steps.test.ts` passes unedited). `NextStep` gains
 row shows) and `suggestedCadence { days, label }`. New kinds: `slipping`,
 `fit_cadence`.
 
-Let `R = learned.rhythm.days`, `C = cadenceDays`, `since` = days since last
-contact. A rhythm is **live** when `since <= 4R`, and **trusted** when
+Let `R = learned.rhythm.days`, `C = cadenceDays`, `since` = days since the
+last conversation (`learned.lastTalkAt`: the latest touch in the lookback
+window that is not a note). Health and the schedule's own steps still go by
+last contact of any kind, so a note jotted yesterday keeps someone "fresh" but
+is not a beat of the rhythm: they can still be slipping, and the reason then
+reads "It's been 50 days since you last talked". A rhythm is **live** when `since <= 4R`, and **trusted** when
 `gapsSinceEdit >= 1` with no schedule set, or, against a set schedule, when
 most of the gaps the rhythm is read from closed since the edit
 (`gapsSinceEdit >= max(2, floor(gaps / 2) + 1)`): a record the owner just

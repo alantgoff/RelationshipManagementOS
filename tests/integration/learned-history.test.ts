@@ -169,8 +169,8 @@ describe("learned signals from the log (spec 0005)", () => {
 
     // Even when handed the other owner's person, each caller learns only from their own log.
     const base = [mine, theirs].map((p) => ({ id: p.id, cadenceSetAt: ago(200), createdAt: ago(300), lpStageSince: null }));
-    const nothing = { contactDays: 0, rhythm: null, gapsSinceEdit: 0, deepSinceStage: null };
-    const learnt = { contactDays: 6, rhythm: { days: 21, gaps: 5 }, gapsSinceEdit: 5, deepSinceStage: null };
+    const nothing = { contactDays: 0, rhythm: null, gapsSinceEdit: 0, deepSinceStage: null, lastTalkAt: null };
+    const learnt = { contactDays: 6, rhythm: { days: 21, gaps: 5 }, gapsSinceEdit: 5, deepSinceStage: null, lastTalkAt: expect.any(Date) };
     expect(Object.fromEntries(await learnedFor(base, now, "UTC"))).toEqual({ [mine.id]: nothing, [theirs.id]: learnt });
     actAs(OWNER);
     expect(Object.fromEntries(await learnedFor(base, now, "UTC"))).toEqual({ [mine.id]: learnt, [theirs.id]: nothing });

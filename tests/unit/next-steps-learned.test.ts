@@ -123,6 +123,21 @@ describe("learned signals in the decision model (spec 0005 §2)", () => {
   });
 
   describe("slipping", () => {
+    it("a note jotted since they last talked is not a beat of the rhythm: they are still slipping, and the reason says since when", () => {
+      // Last talked 50 days ago; a note ("heard she moved to Berlin") was logged yesterday, so health reads fresh.
+      const noted = quarterly(1, { health: "fresh", learned: rhythm(21, { lastTalkAt: daysAgo(50) }) });
+      expect(top(noted)).toMatchObject({ kind: "slipping", why: "It's been 50 days since you last talked; you two usually talk about every 3 weeks." });
+      expect(isSlipping(top(noted))).toBe(true);
+      // With the note left out of it, the same person reads the same way without the extra words.
+      expect(top(quarterly(50, { learned: rhythm(21, { lastTalkAt: daysAgo(50) }) }))).toMatchObject({ kind: "slipping", why: "It's been 50 days; you two usually talk about every 3 weeks." });
+    });
+
+    it("a note does not bring a rhythm that has gone quiet back to life", () => {
+      // No conversation for a year (past four beats of the rhythm), then a note yesterday: nothing is suggested from the old rhythm.
+      const revived = unscheduled(1, 21, { learned: rhythm(21, { gapsSinceEdit: 1, lastTalkAt: daysAgo(365) }) });
+      expect(steps(revived)).toStrictEqual([SET_CADENCE]);
+    });
+
     it("LS-3: starts at exactly max(2R, R + 14), stops after 3R, and comes up for someone with no schedule", () => {
       expect(kinds(unscheduled(41))).toEqual(["set_cadence"]);
       expect(top(unscheduled(42), level1)).toStrictEqual({

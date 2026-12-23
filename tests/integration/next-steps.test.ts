@@ -51,7 +51,7 @@ describe("next-step snapshots (spec 0004)", () => {
     expect(l.introsGiven).toEqual([{ toName: "Dana", at: expect.any(Date), metAt: null }]);
     // What spec 0005's rules read: when the promise was made, and what the log has taught so far.
     expect(l.openFollowUps[0].madeAt).toEqual(l.introsGiven[0].at);
-    expect(l.learned).toEqual({ contactDays: 1, rhythm: null, gapsSinceEdit: 0, deepSinceStage: null });
+    expect(l.learned).toEqual({ contactDays: 1, rhythm: null, gapsSinceEdit: 0, deepSinceStage: null, lastTalkAt: expect.any(Date) });
     const d = snaps.get(dana.id)!;
     expect(d.introducedBy).toEqual({ name: "Leo", at: expect.any(Date) });
     expect(d.pendingDrafts).toBe(1);

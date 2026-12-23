@@ -126,7 +126,7 @@ async function main() {
       const tallybook = await startup({ name: "Tallybook", round: "seed", sector: "Fintech", raisingUsd: 4_000_000, domain: "tallybook.example" });
       const marcus = await add({ fullName: "Marcus Bell", roles: ["founder"], company: "Tallybook", title: "CEO" }, 37);
 
-      // Portfolio: Larkspur closed last week; Okapi is a year in and raising its Series A.
+      // Portfolio: Larkspur closed five days ago; Okapi is a year in and raising its Series A.
       const larkspur = await startup({ name: "Larkspur Labs", round: "seed", sector: "AI", raisingUsd: 6_000_000, domain: "larkspurlabs.example", location: "New York" });
       const noor = await add({ fullName: "Noor Rahman", roles: ["founder"], company: "Larkspur Labs", title: "CEO", email: "noor@larkspurlabs.example", tags: ["ai", "portfolio"] }, 66);
       const okapi = await startup({ name: "Okapi Systems", round: "series_a", sector: "Robotics", domain: "okapisystems.example", location: "Detroit" });
@@ -319,7 +319,7 @@ async function main() {
       await deal(fennel, "partner_meeting", 6);
       await deal(halcyon, "term_sheet", 4);
       await deal(mossgrid, "tracking", 58, { revisitOn: addDays(today, 7) });
-      await deal(tallybook, "passed", 6, { passReason: "A crowded market, and no clear wedge yet" });
+      await deal(tallybook, "passed", 7, { passReason: "A crowded market, and no clear wedge yet" });
       await deal(larkspur, "won", 5);
       await deal(okapi, "won", 400);
 
@@ -334,7 +334,7 @@ async function main() {
       await stage(daniel, "first_meeting", 5);
       await stage(hiro, "committed", 95, 10_000_000);
 
-      // A reminder for today leads This week; one for next week waits on the reminders list.
+      // A reminder for today leads This week; one a few days out waits on the reminders list.
       await createReminder({ personId: kenji, dueAt: at(0, 9), reason: "Ask whether Okapi's pilot got budget" });
       await createReminder({ personId: noor, dueAt: at(-6, 9), reason: "Send the agenda for Larkspur's first board meeting" });
 

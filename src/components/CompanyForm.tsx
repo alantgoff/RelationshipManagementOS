@@ -7,6 +7,7 @@ import { COMPANY_KINDS, COMPANY_KIND_LABELS, ROUNDS, ROUND_LABELS, type CompanyK
 import { createCompany, setDealStage, updateCompany } from "@/server/actions/companies";
 import type { CompanyInput } from "@/server/validation";
 import { parseUsd } from "./deal-display";
+import { act } from "@/lib/act";
 
 export interface CompanyFormValues {
   id?: string;
@@ -76,11 +77,11 @@ export function CompanyForm({ initial, people, existing, hasDeal = false }: Prop
       try {
         let id = v.id;
         if (id) {
-          await updateCompany(id, input);
+          await act(updateCompany, id, input);
         } else {
-          ({ id } = await createCompany(input));
+          ({ id } = await act(createCompany, input));
           // The company is saved whatever comes next: should this not land, its page offers "Start a deal".
-          if (startDeal && v.kind === "startup") await setDealStage(id, "new").catch(() => undefined);
+          if (startDeal && v.kind === "startup") await act(setDealStage, id, "new").catch(() => undefined);
         }
         router.push(`/companies/${id}`);
         router.refresh();

@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 import { setShowAllFeatures } from "@/server/actions/progress";
+import { act } from "@/lib/act";
+import { reportActionError } from "./ActionError";
 
 /** Switch between the guided ramp (spec 0003) and showing every feature. */
 export function GuidedRampSettings({ level, maxLevel, levelName, showAll }: { level: number; maxLevel: number; levelName: string; showAll: boolean }) {
@@ -10,8 +12,12 @@ export function GuidedRampSettings({ level, maxLevel, levelName, showAll }: { le
   const [pending, start] = useTransition();
   const toggle = (next: boolean) =>
     start(async () => {
-      await setShowAllFeatures(next);
-      router.refresh();
+      try {
+        await act(setShowAllFeatures, next);
+        router.refresh();
+      } catch (err) {
+        reportActionError(err);
+      }
     });
   return (
     <div className="grid gap-2">

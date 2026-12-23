@@ -7,6 +7,7 @@ import { INTERACTION_TYPES, INTERACTION_TYPE_LABELS, type InteractionType } from
 import type { FeatureFlags } from "@/domain/progression";
 import { toDateInput } from "@/lib/format";
 import { logInteraction } from "@/server/actions/interactions";
+import { act } from "@/lib/act";
 
 interface Props {
   personId: string;
@@ -105,7 +106,7 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
     e.preventDefault();
     start(async () => {
       try {
-        await logInteraction({
+        await act(logInteraction, {
           personId,
           type,
           summary,

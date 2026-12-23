@@ -7,6 +7,7 @@ import { clampLevel, MAX_LEVEL, nextLevel } from "@/domain/progression";
 import { requireUserId } from "@/server/auth";
 import { progressStats } from "@/server/queries/progress";
 import { revalidateApp } from "@/server/revalidate";
+import { UserError } from "@/server/user-error";
 
 async function current(userId: string) {
   const [row] = await getDb()
@@ -30,7 +31,7 @@ export async function unlockNextLevel(): Promise<number> {
   const { level } = await current(userId);
   if (level >= MAX_LEVEL) return level;
   const next = nextLevel(level, await progressStats(userId));
-  if (!next?.ready) throw new Error("Not unlocked yet: finish the goals first.");
+  if (!next?.ready) throw new UserError("Not unlocked yet: finish the goals first.");
   await save(userId, { level: next.level.number });
   return next.level.number;
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { ClerkProvider } from "@clerk/nextjs";
+import { ActionErrorToast } from "@/components/ActionError";
 import { Nav } from "@/components/Nav";
 import { RampFooter } from "@/components/RampFooter";
 import { TimezoneAdopter } from "@/components/TimezoneAdopter";
@@ -45,6 +46,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <Nav clerkEnabled={clerkEnabled} features={progress?.features ?? null} settingsAlways={progress?.phoneConnected ?? false} />
         <main className="mx-auto w-full max-w-5xl px-4 py-6">{children}</main>
         {guided && <RampFooter level={progress.level} maxLevel={progress.maxLevel} levelName={progress.current.name} />}
+        <ActionErrorToast />
       </body>
     </html>
   );

@@ -14,6 +14,7 @@ import {
 } from "@/domain/csv";
 import { ROLE_LABELS, ROLE_ORDER } from "@/domain/enums";
 import { importPeople, type DuplicateDecision, type ImportResult } from "@/server/actions/import";
+import { act } from "@/lib/act";
 
 interface Existing {
   id: string;
@@ -72,7 +73,7 @@ export function ImportWizard({ existing }: { existing: Existing[] }) {
   function confirm() {
     start(async () => {
       try {
-        const r = await importPeople({ people: mapped.people, decisions });
+        const r = await act(importPeople, { people: mapped.people, decisions });
         setResult(r);
         setStep("done");
         router.refresh();

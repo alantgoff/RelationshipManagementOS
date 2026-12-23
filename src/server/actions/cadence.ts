@@ -8,6 +8,7 @@ import { requireUserId } from "@/server/auth";
 import { cadenceClock } from "@/server/people-helpers";
 import { revalidateApp } from "@/server/revalidate";
 import { uuid } from "@/server/validation";
+import { UserError } from "@/server/user-error";
 
 const cadenceInput = z.number().int().min(1).max(3650);
 
@@ -28,7 +29,7 @@ export async function setCadence(
   const owned = and(eq(people.id, id), eq(people.userId, userId));
   const result = await getDb().transaction(async (tx) => {
     const [row] = await tx.select({ cadenceDays: people.cadenceDays }).from(people).where(owned).for("update");
-    if (!row) throw new Error("Person not found");
+    if (!row) throw new UserError("Person not found");
     // A change of schedule restarts what the app has learned since (cadence_set_at), so a tap that changes nothing must not count as one.
     if (row.cadenceDays !== from || from === toDays) return { changed: false, cadenceDays: row.cadenceDays };
     await tx.update(people).set({ cadenceDays: toDays, cadenceSetAt: cadenceClock(toDays), updatedAt: new Date() }).where(owned);

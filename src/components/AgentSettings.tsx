@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { disconnectPhone, startPhoneBinding, updateAgentSettings } from "@/server/actions/channel";
+import { act } from "@/lib/act";
 
 interface Props {
   configured: boolean;
@@ -44,7 +45,7 @@ export function AgentSettings({ configured, line, phoneMasked, connectedAt, pref
               Connected to {phoneMasked}
               {connectedAt ? ` since ${new Date(connectedAt).toLocaleDateString()}` : ""}.
             </span>
-            <button type="button" className="btn" disabled={pending} onClick={() => run(() => disconnectPhone())}>
+            <button type="button" className="btn" disabled={pending} onClick={() => run(() => act(disconnectPhone))}>
               Disconnect
             </button>
           </div>
@@ -63,7 +64,7 @@ export function AgentSettings({ configured, line, phoneMasked, connectedAt, pref
               disabled={pending || !configured}
               onClick={() =>
                 run(async () => {
-                  const r = await startPhoneBinding();
+                  const r = await act(startPhoneBinding);
                   setCode({ code: r.code, expiresAt: r.expiresAt });
                 })
               }
@@ -79,7 +80,7 @@ export function AgentSettings({ configured, line, phoneMasked, connectedAt, pref
         onSubmit={(e) => {
           e.preventDefault();
           run(async () => {
-            await updateAgentSettings({ ...p, dailyUnpromptedLimit: Number(p.dailyUnpromptedLimit) });
+            await act(updateAgentSettings, { ...p, dailyUnpromptedLimit: Number(p.dailyUnpromptedLimit) });
             setSaved(true);
           });
         }}

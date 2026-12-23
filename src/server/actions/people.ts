@@ -11,6 +11,7 @@ import { cadenceClock, normalizePerson, upsertTags, type Executor } from "@/serv
 import { getCadenceOverrides } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
 import { personInput, uuid, type PersonInput } from "@/server/validation";
+import { UserError } from "@/server/user-error";
 
 async function setPersonTags(db: Executor, userId: string, personId: string, names: string[]): Promise<void> {
   const ids = await upsertTags(db, userId, names);
@@ -75,7 +76,7 @@ export async function updatePerson(id: string, raw: PersonInput): Promise<void> 
       .where(and(eq(people.id, id), eq(people.userId, userId)))
       .returning({ id: people.id });
     // Thrown inside the transaction, so a company linked for someone else's record is not kept.
-    if (updated.length === 0) throw new Error("Person not found");
+    if (updated.length === 0) throw new UserError("Person not found");
     await setPersonTags(tx, userId, id, tagNames);
   });
   revalidateApp([`/people/${id}`]);
@@ -99,14 +100,14 @@ export async function setLpStage(id: string, stage: LpStage | null, commitmentUs
   const userId = await requireUserId();
   uuid.parse(id);
   if (commitmentUsd != null && (!Number.isFinite(commitmentUsd) || commitmentUsd < 0)) {
-    throw new Error("Commitment must be a positive amount");
+    throw new UserError("Commitment must be a positive amount");
   }
   const db = getDb();
   const [row] = await db
     .select({ roles: people.roles })
     .from(people)
     .where(and(eq(people.id, id), eq(people.userId, userId)));
-  if (!row) throw new Error("Person not found");
+  if (!row) throw new UserError("Person not found");
   await db
     .update(people)
     .set({
@@ -147,7 +148,7 @@ export async function advanceLpStage(
       .from(people)
       .where(owned)
       .for("update");
-    if (!row) throw new Error("Person not found");
+    if (!row) throw new UserError("Person not found");
     if (row.lpStage !== fromStage || SETTLED_LP_STAGES.includes(fromStage) || fromStage === toStage) {
       return { moved: false, stage: row.lpStage };
     }
@@ -199,7 +200,7 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
   const userId = await requireUserId();
   uuid.parse(targetId);
   uuid.parse(sourceId);
-  if (targetId === sourceId) throw new Error("Cannot merge a person into themselves");
+  if (targetId === sourceId) throw new UserError("Cannot merge a person into themselves");
   const db = getDb();
 
   await db.transaction(async (tx) => {
@@ -209,7 +210,7 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
       .where(and(inArray(people.id, [targetId, sourceId]), eq(people.userId, userId)));
     const target = rows.find((r) => r.id === targetId);
     const source = rows.find((r) => r.id === sourceId);
-    if (!target || !source) throw new Error("Person not found");
+    if (!target || !source) throw new UserError("Person not found");
 
     await tx.update(interactions).set({ personId: targetId }).where(eq(interactions.personId, sourceId));
     await tx

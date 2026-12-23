@@ -5,6 +5,8 @@ import { useState, useTransition } from "react";
 import { ROLE_LABELS, ROLE_ORDER, type Role } from "@/domain/enums";
 import { DEFAULT_CADENCE_DAYS } from "@/domain/health";
 import { updateSettings } from "@/server/actions/settings";
+import { act } from "@/lib/act";
+import { reportActionError } from "./ActionError";
 
 export function SettingsForm({
   timezone,
@@ -32,9 +34,14 @@ export function SettingsForm({
         start(async () => {
           const overrides: Record<string, number> = {};
           for (const r of ROLE_ORDER) if (cad[r]) overrides[r] = Number(cad[r]);
-          await updateSettings({ timezone: tz, defaultCadences: overrides as Record<Role, number> });
-          setSaved(true);
-          router.refresh();
+          try {
+            await act(updateSettings, { timezone: tz, defaultCadences: overrides as Record<Role, number> });
+            setSaved(true);
+            router.refresh();
+          } catch (err) {
+            setSaved(false);
+            reportActionError(err);
+          }
         });
       }}
     >

@@ -5,6 +5,7 @@ import { DEAL_STAGE_LABELS, type DealStage } from "@/domain/enums";
 import { advanceDealStage, archiveCompany, clearDeal, restoreCompany, setDealSource, setDealStage } from "@/server/actions/companies";
 import { BOARD_STAGES } from "./deal-display";
 import { useAction } from "./QuickControls";
+import { act } from "@/lib/act";
 
 /** Says what a one-tap move did when it moved nothing. */
 const MoveNotice = createContext<(text: string | null) => void>(() => {});
@@ -53,7 +54,7 @@ export function AdvanceDealButton({ companyId, company, from, to, named = false,
       disabled={pending}
       onClick={() =>
         run(async () => {
-          const { moved, stage } = await advanceDealStage(companyId, from, to);
+          const { moved, stage } = await act(advanceDealStage, companyId, from, to);
           if (moved) say(null);
           else say(stage ? `${company} had already moved to ${DEAL_STAGE_LABELS[stage]}. Nothing changed.` : `${company} is no longer in your deal flow. Nothing changed.`);
         })
@@ -73,7 +74,7 @@ export function DealStageSelect({ companyId, value }: { companyId: string; value
       aria-label="Deal stage"
       value={value}
       disabled={pending}
-      onChange={(e) => run(() => setDealStage(companyId, e.target.value as DealStage))}
+      onChange={(e) => run(() => act(setDealStage, companyId, e.target.value as DealStage))}
     >
       {BOARD_STAGES.map((s) => (
         <option key={s} value={s}>{DEAL_STAGE_LABELS[s]}</option>
@@ -85,7 +86,7 @@ export function DealStageSelect({ companyId, value }: { companyId: string; value
 export function StartDealButton({ companyId }: { companyId: string }) {
   const { pending, run } = useAction();
   return (
-    <button type="button" className="btn btn-primary" disabled={pending} onClick={() => run(() => setDealStage(companyId, "new"))}>
+    <button type="button" className="btn btn-primary" disabled={pending} onClick={() => run(() => act(setDealStage, companyId, "new"))}>
       Start a deal
     </button>
   );
@@ -95,7 +96,7 @@ export function StartDealButton({ companyId }: { companyId: string }) {
 export function ClearDealButton({ companyId }: { companyId: string }) {
   const { pending, run } = useAction();
   return (
-    <button type="button" className="text-sm text-muted underline hover:text-foreground" disabled={pending} onClick={() => run(() => clearDeal(companyId))}>
+    <button type="button" className="text-sm text-muted underline hover:text-foreground" disabled={pending} onClick={() => run(() => act(clearDeal, companyId))}>
       Remove from deal flow
     </button>
   );
@@ -123,7 +124,7 @@ export function DealStageDetail({ companyId, stage, value }: { companyId: string
       className="flex flex-wrap items-end gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        run(() => setDealStage(companyId, stage, tracking ? { revisitOn: typed } : { passReason: typed }));
+        run(() => act(setDealStage, companyId, stage, tracking ? { revisitOn: typed } : { passReason: typed }));
       }}
     >
       <div className={tracking ? "" : "min-w-0 flex-1 basis-56"}>
@@ -155,7 +156,7 @@ export function DealSourceSelect({ companyId, value, people }: SourceProps) {
   return (
     <div>
       <label className="label" htmlFor={id}>Who sent it</label>
-      <select id={id} className="input sm:w-auto" value={value?.id ?? ""} disabled={pending} onChange={(e) => run(() => setDealSource(companyId, e.target.value || null))}>
+      <select id={id} className="input sm:w-auto" value={value?.id ?? ""} disabled={pending} onChange={(e) => run(() => act(setDealSource, companyId, e.target.value || null))}>
         <option value="">Nobody recorded</option>
         {!listed && <option value={value.id}>{value.name}</option>}
         {people.map((p) => (
@@ -169,7 +170,7 @@ export function DealSourceSelect({ companyId, value, people }: SourceProps) {
 export function CompanyArchiveButton({ companyId, archived }: { companyId: string; archived: boolean }) {
   const { pending, run } = useAction();
   return (
-    <button type="button" className="btn" disabled={pending} onClick={() => run(() => (archived ? restoreCompany(companyId) : archiveCompany(companyId)))}>
+    <button type="button" className="btn" disabled={pending} onClick={() => run(() => (archived ? act(restoreCompany, companyId) : act(archiveCompany, companyId)))}>
       {archived ? "Restore" : "Archive"}
     </button>
   );

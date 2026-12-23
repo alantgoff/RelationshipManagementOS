@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { adoptTimezone } from "@/server/actions/settings";
+import { act } from "@/lib/act";
 
 const OFFERED = "rmos.timezone-offered";
 
@@ -27,7 +28,7 @@ export function TimezoneAdopter({ current }: { current: string }) {
     } catch {
       // No session storage (private mode): offering again on the next page is harmless.
     }
-    adoptTimezone(zone)
+    act(adoptTimezone, zone)
       .then((r) => r.adopted && router.refresh())
       .catch(() => {});
   }, [current, router]);

@@ -7,13 +7,14 @@ import { requireUserId } from "@/server/auth";
 import { revalidateApp } from "@/server/revalidate";
 import { followUpInput, interactionInput, uuid, type InteractionInput } from "@/server/validation";
 import { z } from "zod";
+import { UserError } from "@/server/user-error";
 
 async function assertOwnsPerson(userId: string, personId: string): Promise<void> {
   const [row] = await getDb()
     .select({ id: people.id })
     .from(people)
     .where(and(eq(people.id, personId), eq(people.userId, userId)));
-  if (!row) throw new Error("Person not found");
+  if (!row) throw new UserError("Person not found");
 }
 
 /** What logging an intro gave a company (spec 0007 section 2): who sent it, and whether its deal started here. */
@@ -27,7 +28,7 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
   const input = interactionInput.parse(raw);
   await assertOwnsPerson(userId, input.personId);
   if (input.introducedPersonId) {
-    if (input.introducedPersonId === input.personId) throw new Error("Cannot introduce a person to themselves");
+    if (input.introducedPersonId === input.personId) throw new UserError("Cannot introduce a person to themselves");
     await assertOwnsPerson(userId, input.introducedPersonId);
   }
   const db = getDb();
@@ -90,7 +91,7 @@ export async function updateInteraction(id: string, raw: z.input<typeof interact
     .set(patch)
     .where(and(eq(interactions.id, id), eq(interactions.userId, userId)))
     .returning({ personId: interactions.personId });
-  if (updated.length === 0) throw new Error("Interaction not found");
+  if (updated.length === 0) throw new UserError("Interaction not found");
   revalidateApp([`/people/${updated[0].personId}`]);
 }
 
@@ -102,7 +103,7 @@ export async function deleteInteraction(id: string): Promise<void> {
     .delete(interactions)
     .where(and(eq(interactions.id, id), eq(interactions.userId, userId)))
     .returning({ personId: interactions.personId });
-  if (deleted.length === 0) throw new Error("Interaction not found");
+  if (deleted.length === 0) throw new UserError("Interaction not found");
   revalidateApp([`/people/${deleted[0].personId}`]);
 }
 
@@ -115,7 +116,7 @@ export async function addFollowUp(interactionId: string, raw: z.input<typeof fol
     .select({ personId: interactions.personId })
     .from(interactions)
     .where(and(eq(interactions.id, interactionId), eq(interactions.userId, userId)));
-  if (!owner) throw new Error("Interaction not found");
+  if (!owner) throw new UserError("Interaction not found");
   const [row] = await db
     .insert(followUps)
     .values({ userId, interactionId, description: input.description, dueAt: input.dueAt ?? null })

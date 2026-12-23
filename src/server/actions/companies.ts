@@ -11,6 +11,7 @@ import type { Executor } from "@/server/people-helpers";
 import { getSettings } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
 import { companyInput, dealStageInput, dealStageOptions, uuid, type CompanyInput } from "@/server/validation";
+import { UserError } from "@/server/user-error";
 
 /**
  * Companies and their deals (spec 0007 sections 1 and 2). The company form
@@ -41,7 +42,7 @@ async function assertNameFree(db: Executor, userId: string, name: string, except
       ),
     );
   if (!taken) return;
-  throw new Error(
+  throw new UserError(
     taken.archivedAt
       ? `You already have a company called ${taken.name}. It is archived: restore it to use it again.`
       : `You already have a company called ${taken.name}.`,
@@ -55,7 +56,7 @@ async function assertOwnsPerson(db: Executor, userId: string, personId: string |
     .select({ id: people.id })
     .from(people)
     .where(and(eq(people.id, personId), eq(people.userId, userId)));
-  if (!row) throw new Error("Person not found");
+  if (!row) throw new UserError("Person not found");
 }
 
 export async function createCompany(raw: CompanyInput): Promise<{ id: string }> {
@@ -70,7 +71,7 @@ export async function createCompany(raw: CompanyInput): Promise<{ id: string }> 
     .values({ ...fields, userId })
     .onConflictDoNothing()
     .returning({ id: companies.id });
-  if (!row) throw new Error(`You already have a company called ${fields.name}.`);
+  if (!row) throw new UserError(`You already have a company called ${fields.name}.`);
   revalidateCompany(row.id);
   return { id: row.id };
 }
@@ -87,9 +88,9 @@ export async function updateCompany(id: string, raw: CompanyInput): Promise<void
       .from(companies)
       .where(owned(id, userId))
       .for("update");
-    if (!current) throw new Error("Company not found");
+    if (!current) throw new UserError("Company not found");
     if (current.dealStage && !carriesDeal(fields.kind)) {
-      throw new Error(
+      throw new UserError(
         `${current.name} is in your deal flow, so it stays a startup or a portfolio company. Remove the deal first to change that.`,
       );
     }
@@ -115,7 +116,7 @@ export async function archiveCompany(id: string): Promise<void> {
     .set({ archivedAt: new Date(), updatedAt: new Date() })
     .where(owned(id, userId))
     .returning({ id: companies.id });
-  if (archived.length === 0) throw new Error("Company not found");
+  if (archived.length === 0) throw new UserError("Company not found");
   revalidateCompany(id);
 }
 
@@ -127,7 +128,7 @@ export async function restoreCompany(id: string): Promise<void> {
     .set({ archivedAt: null, updatedAt: new Date() })
     .where(owned(id, userId))
     .returning({ id: companies.id });
-  if (restored.length === 0) throw new Error("Company not found");
+  if (restored.length === 0) throw new UserError("Company not found");
   revalidateCompany(id);
 }
 
@@ -182,7 +183,7 @@ export async function setDealStage(
   uuid.parse(companyId);
   const write = await stageWrite(dealStageInput.parse(stage), dealStageOptions.parse(opts));
   const updated = await getDb().update(companies).set(write).where(owned(companyId, userId)).returning({ id: companies.id });
-  if (updated.length === 0) throw new Error("Company not found");
+  if (updated.length === 0) throw new UserError("Company not found");
   revalidateCompany(companyId);
 }
 
@@ -215,7 +216,7 @@ export async function advanceDealStage(
     }
   }
   const [row] = await db.select({ dealStage: companies.dealStage }).from(companies).where(owned(companyId, userId));
-  if (!row) throw new Error("Company not found");
+  if (!row) throw new UserError("Company not found");
   return { moved: false, stage: row.dealStage };
 }
 
@@ -228,7 +229,7 @@ export async function clearDeal(companyId: string): Promise<void> {
     .set({ dealStage: null, dealStageSince: null, revisitOn: null, passReason: null, updatedAt: new Date() })
     .where(owned(companyId, userId))
     .returning({ id: companies.id });
-  if (cleared.length === 0) throw new Error("Company not found");
+  if (cleared.length === 0) throw new UserError("Company not found");
   revalidateCompany(companyId);
 }
 
@@ -244,6 +245,6 @@ export async function setDealSource(companyId: string, personId: string | null):
     .set({ sourcePersonId: personId, updatedAt: new Date() })
     .where(owned(companyId, userId))
     .returning({ id: companies.id });
-  if (updated.length === 0) throw new Error("Company not found");
+  if (updated.length === 0) throw new UserError("Company not found");
   revalidateCompany(companyId);
 }

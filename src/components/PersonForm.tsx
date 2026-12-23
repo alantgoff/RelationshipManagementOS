@@ -16,6 +16,7 @@ import { defaultCadenceForRoles } from "@/domain/health";
 import type { FeatureFlags } from "@/domain/progression";
 import { createPerson, updatePerson } from "@/server/actions/people";
 import type { PersonInput } from "@/server/validation";
+import { act } from "@/lib/act";
 
 export interface PersonFormValues {
   id?: string;
@@ -108,10 +109,10 @@ export function PersonForm({
     start(async () => {
       try {
         if (v.id) {
-          await updatePerson(v.id, toInput(v));
+          await act(updatePerson, v.id, toInput(v));
           router.push(`/people/${v.id}`);
         } else {
-          const { id } = await createPerson(toInput(v));
+          const { id } = await act(createPerson, toInput(v));
           router.push(`/people/${id}`);
         }
         router.refresh();

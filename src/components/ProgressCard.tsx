@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { acknowledgeLevel, setShowAllFeatures, unlockNextLevel } from "@/server/actions/progress";
+import { act } from "@/lib/act";
 
 export interface ProgressCardProps {
   level: number;
@@ -52,7 +53,7 @@ export function ProgressCard({ level, maxLevel, levelName, next, justUnlocked, r
           ))}
         </ul>
         <div>
-          <button type="button" className="btn btn-primary" disabled={pending} onClick={() => run(acknowledgeLevel)}>Got it</button>
+          <button type="button" className="btn btn-primary" disabled={pending} onClick={() => run(() => act(acknowledgeLevel))}>Got it</button>
         </div>
       </section>
     );
@@ -84,7 +85,7 @@ export function ProgressCard({ level, maxLevel, levelName, next, justUnlocked, r
           <p className="text-sm">
             <strong>{next.name}</strong> is ready. {next.tagline}
           </p>
-          <button type="button" className="btn btn-primary" disabled={pending} onClick={() => run(unlockNextLevel)}>
+          <button type="button" className="btn btn-primary" disabled={pending} onClick={() => run(() => act(unlockNextLevel))}>
             {pending ? "Unlocking…" : `Unlock ${next.name}`}
           </button>
         </div>
@@ -107,7 +108,7 @@ export function ProgressCard({ level, maxLevel, levelName, next, justUnlocked, r
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <p className="text-xs text-muted">
         {next.ready ? "" : `Unlocks ${next.name}: ${next.tagline} `}
-        <button type="button" className="underline hover:text-foreground" disabled={pending} onClick={() => run(() => setShowAllFeatures(true))}>
+        <button type="button" className="underline hover:text-foreground" disabled={pending} onClick={() => run(() => act(setShowAllFeatures, true))}>
           Skip ahead and show everything
         </button>
       </p>

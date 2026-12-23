@@ -8,14 +8,21 @@ import { setCadence } from "@/server/actions/cadence";
 import { setFollowUpDone } from "@/server/actions/interactions";
 import { advanceLpStage, archivePerson, restorePerson, setDealSourceQuality, setLpStage } from "@/server/actions/people";
 import { completeReminder, createReminder, snoozeReminder } from "@/server/actions/reminders";
+import { act } from "@/lib/act";
+import { reportActionError } from "./ActionError";
 
-/** Run a server action, then refresh the page it changed. */
+/** Run a server action, then refresh the page it changed. A refusal is told to the owner at the foot of the page. */
 export function useAction() {
   const router = useRouter();
   const [pending, start] = useTransition();
   const run = (fn: () => Promise<unknown>) =>
     start(async () => {
-      await fn();
+      try {
+        await fn();
+      } catch (err) {
+        reportActionError(err);
+      }
+      // Also after a refusal: the page may be stale, which is often why it was refused.
       router.refresh();
     });
   return { pending, run };
@@ -69,7 +76,7 @@ function FollowUpToggle({ id, done, label }: Omit<FollowUpCheckboxProps, "readOn
         onChange={(e) => {
           const next = e.target.checked;
           setTapped(next);
-          run(() => setFollowUpDone(id, next));
+          run(() => act(setFollowUpDone, id, next));
         }}
         aria-label={`Mark "${label}" ${done ? "open" : "done"}`}
       />
@@ -91,8 +98,8 @@ function ReminderButtons({ id }: { id: string }) {
   const { pending, run } = useAction();
   return (
     <span className="flex gap-1">
-      <button type="button" className="btn py-1 min-h-8" disabled={pending} onClick={() => run(() => completeReminder(id))}>Done</button>
-      <button type="button" className="btn py-1 min-h-8" disabled={pending} onClick={() => run(() => snoozeReminder(id, 7))}>Snooze 7d</button>
+      <button type="button" className="btn py-1 min-h-8" disabled={pending} onClick={() => run(() => act(completeReminder, id))}>Done</button>
+      <button type="button" className="btn py-1 min-h-8" disabled={pending} onClick={() => run(() => act(snoozeReminder, id, 7))}>Snooze 7d</button>
     </span>
   );
 }
@@ -107,7 +114,7 @@ export function ReminderForm({ personId }: { personId: string }) {
       onSubmit={(e) => {
         e.preventDefault();
         run(async () => {
-          await createReminder({ personId, reason, dueAt: new Date(`${dueAt}T09:00:00`) });
+          await act(createReminder, { personId, reason, dueAt: new Date(`${dueAt}T09:00:00`) });
           setReason("");
         });
       }}
@@ -127,7 +134,7 @@ export function LpStageSelect({ personId, value }: { personId: string; value: Lp
       aria-label="LP stage"
       value={value ?? ""}
       disabled={pending}
-      onChange={(e) => run(() => setLpStage(personId, (e.target.value || null) as LpStage | null))}
+      onChange={(e) => run(() => act(setLpStage, personId, (e.target.value || null) as LpStage | null))}
     >
       <option value="">Stage not set</option>
       {LP_STAGES.map((s) => (
@@ -145,7 +152,7 @@ export function DealQualitySelect({ personId, value }: { personId: string; value
       aria-label="Deal-source quality"
       value={value ?? ""}
       disabled={pending}
-      onChange={(e) => run(() => setDealSourceQuality(personId, (e.target.value || null) as DealSourceQuality | null))}
+      onChange={(e) => run(() => act(setDealSourceQuality, personId, (e.target.value || null) as DealSourceQuality | null))}
     >
       <option value="">Quality not set</option>
       {DEAL_SOURCE_QUALITIES.map((q) => (
@@ -162,7 +169,7 @@ export function ArchiveButton({ personId, archived }: { personId: string; archiv
       type="button"
       className="btn"
       disabled={pending}
-      onClick={() => run(() => (archived ? restorePerson(personId) : archivePerson(personId)))}
+      onClick={() => run(() => (archived ? act(restorePerson, personId) : act(archivePerson, personId)))}
     >
       {archived ? "Restore" : "Archive"}
     </button>
@@ -173,7 +180,7 @@ export function ArchiveButton({ personId, archived }: { personId: string; archiv
 export function FollowUpDoneButton({ id }: { id: string }) {
   const { pending, run } = useAction();
   return (
-    <button type="button" className="btn" disabled={pending} onClick={() => run(() => setFollowUpDone(id, true))}>
+    <button type="button" className="btn" disabled={pending} onClick={() => run(() => act(setFollowUpDone, id, true))}>
       Mark done
     </button>
   );
@@ -187,7 +194,7 @@ export function FollowUpDoneButton({ id }: { id: string }) {
 export function AdvanceLpButton({ personId, from, to }: { personId: string; from: LpStage; to: LpStage }) {
   const { pending, run } = useAction();
   return (
-    <button type="button" className="btn" disabled={pending} onClick={() => run(() => advanceLpStage(personId, from, to))}>
+    <button type="button" className="btn" disabled={pending} onClick={() => run(() => act(advanceLpStage, personId, from, to))}>
       Move to {LP_STAGE_LABELS[to]}
     </button>
   );
@@ -201,7 +208,7 @@ export function AdvanceLpButton({ personId, from, to }: { personId: string; from
 export function UseCadenceButton({ personId, from, to, label }: { personId: string; from: number | null; to: number; label: string }) {
   const { pending, run } = useAction();
   return (
-    <button type="button" className="btn" disabled={pending} onClick={() => run(() => setCadence(personId, from, to))}>
+    <button type="button" className="btn" disabled={pending} onClick={() => run(() => act(setCadence, personId, from, to))}>
       Use {label}
     </button>
   );
@@ -218,9 +225,13 @@ export function StopTrackingLink({ personId, name }: { personId: string; name: s
       disabled={pending}
       onClick={() =>
         start(async () => {
-          await archivePerson(personId);
-          router.push(`/people/${personId}`);
-          router.refresh();
+          try {
+            await act(archivePerson, personId);
+            router.push(`/people/${personId}`);
+            router.refresh();
+          } catch (err) {
+            reportActionError(err);
+          }
         })
       }
     >

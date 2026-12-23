@@ -4,7 +4,8 @@ import { createBindingCode } from "@/agent/store";
 import { executeToolCall, shortId, toPersonInput, type ToolContext } from "@/agent/tools";
 import { UNDO_WINDOW_MS } from "@/agent/undo";
 import { getDb } from "@/db/client";
-import { agentActions, agentTurns, interactions, pendingActions, people, reminders } from "@/db/schema";
+import { agentActions, agentTurns, companies, interactions, pendingActions, people, reminders } from "@/db/schema";
+import { advanceDealStage, setDealSource, setDealStage } from "@/server/actions/companies";
 import { logInteraction } from "@/server/actions/interactions";
 import { createPerson, setLpStage, updatePerson } from "@/server/actions/people";
 import { updateSettings } from "@/server/actions/settings";
@@ -233,6 +234,71 @@ describe("undo of create_person (finding 9)", () => {
     expect(row.archivedAt).not.toBeNull();
     const [i] = await getDb().select().from(interactions).where(eq(interactions.id, intro.id));
     expect(i.introducedPersonId).toBe(tom);
+  });
+});
+
+describe("undo of an intro that said who sent a deal (spec 0007)", () => {
+  const INTRO = "Logged intro with Paul Reyes: Intro to Priya";
+
+  /** Paul introduces the owner to Priya, a founder at Halcyon, and the assistant logs it. */
+  async function introLogged(before?: (companyId: string) => Promise<void>) {
+    const paul = await createPerson({ fullName: "Paul Reyes", roles: ["deal_source"] });
+    const priya = await createPerson({ fullName: "Priya Shah", company: "Halcyon", roles: ["founder"] });
+    const companyId = (await personRow(priya.id)).companyId!;
+    await before?.(companyId);
+    await tool("log_interaction", { person_id: shortId(paul.id), type: "intro", summary: "Intro to Priya", introduced_person_id: shortId(priya.id) });
+    const halcyon = async () => (await getDb().select().from(companies).where(eq(companies.id, companyId)))[0];
+    return { paul, companyId, halcyon };
+  }
+
+  it("takes back the source and the deal the intro started, with the intro", async () => {
+    const { send } = await connect();
+    const { paul, companyId, halcyon } = await introLogged();
+    expect(await halcyon()).toMatchObject({ sourcePersonId: paul.id, dealStage: "new" });
+    expect((await actions())[0].undo).toMatchObject({ kind: "delete_interaction", sourced: { companyId, personId: paul.id, startedDeal: true } });
+
+    expect(await send("undo")).toEqual([`Undid: ${INTRO}.`]);
+    expect(await getDb().select().from(interactions)).toHaveLength(0);
+    expect(await halcyon()).toMatchObject({ kind: "startup", sourcePersonId: null, dealStage: null, dealStageSince: null });
+  });
+
+  it("keeps a deal that was already under way, and only takes back who sent it", async () => {
+    const { send } = await connect();
+    const { halcyon } = await introLogged((companyId) => setDealStage(companyId, "diligence"));
+    expect((await actions())[0].undo).toMatchObject({ sourced: { startedDeal: false } });
+
+    expect(await send("undo")).toEqual([`Undid: ${INTRO}.`]);
+    expect(await halcyon()).toMatchObject({ sourcePersonId: null, dealStage: "diligence" });
+  });
+
+  it("leaves a deal the owner has moved on since, and says so", async () => {
+    const { send } = await connect();
+    const { companyId, halcyon } = await introLogged();
+    expect(await advanceDealStage(companyId, "new", "met")).toEqual({ moved: true, stage: "met" });
+
+    expect(await send("undo")).toEqual([`Undid: ${INTRO}. Note: ${INTRO}: left Halcyon in your deal flow because the deal has moved since.`]);
+    expect(await halcyon()).toMatchObject({ sourcePersonId: null, dealStage: "met" });
+  });
+
+  it("leaves a source the owner has picked since, and the deal with it", async () => {
+    const { send } = await connect();
+    const { companyId, halcyon } = await introLogged();
+    const ana = await createPerson({ fullName: "Ana Lima", roles: ["co_investor"] });
+    await setDealSource(companyId, ana.id);
+
+    expect(await send("undo")).toEqual([`Undid: ${INTRO}. Note: ${INTRO}: left who sent you Halcyon alone because it changed since.`]);
+    expect(await getDb().select().from(interactions)).toHaveLength(0);
+    expect(await halcyon()).toMatchObject({ sourcePersonId: ana.id, dealStage: "new" });
+  });
+
+  it("an intro that sourced nothing is undone as before", async () => {
+    const { send } = await connect();
+    const paul = await createPerson({ fullName: "Paul Reyes", roles: ["deal_source"] });
+    const lena = await createPerson({ fullName: "Lena Park", company: "Northstar Ventures", roles: ["co_investor"] });
+    await tool("log_interaction", { person_id: shortId(paul.id), type: "intro", summary: "Intro to Lena", introduced_person_id: shortId(lena.id) });
+    expect((await actions())[0].undo).toEqual({ kind: "delete_interaction", id: expect.any(String) });
+    expect(await send("undo")).toEqual(["Undid: Logged intro with Paul Reyes: Intro to Lena."]);
+    expect(await getDb().select().from(companies)).toMatchObject([{ name: "Northstar Ventures", kind: "investor", sourcePersonId: null, dealStage: null }]);
   });
 });
 

@@ -16,7 +16,13 @@ async function assertOwnsPerson(userId: string, personId: string): Promise<void>
   if (!row) throw new Error("Person not found");
 }
 
-export async function logInteraction(raw: InteractionInput): Promise<{ id: string }> {
+/** What logging an intro gave a company (spec 0007 section 2): who sent it, and whether its deal started here. */
+export interface SourcedByIntro {
+  companyId: string;
+  startedDeal: boolean;
+}
+
+export async function logInteraction(raw: InteractionInput): Promise<{ id: string; sourced?: SourcedByIntro }> {
   const userId = await requireUserId();
   const input = interactionInput.parse(raw);
   await assertOwnsPerson(userId, input.personId);
@@ -27,7 +33,7 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
   const db = getDb();
   const { followUps: fus, ...fields } = input;
   const introducedPersonId = fields.type === "intro" ? fields.introducedPersonId ?? null : null;
-  const { id, sourcedCompanyId } = await db.transaction(async (tx) => {
+  const { id, sourced } = await db.transaction(async (tx) => {
     const [row] = await tx
       .insert(interactions)
       .values({ ...fields, userId, occurredAt: fields.occurredAt ?? new Date(), introducedPersonId })
@@ -57,15 +63,16 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
               sql`${companies.id} = (select ${people.companyId} from ${people} where ${people.id} = ${introducedPersonId} and ${people.userId} = ${userId})`,
             ),
           )
-          .returning({ id: companies.id })
+          // now() is the transaction's own time, so only a clock this statement started equals it.
+          .returning({ companyId: companies.id, startedDeal: sql<boolean>`coalesce(${companies.dealStageSince} = now(), false)` })
       : [];
-    return { id: row.id, sourcedCompanyId: sourced?.id };
+    return { id: row.id, sourced };
   });
   revalidateApp([
     `/people/${input.personId}`,
-    ...(sourcedCompanyId ? ["/deals", "/companies", `/companies/${sourcedCompanyId}`] : []),
+    ...(sourced ? ["/deals", "/companies", `/companies/${sourced.companyId}`] : []),
   ]);
-  return { id };
+  return sourced ? { id, sourced } : { id };
 }
 
 const interactionPatch = interactionInput.omit({ personId: true, followUps: true }).partial();

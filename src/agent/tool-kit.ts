@@ -22,7 +22,8 @@ export interface ToolContext {
 export type PersonFields = Partial<PersonInput>;
 
 export type UndoOp =
-  | { kind: "delete_interaction"; id: string }
+  /** `sourced`: the company an intro credited to its introducer (`personId`), and whether the intro started its deal. */
+  | { kind: "delete_interaction"; id: string; sourced?: { companyId: string; personId: string; startedDeal: boolean } }
   | { kind: "delete_person"; id: string }
   | { kind: "delete_reminder"; id: string }
   | { kind: "reopen_follow_up"; id: string }

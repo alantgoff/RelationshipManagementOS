@@ -28,6 +28,21 @@ test.describe("a deal's step on the founder's page", () => {
     await expect(page.getByTestId("deal-card").getByTestId("deal-stage")).toHaveText("Passed");
   });
 
+  test("the same tap is on the company's own deal card, beside the step it answers", async ({ page }) => {
+    const company = uniq("Tallow");
+    const founder = uniq("Tess Marlow");
+    const companyId = await seedCompany({ name: company, stage: "passed", stageDaysAgo: 3 });
+    await seedPerson({ name: founder, roles: ["founder"], company: { id: companyId, name: company }, metDaysAgo: [6] });
+
+    await page.goto(`/companies/${companyId}`);
+    const next = page.getByTestId("deal-next");
+    await expect(next).toContainText("Tell Tess it's a pass, and why");
+    await next.getByRole("button", { name: "Already told them" }).click();
+    await expect(next).not.toContainText("it's a pass, and why");
+    await expect(next.getByRole("button", { name: "Already told them" })).toHaveCount(0);
+    await expect(page.getByTestId("deal-card").getByTestId("deal-stage")).toHaveText("Passed");
+  });
+
   test("Met goes by when they last spoke, and the decision is one link away", async ({ page }) => {
     const company = uniq("Zephyr");
     const founder = uniq("Zed Arnason");

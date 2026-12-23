@@ -7,6 +7,7 @@ import type { CompanyDetail } from "@/server/queries/companies";
 import { dealNeed, stageAge, usd } from "./deal-display";
 import { AdvanceDealButton, ClearDealButton, DealMoves, DealSourceSelect, DealStageDetail, DealStageSelect, StartDealButton } from "./DealControls";
 import { UrgencyChip } from "./NextStepCard";
+import { PassToldButton } from "./QuickControls";
 
 interface Props {
   detail: CompanyDetail;
@@ -97,11 +98,15 @@ export function DealCard({ detail, controls, people, daysAtStage }: Props) {
 
         <div className="grid gap-1 border-t border-border pt-3 text-sm" data-testid="deal-next">
           {need && (
-            <p>
-              <span className="text-muted">Next: </span>
-              <UrgencyChip urgency={need.urgency} />
-              {need.title} <span className="text-xs text-muted">· {need.why}</span>
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p>
+                <span className="text-muted">Next: </span>
+                <UrgencyChip urgency={need.urgency} />
+                {need.title} <span className="text-xs text-muted">· {need.why}</span>
+              </p>
+              {/* A pass given on the call before it was recorded: one tap says so, here as on the founder's page. */}
+              {controls && need.dealOffer === "told" && <PassToldButton companyId={c.id} />}
+            </div>
           )}
           {lead ? (
             <p className="text-muted">Lead contact: <Link href={`/people/${lead.id}`} className="text-foreground hover:underline">{lead.name}</Link></p>

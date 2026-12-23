@@ -329,8 +329,10 @@ test.describe("the stage picker and the keyboard", () => {
       await expect(page.getByTestId("lp-stage-hint")).toHaveText("");
       await expect(picker).toBeFocused();
       expect(saves).toHaveLength(1);
-      const [row] = await sql<{ stage: string; roles: string }[]>`select lp_stage as stage, roles::text as roles from people where id = ${id}`;
-      expect(row).toEqual({ stage: "passed", roles: "{prospective_lp}" });
+      // The save is on its way when the hint clears: wait for it to land.
+      const onFile = async () => (await sql<{ stage: string; roles: string }[]>`select lp_stage as stage, roles::text as roles from people where id = ${id}`)[0];
+      await expect.poll(onFile).toEqual({ stage: "passed", roles: "{prospective_lp}" });
+      expect(saves).toHaveLength(1);
     } finally {
       await sql.end();
     }

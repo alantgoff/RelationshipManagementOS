@@ -6,6 +6,7 @@ import { people, personTags } from "@/db/schema";
 import type { ImportedPerson } from "@/domain/csv";
 import { defaultCadenceForRoles } from "@/domain/health";
 import { requireUserId } from "@/server/auth";
+import { kindForRoles, linkCompany } from "@/server/company-helpers";
 import { getCadenceOverrides } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
 import { z } from "zod";
@@ -78,13 +79,15 @@ export async function importPeople(raw: ImportRequest): Promise<ImportResult> {
           continue;
         }
         const roles = [...new Set([...existing.roles, ...fields.roles])];
+        const employer = await linkCompany(tx, userId, existing.company || fields.company, kindForRoles(roles));
         await tx
           .update(people)
           .set({
             roles,
             preferredName: existing.preferredName ?? fields.preferredName ?? null,
             phone: existing.phone ?? fields.phone ?? null,
-            company: existing.company ?? fields.company ?? null,
+            company: employer?.name ?? null,
+            companyId: employer?.id ?? null,
             title: existing.title ?? fields.title ?? null,
             location: existing.location ?? fields.location ?? null,
             howWeMet: existing.howWeMet ?? fields.howWeMet ?? null,
@@ -103,6 +106,7 @@ export async function importPeople(raw: ImportRequest): Promise<ImportResult> {
         continue;
       }
 
+      const employer = await linkCompany(tx, userId, fields.company, kindForRoles(fields.roles));
       const [row] = await tx
         .insert(people)
         .values({
@@ -111,7 +115,8 @@ export async function importPeople(raw: ImportRequest): Promise<ImportResult> {
           preferredName: fields.preferredName ?? null,
           email: fields.email ?? null,
           phone: fields.phone ?? null,
-          company: fields.company ?? null,
+          company: employer?.name ?? null,
+          companyId: employer?.id ?? null,
           title: fields.title ?? null,
           location: fields.location ?? null,
           howWeMet: fields.howWeMet ?? null,

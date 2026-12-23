@@ -3,9 +3,10 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
-import { interactions, people, personTags, reminders } from "@/db/schema";
+import { companies, interactions, people, personTags, reminders } from "@/db/schema";
 import { LP_STAGES, type DealSourceQuality, type LpStage, type Role } from "@/domain/enums";
 import { requireUserId } from "@/server/auth";
+import { kindForRoles, linkCompany } from "@/server/company-helpers";
 import { normalizePerson, upsertTags, type Executor } from "@/server/people-helpers";
 import { getCadenceOverrides } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
@@ -31,14 +32,24 @@ export async function createPerson(raw: PersonInput): Promise<{ id: string }> {
   const userId = await requireUserId();
   const parsed = normalizePerson(personInput.parse(raw), await getCadenceOverrides());
   const { tags: tagNames, ...fields } = parsed;
-  const db = getDb();
-  const [row] = await db
-    .insert(people)
-    .values({ ...fields, userId, lpStageSince: fields.lpStage ? sql`now()` : null })
-    .returning({ id: people.id });
-  await setPersonTags(db, userId, row.id, tagNames);
+  // One transaction, so a person who fails to save leaves no company behind.
+  const id = await getDb().transaction(async (tx) => {
+    const employer = await linkCompany(tx, userId, fields.company, kindForRoles(fields.roles));
+    const [row] = await tx
+      .insert(people)
+      .values({
+        ...fields,
+        company: employer?.name ?? null,
+        companyId: employer?.id ?? null,
+        userId,
+        lpStageSince: fields.lpStage ? sql`now()` : null,
+      })
+      .returning({ id: people.id });
+    await setPersonTags(tx, userId, row.id, tagNames);
+    return row.id;
+  });
   revalidateApp();
-  return { id: row.id };
+  return { id };
 }
 
 export async function updatePerson(id: string, raw: PersonInput): Promise<void> {
@@ -46,19 +57,25 @@ export async function updatePerson(id: string, raw: PersonInput): Promise<void> 
   uuid.parse(id);
   const parsed = normalizePerson(personInput.parse(raw), await getCadenceOverrides());
   const { tags: tagNames, ...fields } = parsed;
-  const db = getDb();
-  const updated = await db
-    .update(people)
-    .set({
-      ...fields,
-      // The clock follows the stage this write stores; a form without a stage field leaves both alone.
-      ...(fields.lpStage !== undefined ? { lpStageSince: stageClock(fields.lpStage) } : {}),
-      updatedAt: new Date(),
-    })
-    .where(and(eq(people.id, id), eq(people.userId, userId)))
-    .returning({ id: people.id });
-  if (updated.length === 0) throw new Error("Person not found");
-  await setPersonTags(db, userId, id, tagNames);
+  await getDb().transaction(async (tx) => {
+    // A form without a company field leaves the name and its link alone; a cleared name clears both.
+    const employer =
+      fields.company === undefined ? undefined : await linkCompany(tx, userId, fields.company, kindForRoles(fields.roles));
+    const updated = await tx
+      .update(people)
+      .set({
+        ...fields,
+        ...(employer !== undefined ? { company: employer?.name ?? null, companyId: employer?.id ?? null } : {}),
+        // The clock follows the stage this write stores; a form without a stage field leaves both alone.
+        ...(fields.lpStage !== undefined ? { lpStageSince: stageClock(fields.lpStage) } : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(people.id, id), eq(people.userId, userId)))
+      .returning({ id: people.id });
+    // Thrown inside the transaction, so a company linked for someone else's record is not kept.
+    if (updated.length === 0) throw new Error("Person not found");
+    await setPersonTags(tx, userId, id, tagNames);
+  });
   revalidateApp([`/people/${id}`]);
 }
 
@@ -198,6 +215,11 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
       .set({ introducedPersonId: targetId })
       .where(eq(interactions.introducedPersonId, sourceId));
     await tx.update(reminders).set({ personId: targetId }).where(eq(reminders.personId, sourceId));
+    // Deals sent by the person being merged away were sent by the one who stays.
+    await tx
+      .update(companies)
+      .set({ sourcePersonId: targetId })
+      .where(and(eq(companies.sourcePersonId, sourceId), eq(companies.userId, userId)));
 
     const sourceTagIds = (
       await tx.select({ tagId: personTags.tagId }).from(personTags).where(eq(personTags.personId, sourceId))
@@ -213,6 +235,7 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
     const fill = <K extends keyof typeof target>(k: K) => target[k] ?? source[k];
     // A stage travels with its clock and its commitment: all three come from the record that supplied it.
     const lp = !target.lpStage && source.lpStage ? source : target;
+    const employer = await linkCompany(tx, userId, target.company || source.company, kindForRoles(roles));
     await tx
       .update(people)
       .set({
@@ -220,7 +243,8 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
         preferredName: fill("preferredName"),
         email: fill("email"),
         phone: fill("phone"),
-        company: fill("company"),
+        company: employer?.name ?? null,
+        companyId: employer?.id ?? null,
         title: fill("title"),
         location: fill("location"),
         howWeMet: fill("howWeMet"),

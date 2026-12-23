@@ -1,3 +1,5 @@
+import { and, eq, sql } from "drizzle-orm";
+import { companies } from "@/db/schema";
 import type { CompanyKind, Role } from "@/domain/enums";
 import type { Executor } from "@/server/people-helpers";
 
@@ -25,6 +27,14 @@ export async function linkCompany(
   name: string | null | undefined,
   hintKind: CompanyKind = "other",
 ): Promise<{ id: string; name: string } | null> {
-  void db; void userId; void name; void hintKind;
-  throw new Error("linkCompany: not implemented");
+  const trimmed = name?.trim();
+  if (!trimmed) return null;
+  // Insert first and let the unique index decide: two writes of a new name at once make one company,
+  // and a company that is already there keeps its kind and its spelling.
+  await db.insert(companies).values({ userId, name: trimmed, kind: hintKind }).onConflictDoNothing();
+  const [row] = await db
+    .select({ id: companies.id, name: companies.name })
+    .from(companies)
+    .where(and(eq(companies.userId, userId), sql`lower(${companies.name}) = lower(${trimmed})`));
+  return row ?? null;
 }

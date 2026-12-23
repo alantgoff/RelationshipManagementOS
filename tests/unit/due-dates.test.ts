@@ -232,21 +232,31 @@ describe("suggestDueDate (spec 0005 §4)", () => {
   describe("rule 7: a month and a day", () => {
     const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     it.each(months.map((name, i) => [name, String(i + 1).padStart(2, "0")]))("%s, spelled or as 3 letters, before or after the day", (name, mm) => {
-      // Every 5th has passed by Dec 21, so each is next year's.
+      // On New Year's Day every 5th is still to come this year.
+      const NEW_YEAR = "2027-01-01";
       const expected = `2027-${mm}-05`;
-      expect(date(`${name} 5`)).toBe(expected);
-      expect(date(`${name.slice(0, 3)} 5th`)).toBe(expected);
-      expect(date(`5 ${name.slice(0, 3).toLowerCase()}`)).toBe(expected);
-      expect(date(`the 5th of ${name}`)).toBe(expected);
+      expect(date(`${name} 5`, NEW_YEAR)).toBe(expected);
+      expect(date(`${name.slice(0, 3)} 5th`, NEW_YEAR)).toBe(expected);
+      expect(date(`the 5th of ${name}`, NEW_YEAR)).toBe(expected);
+      // "5 may" is as likely "5 may come": before may and march the day needs an ordinal or "of".
+      expect(date(`5 ${name.slice(0, 3).toLowerCase()}`, NEW_YEAR)).toBe(name === "May" ? null : expected);
     });
 
-    it("is this year's, or next year's once it has passed", () => {
+    it("is this year's, or next year's when that is within 120 days", () => {
       expect(date("Dec 24")).toBe("2026-12-24");
       expect(date("december 31st")).toBe("2026-12-31");
       expect(date("Dec 21")).toBe("2026-12-21");
-      expect(date("Dec 20")).toBe("2027-12-20");
       expect(date("Dec. 24")).toBe("2026-12-24");
       expect(date("15 of January")).toBe("2027-01-15");
+      // 120 days after Dec 21 is Apr 20.
+      expect(date("Apr 20")).toBe("2027-04-20");
+      expect(date("the 20th of April")).toBe("2027-04-20");
+      // Further off, a date that has passed was a reference or a deadline typed late: no day, not next year's.
+      expect(date("Apr 21")).toBeNull();
+      expect(date("Dec 20")).toBeNull();
+      expect(date("Sep 30")).toBeNull();
+      // A date still to come this year is read however far off.
+      expect(date("Dec 20", "2026-01-05")).toBe("2026-12-20");
     });
 
     it("a month word with no day never matches", () => {
@@ -259,18 +269,26 @@ describe("suggestDueDate (spec 0005 §4)", () => {
       expect(date("31 June")).toBeNull();
       expect(date("Jan 0")).toBeNull();
       expect(date("Jan 32")).toBeNull();
-      // Neither 2026 nor 2027 has a Feb 29; from March 2027, the next one is 2028's.
+      // Neither 2026 nor 2027 has a Feb 29; the next one is 2028's, read once it is within 120 days.
       expect(date("Feb 29")).toBeNull();
-      expect(date("Feb 29", "2027-03-01")).toBe("2028-02-29");
+      expect(date("Feb 29", "2027-03-01")).toBeNull();
+      expect(date("Feb 29", "2027-11-15")).toBe("2028-02-29");
       expect(date("Feb 29", "2028-02-01")).toBe("2028-02-29");
     });
 
-    it("a year written after the day has to agree", () => {
+    it("a year written after the day names it", () => {
       expect(suggestDueDate("Jan 15, 2027", MONDAY)).toEqual({ date: "2027-01-15", phrase: "Jan 15" });
       expect(date("15 Jan 2027")).toBe("2027-01-15");
-      expect(date("Jan 15, 2028")).toBeNull();
-      expect(date("15 Jan 2028")).toBeNull();
+      // Nothing is guessed, so the 120-day reach does not apply: the day is read however far off.
+      expect(date("Jan 15, 2028")).toBe("2028-01-15");
+      expect(date("15 Jan 2028")).toBe("2028-01-15");
+      expect(date("final close by Mar 15, 2027", "2026-06-01")).toBe("2027-03-15");
+      expect(date("Sep 30", "2026-12-21")).toBeNull();
+      expect(date("Sep 30, 2027", "2026-12-21")).toBe("2027-09-30");
+      // A written day that has passed, or is no real day, is no deadline.
       expect(date("Dec 24 2025")).toBeNull();
+      expect(date("Dec 20, 2026", "2026-12-21")).toBeNull();
+      expect(date("Feb 29, 2027")).toBeNull();
       // A number that is no year is not held against the date.
       expect(date("Jan 15 5000 signups")).toBe("2027-01-15");
     });
@@ -290,11 +308,12 @@ describe("suggestDueDate (spec 0005 §4)", () => {
       expect(date(text)).toBeNull();
     });
 
-    it("m/d is month first, a real date, this year or next", () => {
+    it("m/d is month first, a real date, this year or early next", () => {
       expect(date("by 1/5")).toBe("2027-01-05");
       expect(date("by 01/05")).toBe("2027-01-05");
       expect(date("on 12/21")).toBe("2026-12-21");
-      expect(date("due 12/20")).toBe("2027-12-20");
+      // Yesterday's date is a deadline typed late, not one a year away.
+      expect(date("due 12/20")).toBeNull();
       for (const text of ["by 13/45", "by 24/12", "by 2/30", "by 0/5", "by 5/0", "by 2/29"]) expect(date(text)).toBeNull();
       // Not m/d: a full date or a longer number.
       expect(date("by 12/24/2026")).toBeNull();
@@ -374,18 +393,26 @@ describe("suggestDueDate (spec 0005 §4)", () => {
   it("never returns a day before today, on any day of the year", () => {
     const texts = [
       "today", "tomorrow", "in 3 days", "in 12 months", "next week", "this week", "eow", "eom", "next month", "next Monday", "next Sunday",
-      "Monday", "by wed", "Sunday", "Jan 1", "Feb 29", "31 Dec", "by 2/28", "by 12/31", "by the 1st", "by the 29th", "by the 31st",
+      "Monday", "by wed", "Sunday", "31 Dec", "by 12/31", "by the 1st", "by the 29th", "by the 31st",
+      "a week from today", "the day after tomorrow", "the 1st of next month", "Friday the 13th",
     ];
+    // A month and day: this year's while it is still to come, next year's only within 120 days, else no day.
+    const monthDays: [string, number, number][] = [["Jan 1", 1, 1], ["Feb 29", 2, 29], ["by 2/28", 2, 28], ["Friday, Jan 15", 1, 15], ["15th of March", 3, 15]];
+    const real = (year: number, month: number, day: number) => {
+      const d = new Date(Date.UTC(year, month - 1, day));
+      return d.getUTCMonth() === month - 1 ? d.toISOString().slice(0, 10) : null;
+    };
     for (let i = 0; i < 366; i++) {
       const today = addDays("2027-06-15", i);
       for (const text of texts) {
-        const found = suggestDueDate(text, today);
-        if (found === null) {
-          expect(text).toBe("Feb 29"); // only the leap day can be out of reach
-          continue;
-        }
-        expect(found.date >= today, `${text} on ${today} gave ${found.date}`).toBe(true);
-        expect(found.date <= addDays(today, 366), `${text} on ${today} gave ${found.date}`).toBe(true);
+        const found = date(text, today)!;
+        expect(found >= today && found <= addDays(today, 366), `${text} on ${today} gave ${found}`).toBe(true);
+      }
+      for (const [text, month, day] of monthDays) {
+        const year = Number(today.slice(0, 4));
+        const [thisYear, nextYear] = [real(year, month, day), real(year + 1, month, day)];
+        const expected = thisYear && thisYear >= today ? thisYear : nextYear && nextYear <= addDays(today, 120) ? nextYear : null;
+        expect(date(text, today), `${text} on ${today}`).toBe(expected);
       }
     }
   });
@@ -395,5 +422,9 @@ describe("dueDateHint", () => {
   it("names the day and the words it came from", () => {
     expect(dueDateHint({ date: "2026-12-25", phrase: "Friday" })).toBe("Due Fri, Dec 25 (from 'Friday')");
     expect(dueDateHint({ date: "2027-01-04", phrase: "in 2 weeks" })).toBe("Due Mon, Jan 4 (from 'in 2 weeks')");
+    // The year shows only when the date is a year or more after the day the words were said.
+    expect(dueDateHint({ date: "2027-01-04", phrase: "in 2 weeks" }, "2026-12-21")).toBe("Due Mon, Jan 4 (from 'in 2 weeks')");
+    expect(dueDateHint({ date: "2027-12-20", phrase: "Dec 20" }, "2026-12-21")).toBe("Due Mon, Dec 20 (from 'Dec 20')");
+    expect(dueDateHint({ date: "2028-01-15", phrase: "Jan 15" }, "2026-12-21")).toBe("Due Sat, Jan 15, 2028 (from 'Jan 15')");
   });
 });

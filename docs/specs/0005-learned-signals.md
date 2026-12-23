@@ -169,40 +169,115 @@ logged anything with yet"; `note` is null. Other rows are untouched.
 `to` is 1 to 3650; updates only when the stored schedule still equals `from`
 (null included), bumping `updated_at`; returns `{ changed, cadenceDays }`.
 
-`suggestDueDate(text, today)` (`src/domain/due-dates.ts`, pure, usable in the
-browser) returns `{ date, phrase }` or null; it never invents a date and never
-returns a day before today. The match that starts earliest wins, the longest at
-the same place:
+`suggestDueDate(text, today)` (`src/domain/due-dates.ts`; the rules and their
+guard words are `due-date-rules.ts`; pure, usable in the browser) returns
+`{ date, phrase }` or null. It never invents a date and never returns a day
+before `today`. A wrong date hides both the promise and the person, so it is
+worse than none: most dates in a promise describe something (quarter-end
+financials, an email, a meeting), and every guard below reads nothing when in
+doubt. `today` is the day of the conversation, not the day of logging.
 
-1. today, tonight, eod, end of day, close of business: today. "The end of the
-   day" counts only directly after by, before, until, till (elsewhere it is a
-   figure of speech). tomorrow, tmrw: +1. Followed by tomorrow or a weekday
-   ("EOD Friday", "end of the day on Thursday"), any of them means that day.
+Spans no rule can read are hidden first (list below). Then the match that
+starts earliest wins, the longest at the same place:
+
+1. eod, end of day, close of business: today. "The end of the day" counts only
+   directly after by, before, until, till (elsewhere it is a figure of speech).
+   today, tonight: today, but weak: unless directly after by, before, until,
+   till, due, they are used only when nothing else in the text names a day
+   ("great meeting today, send the deck by Friday" is Friday). tomorrow, tmrw:
+   +1. (the) day after tomorrow: +2. EOD followed by tomorrow or a weekday
+   ("EOD Friday", "end of the day on Thursday", "EOD Friday next week") means
+   that day. today, tonight and tomorrow are not read before 's, nor directly
+   after a look-back word: from, since, of, about, earlier, not, discussed,
+   mentioned, met, spoke, talked, called, emailed, saw.
 2. in N (or a, an, one..six) days, weeks, months: +N, +7N, +30N, at most 365.
+   The unit must end the word ("in 3 day-care startups" is no delay), and "in"
+   must not belong to check, pencil, lock, fit or invested before it. "N weeks
+   from today", "from now", "from tomorrow": the same, counted from that day.
 3. next week: Friday of next week. this week, end of (the) week, eow: this
    Friday (today from Friday to Sunday).
 4. end of (the) month, eom: last day of this month. next month: last day of
-   next month.
+   next month. the Nth of next month: that day, none if the month lacks it.
 5. next {weekday}, {weekday} (of) next week, next week (on) {weekday}: that day
    in the next Monday-Sunday week.
 6. A weekday name (full anywhere; mon, tue, tues, wed, thu, thur, thurs, fri,
    sat, sun only directly after by, on, this, before, until, till): the first
-   such day on or after today. Skipped after last, from, since, for, of, about,
-   at, and before 's.
-7. {month} {day} or {day} (of) {month}, month spelled or 3 letters: this year,
-   or next if already past. A month word with no day never matches ("may").
-8. m/d (US order, a real date) and "the 15th": only directly after by, on,
-   before, due, until.
+   such day on or after today. Followed by the date it names ("Friday, Jan 15",
+   "Mon Jan 4", "Friday 15 January", "Thursday 2/11", "Tuesday the 5th"), the
+   date is the day, read by rules 7 and 8; if that date cannot be read, nothing
+   is. A weekday alone is skipped:
+   - directly after a look-back word (rule 1) or last, past, for, at, with at
+     most one of the, our, my, his, her, their, that between ("notes from our
+     Tuesday call");
+   - before 's, or a dot and a letter ("Monday.com");
+   - before call, meeting, dinner, lunch, coffee, session, sync, update, recap,
+     numbers ("the Friday call");
+   - before a Capitalised word that is not a month ("Sun Valley", "Tuesday
+     Capital"). Text all in capitals names nothing.
+7. {month} {day} or {day} (of) {month}, month spelled or 3 letters (a full stop
+   only after the 3 letters): this year if still to come. Once passed, next
+   year's only when that is within 120 days of today ("Jan 15" said in
+   December); further off it is a reference to the past or a deadline typed
+   late, and gives no date. A year written after it ("Mar 15, 2027") names the
+   year: that day is read if it is still to come, however far off, and nothing
+   is read if it has passed. A month word
+   with no day never matches ("may"). Also:
+   - {month} {day} is skipped directly after the, a, an, from, since, of,
+     about, dated, last, her, his, their, our, my or 's: it dates a thing ("the
+     Sep 30 financials", "her Dec 14 email");
+   - and when the number is followed by %, x, a clock time, or days, weeks,
+     months, years, hours, copies, people, times ("give June 2 weeks");
+   - before may and march, which are also verbs, the day needs an ordinal,
+     "of" or a weekday before it ("2nd May", "3 of March", "Friday 3 March";
+     not "Fund 3 may close").
+8. m/d (US order, a real date, the year as in rule 7) and "the 15th" (the next
+   month that has one): only directly after by, on, before, due, until, or
+   after a weekday (rule 6). m/d is not read when followed by "of", % or x
+   ("2/3 of the LPs"). "The Nth" is not read before close, closing, floor,
+   quarter, tranche, round, meeting, call, draft, version, time, half, week,
+   month, year, point, anniversary ("the 1st close").
 
-`dueDateHint`: "Due Fri, Dec 25 (from 'Friday')".
+Hidden before reading, because the phrase inside names a real day but not the
+one meant: first, second, third, fourth, last {weekday} of or in; {weekday}
+after next; the {weekday} after or before; week after (next); N days, weeks,
+months from or on {weekday}; {weekday} week; {weekday} or {weekday}; {weekday}
+(of) last week; early, earlier, start of, beginning of, not, then this or next
+week or month; Black Friday, Cyber Monday, Good Friday, Super Bowl Sunday,
+Easter Sunday and Monday. A phrase in rules 2, 4, 6 and 7 that is taken whole
+and names no day ("400 days from today", "Friday, Feb 30") is hidden the same
+way, so no shorter phrase inside it is read instead.
+
+Known limits. Still read, wrongly: a fraction directly after by, on, due ("cut
+the ask by 1/3", "push back on 2/20"); a count after a month that is also a
+name when no listed word follows ("ask April 2 questions"); EOD, EOW, EOM as a
+label ("his EOD report"); a bare today when it is the only phrase ("the deck we
+walked through today", "the Today show"); "any day but Friday". Not read, which
+is the safe side: sept, weds, cob, "by 15th", a year in digits ("12/24/2026").
+
+`dueDateHint`: "Due Fri, Dec 25 (from 'Friday')". The year is shown only when
+the date is a year or more after the day the words were said (possible only
+with a written year); until then the month and day can only mean the next such
+day. The assistant words a date it read the same way.
 
 Web: in the log dialog, a promise's date follows its words as they are typed,
 with the hint beneath, and empties when they stop naming a day; once the owner
-sets or clears the date it is theirs and is left alone. The dialog's own date
-defaults to the owner's local day. Agent: `log_interaction` fills a missing `due_on` when a
-phrase is found (a supplied date always wins) and states the date in its
-result; `add_follow_up` uses the phrase before its existing one-week default.
-No tool schema or prompt changes.
+sets or clears the date it is theirs and is left alone. The words are read from
+the dialog's own date (the day of the conversation, which defaults to the
+owner's local day), and changing that date reads every row again whose date the
+owner has not set. A conversation logged late can so give a promise that is
+already overdue, which is true. Agent: `log_interaction` fills a missing
+`due_on` when a phrase is found (a supplied date always wins), reading from
+`occurred_on` when given, and states the date in its result. Its audit summary
+records the dates read ("... with 1 follow-up (due 2026-12-21, read from the
+words)"); the audited `input` stays the model's call. `add_follow_up` uses the
+phrase before its existing one-week default. No tool schema or prompt changes.
+
+Days. A date with no time is stored at noon where the owner is. It reads as
+that calendar day all day and is overdue only once the day has ended there:
+`getDashboard` sets `overdue` when `localDate(dueAt, tz) < localDate(now, tz)`
+and returns `timeZone`; `relativeDue(due, now, timeZone)` counts calendar days
+in that zone (with no zone given, the nearest whole day, which is the same for
+a date stored at noon).
 
 ## 5. Data
 

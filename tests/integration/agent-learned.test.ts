@@ -294,8 +294,56 @@ describe("promise dates read from the words (spec 0005 §4)", () => {
       "intro him to Leo": null,
       "share the deck by Friday": "2026-10-02T16:00:00.000Z",
     });
-    // The audit copy is the call as the model made it, without the date that was read.
-    expect((await getDb().select().from(agentActions)).map((a) => a.input)).toEqual([args]);
+    // The audit copy is the call as the model made it; the date that was read and stored is in its summary, with the year.
+    const audit = await getDb().select().from(agentActions);
+    expect(audit.map((a) => a.input)).toEqual([args]);
+    expect(audit.map((a) => a.summary)).toEqual(["Logged call with Raj Mehta: Catch-up with 3 follow-ups (due 2026-09-25, read from the words)"]);
+  });
+
+  it("a conversation logged late has its promises read from the day it happened", async () => {
+    const raj = await person("Raj Mehta");
+    // Thursday Sep 24; the call was on Monday Sep 14. "Friday" then was Sep 18, which has passed.
+    const args = {
+      person_id: shortId(raj),
+      type: "call",
+      summary: "Catch-up",
+      occurred_on: "2026-09-14",
+      follow_ups: [{ description: "send the memo by Friday" }, { description: "send the deck by Sep 30" }, { description: "intro him to Leo" }],
+    };
+    const { model, deps } = await bound([toolCall("log_interaction", args), say("Logged; the memo is already late.")]);
+    await text(deps, "Forgot to log: called Raj on the 14th, owe him the memo by Friday and the deck by Sep 30");
+
+    expect(toolResults(model.requests[1])[0]).toBe(
+      'Logged call with Raj Mehta on 2026-09-14 with 3 follow-ups. Health is now no cadence. Due dates read from your words: "send the memo by Friday" on Fri, Sep 18; "send the deck by Sep 30" on Wed, Sep 30.',
+    );
+    expect((await stored()).promises).toEqual({
+      "send the memo by Friday": "2026-09-18T16:00:00.000Z",
+      "send the deck by Sep 30": "2026-09-30T16:00:00.000Z",
+      "intro him to Leo": null,
+    });
+    expect((await getDb().select().from(agentActions)).map((a) => a.summary)).toEqual([
+      "Logged call with Raj Mehta: Catch-up with 3 follow-ups (due 2026-09-18, 2026-09-30, read from the words)",
+    ]);
+    // The promise that came out already late is what This week leads with.
+    const memo = (await getDashboard(undefined, NOW)).followUps.find((f) => f.description === "send the memo by Friday");
+    expect(memo?.overdue).toBe(true);
+  });
+
+  it("a reference date in the words is not a deadline: the promise stays undated and the reminder keeps its week", async () => {
+    const dana = shortId(await person("Dana Lee"));
+    const { model, deps } = await bound([
+      toolCall("log_interaction", { person_id: dana, type: "call", summary: "Catch-up", follow_ups: [{ description: "Send the Jun 30 financials" }, { description: "Send notes from today's call" }] }),
+      toolCall("add_follow_up", { person_id: dana, description: "Reply to her Sep 14 email" }),
+      say("Saved."),
+    ]);
+    await text(deps, "Called Dana, I owe her the Jun 30 financials and notes from today's call; remind me to reply to her Sep 14 email");
+
+    expect(toolResults(model.requests[1])[0]).toBe("Logged call with Dana Lee on 2026-09-24 with 2 follow-ups. Health is now no cadence.");
+    expect(toolResults(model.requests[2]).at(-1)).toMatch(/^Follow-up saved \[[0-9a-f]{8}\] for 2026-10-01: Reply to her Sep 14 email\.$/);
+    expect(await stored()).toEqual({
+      promises: { "Send the Jun 30 financials": null, "Send notes from today's call": null },
+      reminders: { "Reply to her Sep 14 email": "2026-10-01T16:00:00.000Z" },
+    });
   });
 
   it("a date that was given is still checked, whatever the words say", async () => {
@@ -349,5 +397,30 @@ describe("promise dates read from the words (spec 0005 §4)", () => {
     expect(added).toMatch(/for 2026-09-25: call back tomorrow\.$/);
     expect(logged).toMatch(/Due dates read from your words: "send photos today" on Thu, Sep 24\.$/);
     expect(await stored()).toEqual({ promises: { "send photos today": "2026-09-24T16:00:00.000Z" }, reminders: { "call back tomorrow": "2026-09-25T16:00:00.000Z" } });
+  });
+
+  it("a promise for today, logged after noon, is not reported overdue until the day has ended", async () => {
+    // 15:00 on Thursday in New York; the promise is stored at noon that day, three hours earlier.
+    const afternoon = new Date("2026-09-24T19:00:00Z");
+    const raj = await person("Raj Mehta");
+    const { model, deps } = await bound(
+      [
+        toolCall("log_interaction", { person_id: shortId(raj), type: "call", summary: "Catch-up", follow_ups: [{ description: "send the memo tonight" }] }),
+        toolCall("add_follow_up", { person_id: shortId(raj), description: "call him back today" }),
+        toolCall("whats_due", {}),
+        say("Memo tonight."),
+      ],
+      afternoon,
+    );
+    await text(deps, "Called Raj, I'll send him the memo tonight and call him back today");
+
+    expect(await stored()).toEqual({ promises: { "send the memo tonight": "2026-09-24T16:00:00.000Z" }, reminders: { "call him back today": "2026-09-24T16:00:00.000Z" } });
+    const due = toolResults(model.requests[3]).at(-1)!;
+    expect(due).toMatch(/- \[[0-9a-f]{8}\] send the memo tonight → Raj Mehta \(due 2026-09-24\)/);
+    expect(due).toMatch(/- \[[0-9a-f]{8}\] call him back today → Raj Mehta \(2026-09-24\)/);
+    expect(due).not.toContain("overdue");
+    // The next morning both are.
+    const nextMorning = await getDashboard(undefined, new Date("2026-09-25T12:00:00Z"));
+    expect([nextMorning.followUps[0].overdue, nextMorning.reminders[0].overdue]).toEqual([true, true]);
   });
 });

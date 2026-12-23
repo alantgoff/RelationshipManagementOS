@@ -89,6 +89,47 @@ test.describe("learned signals", () => {
     await expect(due).toHaveValue("");
     await expect(hint).toHaveCount(0);
   });
+
+  test("a promise's words are read from the day of the conversation, not the day it is logged", async ({ page }) => {
+    await createPerson(page, uniq("Bea Backdated"));
+    await page.getByRole("button", { name: "Log interaction" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "+ Add follow-up" }).click();
+    await dialog.getByRole("button", { name: "+ Add follow-up" }).click();
+    const read = { words: dialog.getByLabel("Follow-up 1", { exact: true }), due: dialog.getByLabel("Follow-up 1 due date") };
+    const own = { words: dialog.getByLabel("Follow-up 2", { exact: true }), due: dialog.getByLabel("Follow-up 2 due date") };
+
+    // A day on the browser's own calendar, counted from today.
+    const day = (offset: number) =>
+      page.evaluate((n) => {
+        const d = new Date();
+        d.setDate(d.getDate() + n);
+        const pad = (x: number) => String(x).padStart(2, "0");
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      }, offset);
+
+    await read.words.fill("Send the deck tomorrow");
+    await expect(read.due).toHaveValue(await day(1));
+    await own.words.fill("Send the memo tomorrow");
+    await own.due.fill(await day(5));
+
+    // The coffee was twelve days ago: "tomorrow" was the day after it, and has passed.
+    await dialog.getByLabel("Date", { exact: true }).fill(await day(-12));
+    await expect(read.due).toHaveValue(await day(-11));
+    await expect(dialog.getByTestId("due-hint")).toHaveText(/\(from 'tomorrow'\)$/);
+    // A date the owner set is theirs, whatever day the conversation was.
+    await expect(own.due).toHaveValue(await day(5));
+
+    // Words typed afterwards are read from that day too.
+    await read.words.fill("Send the deck in 3 days");
+    await expect(read.due).toHaveValue(await day(-9));
+
+    await dialog.getByLabel("Summary").fill("Coffee");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toBeHidden();
+    // Saved as it was read: already overdue, which is true.
+    await expect(page.getByTestId("next-step").getByTestId("next-step-why")).toHaveText("You promised this; it was due 9 days ago.");
+  });
 });
 
 test.describe("first-day fold", () => {

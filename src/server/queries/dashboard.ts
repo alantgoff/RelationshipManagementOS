@@ -1,8 +1,9 @@
 import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { followUps, interactions, people, reminders } from "@/db/schema";
+import { followUps, interactions, people, reminders, userSettings } from "@/db/schema";
 import type { Role } from "@/domain/enums";
 import { compareForDashboard, isDashboardHealth } from "@/domain/health";
+import { localDate, safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
 import { listPeople, type PersonRow } from "./people";
 
@@ -32,6 +33,8 @@ export interface Dashboard {
   followUps: DashboardFollowUp[];
   reminders: DashboardReminder[];
   totals: { people: number; withCadence: number };
+  /** The owner's timezone: `overdue` is decided by its calendar days, and `relativeDue` takes it to count them the same way. */
+  timeZone: string;
 }
 
 const WEEK_MS = 7 * 86_400_000;
@@ -44,7 +47,7 @@ export async function getDashboard(roleFilter?: Role, now = new Date()): Promise
   const all = await listPeople({ role: roleFilter, sort: "name" }, now);
   const attention = all.filter((p) => isDashboardHealth(p.health)).sort(compareForDashboard);
 
-  const [fuRows, remRows] = await Promise.all([
+  const [fuRows, remRows, [settings]] = await Promise.all([
     db
       .select({
         id: followUps.id,
@@ -89,14 +92,22 @@ export async function getDashboard(roleFilter?: Role, now = new Date()): Promise
         ),
       )
       .orderBy(asc(reminders.dueAt)),
+    db.select({ timezone: userSettings.timezone }).from(userSettings).where(eq(userSettings.userId, userId)),
   ]);
+
+  // Overdue counts calendar days where the owner is, as the next-step model does: a promise for today
+  // is stored at noon, and is not late until the day has ended (spec 0005).
+  const timeZone = safeTimeZone(settings?.timezone);
+  const today = localDate(now, timeZone);
+  const overdue = (dueAt: Date) => localDate(dueAt, timeZone) < today;
 
   return {
     attention,
     all,
-    followUps: fuRows.map((f) => ({ ...f, overdue: f.dueAt != null && f.dueAt < now })),
-    reminders: remRows.map((r) => ({ id: r.id, reason: r.reason, dueAt: r.dueAt, personId: r.personId, personName: r.personName, overdue: r.dueAt < now })),
+    followUps: fuRows.map((f) => ({ ...f, overdue: f.dueAt != null && overdue(f.dueAt) })),
+    reminders: remRows.map((r) => ({ id: r.id, reason: r.reason, dueAt: r.dueAt, personId: r.personId, personName: r.personName, overdue: overdue(r.dueAt) })),
     totals: { people: all.length, withCadence: all.filter((p) => p.cadenceDays != null).length },
+    timeZone,
   };
 }
 

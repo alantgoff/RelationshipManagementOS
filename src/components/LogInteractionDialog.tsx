@@ -73,19 +73,26 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
   /**
    * A promise's words, and the day read out of them ("by Friday") while the
    * owner hasn't set a date of their own (spec 0005). The date follows the
-   * words as they change, and goes when they stop naming a day.
+   * words as they change, and goes when they stop naming a day. "Friday" is
+   * the Friday after the conversation, so the words are read from the dialog's
+   * date, not from today: a promise logged late can come out already overdue.
    */
+  function readFollowUp(row: FollowUpRow, description: string, saidOn: string): FollowUpRow {
+    if (row.dateEdited) return { ...row, description };
+    const from = saidOn || localToday();
+    const found = suggestDueDate(description, from);
+    return { ...row, description, dueAt: found?.date ?? "", hint: found ? dueDateHint(found, from) : null };
+  }
+
   function describeFollowUp(i: number, description: string) {
-    const today = localToday();
     // Decided on the row as it is when the update runs, so a row removed in the same moment can't hand its date to the next one.
-    setFollowUps((rows) =>
-      rows.map((row, j) => {
-        if (j !== i) return row;
-        if (row.dateEdited) return { ...row, description };
-        const found = suggestDueDate(description, today);
-        return { ...row, description, dueAt: found?.date ?? "", hint: found ? dueDateHint(found) : null };
-      }),
-    );
+    setFollowUps((rows) => rows.map((row, j) => (j === i ? readFollowUp(row, description, date) : row)));
+  }
+
+  /** The conversation's day changed: every date still read from its words is read again from the new day. */
+  function changeDate(saidOn: string) {
+    setDate(saidOn);
+    setFollowUps((rows) => rows.map((row) => readFollowUp(row, row.description, saidOn)));
   }
 
   function open() {
@@ -141,7 +148,7 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
             </div>
             <div>
               <label className="label" htmlFor={ids.date}>Date</label>
-              <input id={ids.date} className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+              <input id={ids.date} className="input" type="date" value={date} onChange={(e) => changeDate(e.target.value)} required />
             </div>
           </div>
           <div>

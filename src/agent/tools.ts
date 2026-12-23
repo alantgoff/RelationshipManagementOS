@@ -1,7 +1,7 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { agentActions, followUps, memoryFacts, pendingActions, people, reminders } from "@/db/schema";
-import { suggestDueDate } from "@/domain/due-dates";
+import { dayLabel, suggestDueDate } from "@/domain/due-dates";
 import { HEALTH_LABELS, LP_STAGE_LABELS } from "@/domain/enums";
 import { encrypt } from "@/lib/crypto";
 import { addDays, localDate, zonedTimeToUtc } from "@/lib/time";
@@ -123,9 +123,6 @@ async function updatePersonTool(a: Args<"update_person">, ctx: ToolContext): Pro
   };
 }
 
-/** "Fri, Dec 25": a date read from a promise's words is told back with its weekday, so a wrong reading is easy to spot. */
-const dayLabel = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-
 async function logInteractionTool(a: Args<"log_interaction">, ctx: ToolContext): Promise<ToolOutcome> {
   const personId = await resolvePerson(a.person_id, ctx);
   const today = localDate(ctx.now, ctx.tz);
@@ -137,8 +134,9 @@ async function logInteractionTool(a: Args<"log_interaction">, ctx: ToolContext):
   const introducedPersonId = a.introduced_person_id ? await resolvePerson(a.introduced_person_id, ctx) : null;
   for (const f of a.follow_ups ?? []) if (f.due_on) requireNotPast(f.due_on, ctx, "Follow-up due date");
   // A promise given no date gets the one its own words name ("send the memo Friday"); a date that was given always wins (spec 0005 §4).
+  // The words are read from the day of the conversation: "Friday" said last week is last week's, and may already have passed.
   const promises = (a.follow_ups ?? []).map((f) => {
-    const readOn = f.due_on ? undefined : suggestDueDate(f.description, today)?.date;
+    const readOn = f.due_on ? undefined : suggestDueDate(f.description, a.occurred_on ?? today)?.date;
     return { description: f.description, dueOn: f.due_on ?? readOn, readOn };
   });
   const occurredAt = a.occurred_on && a.occurred_on !== today ? noonOn(a.occurred_on, ctx) : ctx.now;
@@ -154,12 +152,15 @@ async function logInteractionTool(a: Args<"log_interaction">, ctx: ToolContext):
   const p = await getPerson(personId, ctx.now);
   const fus = a.follow_ups?.length ? ` with ${a.follow_ups.length} follow-up${a.follow_ups.length > 1 ? "s" : ""}` : "";
   // Say which dates were read rather than given, so the model can tell the owner and a wrong reading gets corrected.
-  const readDates = promises.flatMap((f) => (f.readOn ? [`"${f.description}" on ${dayLabel(f.readOn)}`] : []));
+  const readDates = promises.flatMap((f) => (f.readOn ? [`"${f.description}" on ${dayLabel(f.readOn, a.occurred_on ?? today)}`] : []));
   const dated = readDates.length ? ` Due dates read from your words: ${readDates.join("; ")}.` : "";
+  // The audit copy keeps the call as the model made it, so the dates that were read and stored go in the summary, with their year.
+  const readOn = promises.flatMap((f) => (f.readOn ? [f.readOn] : []));
+  const audited = readOn.length ? ` (due ${readOn.join(", ")}, read from the words)` : "";
   return {
     ok: true,
     text: `Logged ${a.type} with ${p?.fullName ?? "them"} on ${a.occurred_on ?? today}${fus}. Health is now ${p ? HEALTH_LABELS[p.health].toLowerCase() : "updated"}.${dated}`,
-    summary: `Logged ${a.type} with ${p?.fullName ?? "someone"}: ${a.summary}${fus}`,
+    summary: `Logged ${a.type} with ${p?.fullName ?? "someone"}: ${a.summary}${fus}${audited}`,
     undo: { kind: "delete_interaction", id },
   };
 }

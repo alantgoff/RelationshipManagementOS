@@ -108,6 +108,10 @@ test.describe("a company page", () => {
     await page.getByLabel("Name").fill(company);
     await page.getByLabel("Round").selectOption("seed");
     await page.getByLabel("Sector").fill("Consumer");
+    // An amount is written the way an investor says it; one that cannot be read is asked for again, and nothing is saved.
+    await page.getByLabel("Raising (US dollars)").fill("a few million");
+    await page.getByRole("button", { name: "Create company" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Write what they are raising like 3M, 750k or 2,500,000." })).toBeVisible();
     await page.getByLabel("Raising (US dollars)").fill("3.5m");
     await expect(page.getByRole("checkbox", { name: /Add it to your deal flow/ })).toBeChecked();
     await page.getByRole("button", { name: "Create company" }).click();

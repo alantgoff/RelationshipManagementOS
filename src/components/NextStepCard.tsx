@@ -1,7 +1,8 @@
 import Link from "next/link";
-import type { LpStage } from "@/domain/enums";
+import type { DealStage, LpStage } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
+import { AdvanceDealButton, DealMoves } from "./DealControls";
 import { LogInteractionDialog } from "./LogInteractionDialog";
 import { AdvanceLpButton, FollowUpDoneButton, ReminderControls, UseCadenceButton } from "./QuickControls";
 
@@ -11,6 +12,18 @@ const URGENCY_STYLE: Record<NextStep["urgency"], string> = {
   later: "bg-background text-muted",
 };
 const URGENCY_LABEL: Record<NextStep["urgency"], string> = { now: "Now", soon: "Soon", later: "Later" };
+
+/** "Now" or "Soon" ahead of a step's title; a step that can wait carries no chip. */
+export function UrgencyChip({ urgency }: { urgency: NextStep["urgency"] }) {
+  if (urgency === "later") return null;
+  return <span className={`mr-2 rounded px-1.5 py-0.5 text-xs ${URGENCY_STYLE[urgency]}`}>{URGENCY_LABEL[urgency]}</span>;
+}
+
+/** A deal as the page loaded it: "Move Acme to Met" moves it only from this stage, so a stale tap changes nothing. */
+export interface LoadedDeal {
+  companyId: string;
+  stage: DealStage;
+}
 
 interface Props {
   personId: string;
@@ -30,6 +43,8 @@ interface Props {
    * changes nothing; without it the button is not offered.
    */
   currentCadence?: number | null;
+  /** The deal at the person's company as this page loaded it; without it "Move <company> to <stage>" is not offered. */
+  deal?: LoadedDeal | null;
 }
 
 /**
@@ -38,37 +53,39 @@ interface Props {
  * 0003): a promise or reminder step shows without its control below its level.
  * A schedule the log suggests (spec 0005) is one tap wherever its step shows.
  */
-export function NextStepCard({ personId, personName, steps, features, people, currentStage, currentCadence }: Props) {
+export function NextStepCard({ personId, personName, steps, features, people, currentStage, currentCadence, deal }: Props) {
   const [next, ...rest] = steps;
   if (!next) return null;
   const more = rest.filter((s) => s.kind !== "all_good").slice(0, 2);
   return (
-    <section className="card grid gap-3" aria-labelledby="next-step" data-testid="next-step">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="grid gap-1 min-w-0">
-          <h2 id="next-step" className="text-xs font-medium uppercase tracking-wide text-muted">Next step</h2>
-          <p className="font-medium" data-testid="next-step-title">
-            {next.urgency !== "later" && <span className={`mr-2 rounded px-1.5 py-0.5 text-xs ${URGENCY_STYLE[next.urgency]}`}>{URGENCY_LABEL[next.urgency]}</span>}
-            {next.title}
-          </p>
-          <p className="text-sm text-muted" data-testid="next-step-why">{next.why}</p>
+    <DealMoves>
+      <section className="card grid gap-3" aria-labelledby="next-step" data-testid="next-step">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="grid gap-1 min-w-0">
+            <h2 id="next-step" className="text-xs font-medium uppercase tracking-wide text-muted">Next step</h2>
+            <p className="font-medium" data-testid="next-step-title">
+              <UrgencyChip urgency={next.urgency} />
+              {next.title}
+            </p>
+            <p className="text-sm text-muted" data-testid="next-step-why">{next.why}</p>
+          </div>
+          <StepAction step={next} personId={personId} personName={personName} features={features} people={people} currentStage={currentStage} currentCadence={currentCadence} deal={deal} />
         </div>
-        <StepAction step={next} personId={personId} personName={personName} features={features} people={people} currentStage={currentStage} currentCadence={currentCadence} />
-      </div>
-      {more.length > 0 && (
-        <ul className="grid gap-1 border-t border-border pt-2 text-sm" aria-label="Also">
-          {more.map((s) => (
-            <li key={`${s.kind}-${s.followUpId ?? s.reminderId ?? s.title}`} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>
-                <span className="text-muted">Also: </span>
-                {s.title} <span className="text-xs text-muted">· {s.why}</span>
-              </span>
-              {cadenceOffer(s, personId, currentCadence)}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+        {more.length > 0 && (
+          <ul className="grid gap-1 border-t border-border pt-2 text-sm" aria-label="Also">
+            {more.map((s) => (
+              <li key={`${s.kind}-${s.followUpId ?? s.reminderId ?? s.title}`} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>
+                  <span className="text-muted">Also: </span>
+                  {s.title} <span className="text-xs text-muted">· {s.why}</span>
+                </span>
+                {cadenceOffer(s, personId, currentCadence) ?? dealMoveOffer(s, features, deal)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </DealMoves>
   );
 }
 
@@ -85,7 +102,17 @@ function cadenceOffer(step: NextStep, personId: string, currentCadence: number |
   );
 }
 
-function StepAction({ step, personId, personName, features, people, currentStage, currentCadence }: { step: NextStep } & Omit<Props, "steps">) {
+/**
+ * "Move Acme to Met" for a step that proposes it (spec 0007), from the stage
+ * the page loaded; null when the step proposes no move, the deal-flow tools are
+ * locked, or the page did not load that company's deal.
+ */
+export function dealMoveOffer(step: NextStep, features: Pick<FeatureFlags, "dealFlow">, deal: LoadedDeal | null | undefined) {
+  if (!features.dealFlow || !step.dealStageTo || !step.company || !deal || deal.companyId !== step.companyId) return null;
+  return <AdvanceDealButton companyId={deal.companyId} company={step.company} from={deal.stage} to={step.dealStageTo} named />;
+}
+
+function StepAction({ step, personId, personName, features, people, currentStage, currentCadence, deal }: { step: NextStep } & Omit<Props, "steps">) {
   const logTestId = `next-step-log-${personId}`;
   switch (step.kind) {
     case "keep_promise":
@@ -105,11 +132,15 @@ function StepAction({ step, personId, personName, features, people, currentStage
           {step.nextStage && currentStage && <AdvanceLpButton personId={personId} from={currentStage} to={step.nextStage} />}
         </span>
       );
+    case "deal":
+      // A move the log has already earned is one tap; every other deal step is done by talking to them.
+      return dealMoveOffer(step, features, deal) ?? <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Done? Log it" className="btn" testId={logTestId} />;
     case "reach_out":
     case "slipping":
     case "first_contact":
     case "meet_intro":
     case "close_intro_loop":
+    case "source_loop":
       return <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Done? Log it" className="btn" testId={logTestId} />;
     default:
       return null;

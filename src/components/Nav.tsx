@@ -2,11 +2,13 @@ import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
 import type { FeatureFlags } from "@/domain/progression";
 
-/** Navigation grows with the guided ramp: Import and Settings appear once unlocked (spec 0003). */
+/** Navigation grows with the guided ramp: Deals, Companies, Import and Settings appear once unlocked (specs 0003, 0007). */
 export function Nav({ clerkEnabled, features, settingsAlways = false }: { clerkEnabled: boolean; features: FeatureFlags | null; settingsAlways?: boolean }) {
   const links = [
     { href: "/", label: "This week" },
+    ...(features?.dealFlow ? [{ href: "/deals", label: "Deals" }] : []),
     { href: "/people", label: "People" },
+    ...(features?.dealFlow ? [{ href: "/companies", label: "Companies" }] : []),
     ...(features?.import ? [{ href: "/import", label: "Import" }] : []),
     // With a phone connected, Settings stays reachable at any level, so Pause and Disconnect do too.
     ...(features?.settings || features?.agent || settingsAlways ? [{ href: "/settings", label: "Settings" }] : []),

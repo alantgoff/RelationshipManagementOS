@@ -98,7 +98,12 @@ function PeopleTable({ rows, f }: { rows: Row[]; f: FeatureFlags }) {
             <tr key={p.id} data-testid="person-row" className={p.archivedAt ? "opacity-60" : ""}>
               <td className="px-4 py-2">
                 <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
-                {p.company && <span className="text-muted"> · {p.company}</span>}
+                {p.company && (
+                  <span className="text-muted">
+                    {" · "}
+                    {p.companyId ? <Link href={`/companies/${p.companyId}`} className="hover:underline">{p.company}</Link> : p.company}
+                  </span>
+                )}
                 {f.dealSources && p.dealSourceQuality && <span className="ml-2 rounded bg-background px-1.5 text-xs text-muted">deals: {p.dealSourceQuality}</span>}
               </td>
               <td className="px-4 py-2"><HealthBadge health={p.health} /></td>

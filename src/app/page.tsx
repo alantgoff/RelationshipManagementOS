@@ -1,6 +1,8 @@
 import Link from "next/link";
+import { DealMoves } from "@/components/DealControls";
 import { HealthBadge } from "@/components/HealthBadge";
 import { LogInteractionDialog } from "@/components/LogInteractionDialog";
+import { dealMoveOffer, type LoadedDeal } from "@/components/NextStepCard";
 import { ProgressCard } from "@/components/ProgressCard";
 import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
@@ -8,6 +10,7 @@ import { ROLES, ROLE_LABELS, ROLE_ORDER, type Role } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
 import { daysAgo, relativeDue } from "@/lib/format";
+import { listCompanies } from "@/server/queries/companies";
 import { getDashboard } from "@/server/queries/dashboard";
 import { thisWeek } from "@/server/queries/next-steps";
 import type { PersonRow } from "@/server/queries/people";
@@ -25,6 +28,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   // Who needs you, ranked by the next-step model (spec 0004); the agent lists the same rows.
   // The list is sized to the owner's week and the rest can wait (spec 0005); a role filter shows everyone.
   const { rows, steps, later, laterLabel, note } = await thisWeek(d, f, new Date(), { fold: !roleFilter });
+  // "Move Acme to Met" moves a deal only from the stage it is at as this page loads, so a row that offers it needs that stage.
+  const offersMove = f.dealFlow && [...rows, ...later].some((p) => steps.get(p.id)?.[0]?.dealStageTo);
+  const dealStages = new Map(offersMove ? (await listCompanies()).map((c) => [c.id, c.dealStage]) : []);
+  const row = (p: PersonRow) => {
+    const step = steps.get(p.id)?.[0];
+    const stage = step?.companyId ? dealStages.get(step.companyId) : null;
+    return <AttentionRow key={p.id} person={p} step={step} features={f} deal={step?.companyId && stage ? { companyId: step.companyId, stage } : null} />;
+  };
   // Controls follow the level; data always shows (spec 0003): promises the agent saved appear before the tools unlock.
   const showFollowUps = f.followUps || d.followUps.length > 0;
   const showReminders = f.reminders || d.reminders.length > 0;
@@ -66,26 +77,28 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         </nav>
       )}
 
-      <section className="card p-0 overflow-hidden" aria-labelledby="attention">
-        <h2 id="attention" className="px-4 py-3 text-sm font-semibold border-b border-border">Reach out</h2>
-        {rows.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted">Everyone with a cadence is warm. Nice.</p>
-        ) : (
-          <ul className="divide-y divide-border" data-testid="attention-list">
-            {rows.map((p) => <AttentionRow key={p.id} person={p} step={steps.get(p.id)?.[0]} features={f} />)}
-          </ul>
-        )}
-        {later.length > 0 && (
-          <details className="border-t border-border" data-testid="can-wait">
-            <summary className="cursor-pointer px-4 py-3 text-sm text-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
-              {laterLabel}
-            </summary>
-            <ul className="divide-y divide-border border-t border-border">
-              {later.map((p) => <AttentionRow key={p.id} person={p} step={steps.get(p.id)?.[0]} features={f} />)}
+      <DealMoves>
+        <section className="card p-0 overflow-hidden" aria-labelledby="attention">
+          <h2 id="attention" className="px-4 py-3 text-sm font-semibold border-b border-border">Reach out</h2>
+          {rows.length === 0 ? (
+            <p className="px-4 py-6 text-sm text-muted">Everyone with a cadence is warm. Nice.</p>
+          ) : (
+            <ul className="divide-y divide-border" data-testid="attention-list">
+              {rows.map(row)}
             </ul>
-          </details>
-        )}
-      </section>
+          )}
+          {later.length > 0 && (
+            <details className="border-t border-border" data-testid="can-wait">
+              <summary className="cursor-pointer px-4 py-3 text-sm text-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
+                {laterLabel}
+              </summary>
+              <ul className="divide-y divide-border border-t border-border">
+                {later.map(row)}
+              </ul>
+            </details>
+          )}
+        </section>
+      </DealMoves>
 
       {(showFollowUps || showReminders) && (
       <div className={`grid gap-6 ${showFollowUps && showReminders ? "md:grid-cols-2" : ""}`}>
@@ -137,13 +150,22 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   );
 }
 
+interface AttentionRowProps {
+  person: PersonRow;
+  step: NextStep | undefined;
+  features: FeatureFlags;
+  /** The deal the step is about, at the stage this page loaded; null when it is about none. */
+  deal: LoadedDeal | null;
+}
+
 /** Someone who needs the owner: the same row, with its Log button, in the list and among those who can wait. */
-function AttentionRow({ person: p, step, features: f }: { person: PersonRow; step: NextStep | undefined; features: FeatureFlags }) {
+function AttentionRow({ person: p, step, features: f, deal }: AttentionRowProps) {
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-3" data-testid="attention-row">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
+          <StepCompany step={step} />
           <HealthBadge health={p.health} />
           <span className="text-xs text-muted">
             {daysAgo(p.lastInteractionAt)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : ""}
@@ -157,8 +179,25 @@ function AttentionRow({ person: p, step, features: f }: { person: PersonRow; ste
           {p.lastSummary && <span className="truncate">Last: {p.lastSummary}</span>}
         </div>
       </div>
-      <LogInteractionDialog personId={p.id} personName={p.fullName} features={f} label="Log" className="btn btn-primary" />
+      <div className="flex flex-wrap items-center gap-2">
+        {step && dealMoveOffer(step, f, deal)}
+        <LogInteractionDialog personId={p.id} personName={p.fullName} features={f} label="Log" className="btn btn-primary" />
+      </div>
     </li>
+  );
+}
+
+/**
+ * The company a row's step is about (spec 0007), beside the person: where a
+ * founder works, or the deal someone sent. Nothing for a step about no company.
+ */
+function StepCompany({ step }: { step: NextStep | undefined }) {
+  if (!step?.companyId || !step.company) return null;
+  return (
+    <span className="text-sm text-muted" data-testid="row-company">
+      {step.kind === "source_loop" ? "sent you " : "at "}
+      <Link href={`/companies/${step.companyId}`} className="text-foreground hover:underline">{step.company}</Link>
+    </span>
   );
 }
 

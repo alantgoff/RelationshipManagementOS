@@ -9,7 +9,8 @@ import { setFollowUpDone } from "@/server/actions/interactions";
 import { advanceLpStage, archivePerson, restorePerson, setDealSourceQuality, setLpStage } from "@/server/actions/people";
 import { completeReminder, createReminder, snoozeReminder } from "@/server/actions/reminders";
 
-function useAction() {
+/** Run a server action, then refresh the page it changed. */
+export function useAction() {
   const router = useRouter();
   const [pending, start] = useTransition();
   const run = (fn: () => Promise<unknown>) =>

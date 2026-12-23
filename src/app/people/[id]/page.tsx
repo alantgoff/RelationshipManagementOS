@@ -5,7 +5,7 @@ import { LogInteractionDialog } from "@/components/LogInteractionDialog";
 import { NextStepCard } from "@/components/NextStepCard";
 import { ArchiveButton, DealQualitySelect, FollowUpCheckbox, LpStageSelect, ReminderControls, ReminderForm } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
-import { INTERACTION_TYPE_LABELS, LP_STAGE_LABELS } from "@/domain/enums";
+import { DEAL_STAGE_LABELS, INTERACTION_TYPE_LABELS, LP_STAGE_LABELS } from "@/domain/enums";
 import { daysAgo, formatDate, relativeDue } from "@/lib/format";
 import { listPeopleForPicker } from "@/server/queries/people";
 import { getPerson } from "@/server/queries/person";
@@ -28,6 +28,13 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
   const showReminders = f.reminders || openReminders.length > 0;
   const showIntros = f.intros || p.introsGiven > 0 || p.introsReceived > 0;
   const hasContact = Boolean(p.email || p.phone || p.howWeMet);
+  // The company is a record of its own (spec 0007): its name links there at every level, and says where its deal stands.
+  const company = p.companyRef;
+  const where = [
+    p.title,
+    company ? <Link key="company" href={`/companies/${company.id}`} className="text-foreground hover:underline" data-testid="person-company">{company.name}</Link> : p.company,
+    p.location,
+  ].filter(Boolean);
 
   return (
     <div className="grid gap-6">
@@ -35,7 +42,10 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-xl font-semibold">{p.fullName}{p.preferredName && <span className="text-muted font-normal"> “{p.preferredName}”</span>}</h1>
-            <p className="text-sm text-muted">{[p.title, p.company, p.location].filter(Boolean).join(" · ")}</p>
+            <p className="text-sm text-muted">
+              {where.map((part, i) => <span key={i}>{i > 0 && " · "}{part}</span>)}
+              {company?.dealStage && <span className="ml-2 rounded border border-border px-1.5 py-0.5 text-xs" data-testid="person-deal-stage">Deal: {DEAL_STAGE_LABELS[company.dealStage]}</span>}
+            </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <HealthBadge health={p.health} />
               <span className="text-xs text-muted">last contact {daysAgo(p.lastInteractionAt)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : " · no cadence"}</span>
@@ -67,7 +77,16 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
         {p.notes && <p className="whitespace-pre-wrap text-sm border-t border-border pt-3">{p.notes}</p>}
       </header>
 
-      <NextStepCard personId={p.id} personName={p.fullName} steps={steps} features={f} people={picker} currentStage={p.lpStage} currentCadence={p.cadenceDays} />
+      <NextStepCard
+        personId={p.id}
+        personName={p.fullName}
+        steps={steps}
+        features={f}
+        people={picker}
+        currentStage={p.lpStage}
+        currentCadence={p.cadenceDays}
+        deal={company?.dealStage ? { companyId: company.id, stage: company.dealStage } : null}
+      />
 
       <div className="grid gap-6 md:grid-cols-[2fr_1fr]">
         <section aria-labelledby="timeline" className="grid content-start gap-3">

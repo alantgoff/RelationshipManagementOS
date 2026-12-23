@@ -102,7 +102,8 @@ describe("VC-3: a deal's step belongs to the company's lead contact, and to nobo
 
   const DECIDE = "Decide on Halcyon: a next meeting, or a clear pass";
   it.each<[DealStage, number, Pick<NextStep, "title" | "why" | "urgency" | "score"> | null]>([
-    ["new", 6, { title: "Reach out to Halcyon", why: "New in your deal flow 6 days ago; nothing logged yet.", urgency: "soon", score: 58 }],
+    // Nothing is logged with the founder, so this is also their first contact: one step, at the first contact's rank (60).
+    ["new", 6, { title: "Reach out to Halcyon", why: "New in your deal flow 6 days ago; nothing logged yet.", urgency: "soon", score: 60 }],
     ["new", 7, { title: "Reach out to Halcyon", why: "New in your deal flow 7 days ago; nothing logged yet.", urgency: "now", score: 66 }],
     ["met", 6, { title: "Send Halcyon a follow-up and decide the next step", why: "First conversation 6 days ago.", urgency: "later", score: 30 }],
     ["met", 7, { title: DECIDE, why: "It's been 7 days since you met.", urgency: "soon", score: 68 }],
@@ -210,7 +211,9 @@ describe("closing the loop with whoever sent a deal", () => {
     expect(await companyRow(companyId)).toMatchObject({ kind: "startup", sourcePersonId: paul.id, dealStage: "new" });
     const introduced = await week();
     expect(names(introduced.rows)).toEqual(["Priya Shah"]);
-    expect(ofKind(introduced.steps.get(priya.id), "deal")).toMatchObject([{ title: "Take Paul's intro to Halcyon", why: "Paul sent you Halcyon 2 days ago.", urgency: "now", score: 84 }]);
+    expect(ofKind(introduced.steps.get(priya.id), "deal")).toMatchObject([{ title: "Take Paul's intro to Halcyon", why: "Paul sent you Halcyon 2 days ago.", urgency: "now", score: 91 }]);
+    // Answering the intro and taking the deal are one act: it shows once, in the deal's words, at the intro's rank.
+    expect(introduced.steps.get(priya.id)?.map((s) => s.kind)).toEqual(["deal"]);
     expect(ofKind(introduced.steps.get(paul.id), "source_loop")).toEqual([]);
 
     // The first meeting: the log has outrun the stage, and one tap puts it right.

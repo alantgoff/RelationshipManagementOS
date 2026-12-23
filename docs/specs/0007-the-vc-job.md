@@ -160,6 +160,20 @@ These rank and stand in for a generic reach-out exactly as today's
 `close_intro_loop` does. New kinds: `deal` and `source_loop`; This week's
 membership rule (now, or 60 and over) is unchanged.
 
+**One act, one step.** A deal's step is its company's wording of the first
+contact with its lead, and at `new` of the intro to answer, so those do not
+show beside it: "first contact" is dropped whenever a deal step is proposed,
+and at `new` a pending "Follow up on {Source}'s intro" is dropped too. At `new`
+the deal step takes the higher score and urgency of what it replaces (a fresh
+intro outranks the table's 84; an unsourced new company ranks as a first
+contact, 60); later in a deal the table's own values stand. An LP's intro at
+`identified` keeps its own step, because that step moves their stage.
+
+**Waiting on me** on the Deals page uses the lead contact's top step from this
+one model, so the page, This week and the assistant always agree: a promise
+owed to that founder can be what is waiting. A line names the company first
+unless the step's own words already do.
+
 ## 4. Pages
 
 - **Deals** (`/deals`): the pipeline as sections in stage order, open stages

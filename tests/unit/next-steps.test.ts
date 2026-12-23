@@ -322,9 +322,45 @@ describe("next-step decision model (spec 0004)", () => {
       expect(kinds({ ...tracked, deal: deal({ stage: "tracking", revisitOn: "2026-09-30" }) })).toEqual(["deal", "reach_out"]);
     });
 
-    it("someone not yet spoken to gets the deal's step beside their first contact", () => {
-      const fresh = contact({ health: "never", lastContactAt: null, roles: ["founder"], deal: deal({ stage: "new", stageSince: daysAgo(1), sourceName: "Paul", lastContactAt: null, lastMeetingAt: null }) });
-      expect(steps(fresh).map((x) => [x.kind, x.title, x.score])).toEqual([["deal", "Take Paul's intro to Halcyon", 84], ["first_contact", "Learn what they're building", 60]]);
+    it("a new deal's step is the first contact with its founder: one step, in the deal's words", () => {
+      const never: Partial<ContactSnapshot> = { health: "never", lastContactAt: null, roles: ["founder"] };
+      const quiet = { lastContactAt: null, lastMeetingAt: null };
+      const sent = contact({ ...never, deal: deal({ stage: "new", stageSince: daysAgo(1), sourceName: "Paul", ...quiet }) });
+      expect(steps(sent).map((x) => [x.kind, x.title, x.score])).toEqual([["deal", "Take Paul's intro to Halcyon", 84]]);
+      // With nobody vouching, it keeps the rank a first contact has (60), not the table's 58.
+      const cold = contact({ ...never, deal: deal({ stage: "new", stageSince: daysAgo(1), ...quiet }) });
+      expect(steps(cold).map((x) => [x.kind, x.title, x.urgency, x.score])).toEqual([["deal", "Reach out to Halcyon", "soon", 60]]);
+    });
+
+    it("answering the intro and taking the deal are one act, shown at the intro's rank", () => {
+      const introduced = contact({
+        health: "never",
+        lastContactAt: null,
+        roles: ["founder"],
+        introducedBy: { name: "Paul", at: daysAgo(2) },
+        deal: deal({ stage: "new", stageSince: daysAgo(2), sourceName: "Paul", lastContactAt: null, lastMeetingAt: null }),
+      });
+      expect(steps(introduced).map((x) => [x.kind, x.title, x.urgency, x.score])).toEqual([["deal", "Take Paul's intro to Halcyon", "now", 91]]);
+      // Without the deal-flow tools the intro's own step is all there is.
+      expect(kinds(introduced, featuresAt(2, false))).toEqual(["meet_intro"]);
+    });
+
+    it("later in a deal, a founder not yet logged gets the deal's step and no first contact", () => {
+      // The calls so far were with a colleague: the table's own urgency stands.
+      const lead = contact({ health: "never", lastContactAt: null, roles: ["founder"], deal: deal({ stage: "met", stageSince: daysAgo(3), lastContactAt: daysAgo(3), lastMeetingAt: daysAgo(3) }) });
+      expect(steps(lead).map((x) => [x.kind, x.urgency, x.score])).toEqual([["deal", "later", 30]]);
+    });
+
+    it("an LP's intro keeps its own step beside a deal's: it moves their stage", () => {
+      const both = contact({
+        health: "never",
+        lastContactAt: null,
+        roles: ["founder", "prospective_lp"],
+        lpStage: "identified",
+        introducedBy: { name: "Helen", at: daysAgo(4) },
+        deal: deal({ stage: "new", stageSince: daysAgo(4), sourceName: "Helen", lastContactAt: null, lastMeetingAt: null }),
+      });
+      expect(kinds(both)).toEqual(["meet_intro", "deal"]);
     });
 
     it("word back to whoever sent a deal stands in for a generic reach-out, and leads a cold source as a thank-you does", () => {

@@ -111,10 +111,10 @@ describe("a person's dossier (spec 0007 section 6)", () => {
     const wes = await person("Wes West", "Northstar Ventures", ["co_investor"]);
     const grace = await person("Grace Okafor", "Okafor Endowment", ["prospective_lp"]);
 
-    expect((await dossier(priya.id)).slice(0, 4)).toEqual([
+    // The deal speaks for the company: no separate "first contact" beside it.
+    expect((await dossier(priya.id)).slice(0, 3)).toEqual([
       `Priya Shah [${shortId(priya.id)}] · Founder · CEO at Halcyon · never contacted, every 45d`,
       "Next step: Close Halcyon: where is the term sheet? (Term sheet out for 4 days.)",
-      "Also: Learn what they're building (Nothing logged with Priya yet.)",
       "Company: Halcyon · Startup · deal stage Term sheet",
     ]);
     // A colleague who does not lead the deal is told the same about the company, and is not asked to close it.

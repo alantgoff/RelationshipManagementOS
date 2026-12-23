@@ -360,6 +360,7 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
 
   // Deals (spec 0007): what the deal asks of its lead contact, and what is owed to whoever sent one.
   const deal = dealSteps(c, now, tz, f);
+  if (deal[0]) standInForFirstTouch(steps, deal[0], c.deal?.stage === "new");
   steps.push(...deal, ...sourceLoopSteps(c, now, tz, f));
 
   // What the log has taught stays out of the way of a raise step or a pending intro, as a reach-out does;
@@ -409,6 +410,26 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
   }
 
   return rank(steps);
+}
+
+/**
+ * A deal's step is its company's wording of a first contact, and at New of the
+ * intro to answer ("Take Paul's intro to Halcyon"): one act, so it is shown
+ * once, in the deal's words. At New the deal step keeps the rank the step it
+ * replaces had; later in the deal the table's own urgency stands. An LP's
+ * intro keeps its own step: it moves their stage.
+ */
+function standInForFirstTouch(steps: NextStep[], deal: NextStep, isNew: boolean): void {
+  const same = (s: NextStep) => s.kind === "first_contact" || (isNew && s.kind === "meet_intro" && s.nextStage == null);
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i];
+    if (!same(s)) continue;
+    if (isNew) {
+      deal.score = Math.max(deal.score, s.score);
+      deal.urgency = moreUrgent(deal.urgency, s.urgency);
+    }
+    steps.splice(i, 1);
+  }
 }
 
 /** Owed to someone who sent the owner a person or a deal: it leads even a reach-out with wording of its own. */

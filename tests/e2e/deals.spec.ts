@@ -292,6 +292,8 @@ test.describe("deal flow and the guided ramp", () => {
 });
 
 test.describe("deal flow on a phone", () => {
+  test.afterAll(async () => setRamp({ level: 1, showAll: true }));
+
   test("Deals, Companies and a company page never scroll sideways", async ({ page }) => {
     const company = uniq("Extraordinarily Long Company Name Holdings International");
     const sender = await seedPerson({ name: uniq("Bartholomew Featherstonehaugh-Montgomery"), roles: ["deal_source"] });
@@ -303,9 +305,19 @@ test.describe("deal flow on a phone", () => {
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       expect(await scrollsSideways(page), `${path} scrolls sideways`).toBe(false);
     }
-    // Every entry in the menu can be reached, whatever the width.
-    const settings = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Settings" });
-    await settings.scrollIntoViewIfNeeded();
-    await expect(settings).toBeInViewport();
+  });
+
+  test("at level 6 every entry in the menu shows without scrolling, Settings included", async ({ page }) => {
+    await setRamp({ level: 6, showAll: false });
+    const nav = page.getByRole("navigation", { name: "Main" });
+    for (const width of [360, 375, 390, 414]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/");
+      const links = nav.getByRole("link");
+      await expect(links).toHaveText(["Relationship OS", "This week", "Deals", "People", "Companies", "Import", "Settings"]);
+      // Nothing is off the edge of the menu or cut by it: each entry is whole on the screen as the page opens.
+      for (const link of await links.all()) await expect(link, `${await link.textContent()} at ${width}px`).toBeInViewport({ ratio: 1 });
+      expect(await scrollsSideways(page), `the page scrolls sideways at ${width}px`).toBe(false);
+    }
   });
 });

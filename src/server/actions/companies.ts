@@ -96,7 +96,7 @@ export async function updateCompany(id: string, raw: CompanyInput): Promise<void
     await assertNameFree(tx, userId, fields.name, id);
     await tx.update(companies).set({ ...fields, updatedAt: new Date() }).where(owned(id, userId));
     if (current.name !== fields.name) {
-      // Their own records were not edited, so `updated_at` (which the learned signals read) stays.
+      // Their own records were not edited, so `updated_at` stays.
       await tx
         .update(people)
         .set({ company: fields.name })

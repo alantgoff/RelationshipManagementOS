@@ -340,6 +340,19 @@ describe("next-step decision model (spec 0004)", () => {
       expect(kinds({ ...rated, health: "fresh", lastContactAt: daysAgo(1), lastNonIntroContactAt: daysAgo(1) })).toEqual(["all_good"]);
     });
 
+    it("deal and source steps count days in the owner's timezone, as every other step does", () => {
+      // Moved to Met at 23:30 on Sep 16 in New York (Sep 17 in UTC); it is now 09:00 on Sep 23 there.
+      const moved = new Date("2026-09-17T03:30:00Z");
+      const morning = new Date("2026-09-23T13:00:00Z");
+      const lead = contact({ health: "fresh", lastContactAt: moved, deal: deal({ stage: "met", stageSince: moved }) });
+      expect(top(lead, all, NY, morning)).toMatchObject({ kind: "deal", why: "It's been 7 days since you met.", urgency: "soon", score: 68 });
+      expect(top(lead, all, "UTC", morning)).toMatchObject({ kind: "deal", why: "First conversation 6 days ago.", urgency: "later", score: 30 });
+      // Paul was told at 16:00 on Sep 16 in New York: the day it moved there, the day before in UTC.
+      const paul = contact({ name: "Paul", health: "fresh", lastContactAt: new Date("2026-09-16T20:00:00Z"), lastNonIntroContactAt: new Date("2026-09-16T20:00:00Z"), sourced: [{ ...CO, stage: "met", stageSince: moved }] });
+      expect(steps(paul, all, NY, morning).map((s) => s.kind)).toEqual(["all_good"]);
+      expect(steps(paul, all, "UTC", morning)).toEqual([expect.objectContaining({ kind: "source_loop", why: "Halcyon, which they sent you, moved to Met 6 days ago." })]);
+    });
+
     it("deal and source steps wait for the deal-flow tools; the data changes nothing before then", () => {
       const lead = contact({ ...cold, deal: deal(), sourced: [{ ...CO, stage: "won", stageSince: daysAgo(3) }] });
       expect(kinds(lead, featuresAt(3))).toEqual(["source_loop", "deal"]);

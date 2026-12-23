@@ -90,6 +90,12 @@ describe("steps from a deal, for its lead contact (spec 0007 section 3, VC-3)", 
       expect(of({ stageSince: daysAgo(2), sourceName: "Paul", lastContactAt: daysAgo(30), lastMeetingAt: daysAgo(30) })).toStrictEqual(take("2 days ago"));
     });
 
+    it("once the owner has written or spoken to them, the intro has been taken", () => {
+      const sent = { stageSince: daysAgo(2), sourceName: "Paul", lastContactAt: daysAgo(1) };
+      expect(of(sent)).toStrictEqual(step("Book a first call with Halcyon", "You reached out yesterday; no call yet.", "later", 30));
+      expect(of({ ...sent, lastMeetingAt: daysAgo(1) })).toStrictEqual(step("Move Halcyon to Met", "You spoke yesterday, but the deal still says New.", "soon", 64, { dealStageTo: "met" }));
+    });
+
     it("nothing since the deal and nobody sent it: reach out, and now after a week at New", () => {
       expect(of({ stageSince: daysAgo(0) })).toStrictEqual(reachOut("today"));
       expect(of({ stageSince: daysAgo(6) })).toStrictEqual(reachOut("6 days ago"));
@@ -239,6 +245,14 @@ describe("steps from a deal, for its lead contact (spec 0007 section 3, VC-3)", 
       for (const d of silenced) {
         expect(of(d, reminder(daysAgo(1)))).toStrictEqual(of(d));
         expect(of(d, promise(null))).toStrictEqual(of(d));
+      }
+    });
+
+    it("nor is a date more than a month out: that says nothing about this deal", () => {
+      for (const d of silenced) {
+        expect(of(d, reminder(daysAgo(-30)))).toStrictEqual([]);
+        expect(of(d, reminder(daysAgo(-31)))).toStrictEqual(of(d));
+        expect(of(d, promise(daysAgo(-31)))).toStrictEqual(of(d));
       }
     });
 

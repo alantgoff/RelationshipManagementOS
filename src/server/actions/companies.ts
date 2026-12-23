@@ -49,14 +49,20 @@ async function assertNameFree(db: Executor, userId: string, name: string, except
   );
 }
 
-/** Who sent a deal must be one of the owner's own people. */
-async function assertOwnsPerson(db: Executor, userId: string, personId: string | null | undefined): Promise<void> {
+/**
+ * Who sent a deal must be one of the owner's own people, and not someone at the
+ * company itself: a founder who wrote in is a deal that came in directly.
+ */
+async function assertOwnsPerson(db: Executor, userId: string, personId: string | null | undefined, at?: { id: string; name: string }): Promise<void> {
   if (!personId) return;
   const [row] = await db
-    .select({ id: people.id })
+    .select({ id: people.id, fullName: people.fullName, companyId: people.companyId })
     .from(people)
     .where(and(eq(people.id, personId), eq(people.userId, userId)));
   if (!row) throw new UserError("Person not found");
+  if (at && row.companyId === at.id) {
+    throw new UserError(`${row.fullName} works at ${at.name}. Leave "who sent it" empty for a deal that came to you directly.`);
+  }
 }
 
 export async function createCompany(raw: CompanyInput): Promise<{ id: string }> {
@@ -82,13 +88,13 @@ export async function updateCompany(id: string, raw: CompanyInput): Promise<void
   uuid.parse(id);
   const fields = companyInput.parse(raw);
   await getDb().transaction(async (tx) => {
-    await assertOwnsPerson(tx, userId, fields.sourcePersonId);
     const [current] = await tx
       .select({ name: companies.name, dealStage: companies.dealStage })
       .from(companies)
       .where(owned(id, userId))
       .for("update");
     if (!current) throw new UserError("Company not found");
+    await assertOwnsPerson(tx, userId, fields.sourcePersonId, { id, name: current.name });
     if (current.dealStage && !carriesDeal(fields.kind)) {
       throw new UserError(
         `${current.name} is in your deal flow, so it stays a startup or a portfolio company. Remove the deal first to change that.`,
@@ -149,11 +155,14 @@ async function stageWrite(stage: DealStage, opts: { revisitOn?: string | null; p
   return {
     dealStage: stage,
     dealStageSince: sql`case when ${companies.dealStage} is distinct from ${stage}::deal_stage then now() else ${companies.dealStageSince} end`,
-    // Invested makes it a portfolio company; a deal on anything else makes that a startup.
+    // Invested makes it a portfolio company; a deal on anything else makes that a startup. Leaving Invested
+    // (a mistaken tap put right) takes the portfolio label back off.
     kind:
       stage === "won"
         ? ("portfolio" as const)
-        : sql`case when ${companies.kind} in ('startup', 'portfolio') then ${companies.kind} else 'startup'::company_kind end`,
+        : sql`case when ${companies.dealStage} = 'won' and ${companies.kind} = 'portfolio' then 'startup'::company_kind when ${companies.kind} in ('startup', 'portfolio') then ${companies.kind} else 'startup'::company_kind end`,
+    // "They already know" belongs to the pass it was said of.
+    passToldAt: sql`case when ${companies.dealStage} is distinct from ${stage}::deal_stage then null else ${companies.passToldAt} end`,
     // Tracking always has a day to check back: the one given, else the one it already has, else the default.
     revisitOn: !tracking
       ? null
@@ -226,10 +235,31 @@ export async function clearDeal(companyId: string): Promise<void> {
   uuid.parse(companyId);
   const cleared = await getDb()
     .update(companies)
-    .set({ dealStage: null, dealStageSince: null, revisitOn: null, passReason: null, updatedAt: new Date() })
+    .set({ dealStage: null, dealStageSince: null, revisitOn: null, passReason: null, passToldAt: null, updatedAt: new Date() })
     .where(owned(companyId, userId))
     .returning({ id: companies.id });
   if (cleared.length === 0) throw new UserError("Company not found");
+  revalidateCompany(companyId);
+}
+
+/**
+ * The next step's one-tap "Already told them": the founder knows it is a pass,
+ * so the step asking to tell them stops. Does nothing unless the deal is still
+ * at Passed, so a tap on a stale page changes nothing.
+ */
+export async function markPassTold(companyId: string): Promise<void> {
+  const userId = await requireUserId();
+  uuid.parse(companyId);
+  const db = getDb();
+  const told = await db
+    .update(companies)
+    .set({ passToldAt: sql`coalesce(${companies.passToldAt}, now())`, updatedAt: new Date() })
+    .where(and(owned(companyId, userId), eq(companies.dealStage, "passed")))
+    .returning({ id: companies.id });
+  if (told.length === 0) {
+    const [row] = await db.select({ id: companies.id }).from(companies).where(owned(companyId, userId));
+    if (!row) throw new UserError("Company not found");
+  }
   revalidateCompany(companyId);
 }
 
@@ -239,7 +269,9 @@ export async function setDealSource(companyId: string, personId: string | null):
   uuid.parse(companyId);
   if (personId !== null) uuid.parse(personId);
   const db = getDb();
-  await assertOwnsPerson(db, userId, personId);
+  const [company] = await db.select({ id: companies.id, name: companies.name }).from(companies).where(owned(companyId, userId));
+  if (!company) throw new UserError("Company not found");
+  await assertOwnsPerson(db, userId, personId, company);
   const updated = await db
     .update(companies)
     .set({ sourcePersonId: personId, updatedAt: new Date() })

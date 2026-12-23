@@ -24,10 +24,12 @@ export interface DealSnapshot {
   revisitOn: string | null;
   /** Who sent the deal: what to call them in a sentence. */
   sourceName: string | null;
-  /** The latest conversation with anyone at the company. */
+  /** The latest conversation with anyone at the company. A note is not one. */
   lastContactAt: Date | null;
   /** The latest meeting or call with anyone at the company. */
   lastMeetingAt: Date | null;
+  /** passed: when the owner said the founder already knows. */
+  toldAt?: Date | null;
 }
 
 /** A deal this person sent the owner. */
@@ -60,12 +62,16 @@ export const SOURCE_LOOP_DAYS = 30;
 
 /** A conversation this many days before the stage started still counts as since the deal: it is often logged first. */
 const DEAL_GRACE_DAYS = 3;
+/** A meeting or call this recent is the one a deal's stage is about, even when the stage was recorded later. */
+const RECENT_MEETING_DAYS = 14;
+/** An unanswered first note turns into a nudge, then an urgent one; sooner when someone vouched for the company. */
+const FIRST_CALL_NUDGE = { cold: { soon: 7, now: 14 }, sent: { soon: 5, now: 10 } };
 /** Stages where the owner's own plan (`hasPlan`, spec 0005) speaks instead of the deal. */
 const PLAN_SPEAKS: DealStage[] = ["met", "diligence", "tracking"];
-/** What whoever sent a deal hears about: it moved past New, or it ended. Tracking is neither. */
-const REPORTED: DealStage[] = ["met", "diligence", "partner_meeting", "term_sheet", "won", "passed", "lost"];
+/** What whoever sent a deal hears about: it moved past New, it was parked, or it ended. */
+const REPORTED: DealStage[] = ["met", "diligence", "partner_meeting", "term_sheet", "won", "passed", "lost", "tracking"];
 
-type Proposal = Pick<NextStep, "title" | "why" | "urgency" | "score" | "dealStageTo">;
+type Proposal = Pick<NextStep, "title" | "why" | "urgency" | "score" | "dealStageTo" | "dealOffer">;
 
 const propose = (title: string, why: string, urgency: NextStep["urgency"], score: number): Proposal => ({ title, why, urgency, score });
 
@@ -75,6 +81,11 @@ function checkBack(deal: DealSnapshot, now: Date, tz: string): Proposal | null {
   const away = daysUntil(deal.revisitOn, now, tz);
   // Written this way round so a day that cannot be read proposes nothing, as a day far off does.
   if (!(away <= 7)) return null;
+  // A conversation inside the window is the check-back: what is left is the decision, made on the deal itself.
+  const spoke = deal.lastContactAt ? calendarDaysBetween(deal.lastContactAt, now, tz) : null;
+  if (spoke != null && spoke >= 0 && spoke <= 7 - away) {
+    return { ...propose(`Decide on ${deal.company}: back in the pipeline, a new day, or a pass`, `You checked back ${ago(spoke)}.`, "soon", 62), dealOffer: "open" };
+  }
   const title = `Check back with ${deal.company}`;
   const planned = `You planned to check back on ${shortDay(deal.revisitOn)}`;
   if (away > 0) return propose(title, `${planned}.`, "soon", 62);
@@ -98,24 +109,37 @@ function proposal(deal: DealSnapshot, founder: string, now: Date, tz: string): P
 
   switch (deal.stage) {
     case "new": {
-      const spoke = sinceDeal(deal.lastMeetingAt);
-      // The log has outrun the stage: one tap puts it right.
-      if (spoke != null) return { ...propose(`Move ${co} to Met`, `You spoke ${ago(spoke)}, but the deal still says New.`, "soon", 64), dealStageTo: "met" };
+      const met = deal.lastMeetingAt ? days(deal.lastMeetingAt) : null;
+      // The log has outrun the stage: one tap puts it right. A recent call counts even when the deal was started after it.
+      if (met != null && (sinceDeal(deal.lastMeetingAt) != null || (met >= 0 && met <= RECENT_MEETING_DAYS))) {
+        return { ...propose(`Move ${co} to Met`, `You spoke ${ago(Math.max(met, 0))}, but the deal still says New.`, "soon", 64), dealStageTo: "met" };
+      }
       const wrote = sinceDeal(last);
       if (wrote != null) {
-        const stalled = quiet >= 7;
-        return propose(`Book a first call with ${co}`, `You reached out ${ago(wrote)}; no call yet.`, stalled ? "soon" : "later", stalled ? 58 : 30);
+        // A first note with no call is still the owner's move once it has gone quiet.
+        const nudge = deal.sourceName ? FIRST_CALL_NUDGE.sent : FIRST_CALL_NUDGE.cold;
+        const [urgency, score]: [NextStep["urgency"], number] = quiet >= nudge.now ? ["now", 68] : quiet >= nudge.soon ? ["soon", 62] : ["later", 30];
+        return propose(`Book a first call with ${co}`, `You reached out ${ago(wrote)}; no call yet.`, urgency, score);
       }
       // Someone vouched for this one: a slow reply costs the owner with two people.
       if (deal.sourceName) return propose(`Take ${deal.sourceName}'s intro to ${co}`, `${deal.sourceName} sent you ${co} ${ago(atStage)}.`, "now", 84);
       const waiting = atStage >= 7;
-      return propose(`Reach out to ${co}`, `New in your deal flow ${ago(atStage)}; nothing logged yet.`, waiting ? "now" : "soon", waiting ? 66 : 58);
+      // Whatever was said before the deal began is on file: say so, not "nothing logged".
+      const before = last ? `you were last in touch ${ago(Math.max(days(last), 0))}` : "nothing logged yet";
+      return propose(`Reach out to ${co}`, `New in your deal flow ${ago(atStage)}; ${before}.`, waiting ? "now" : "soon", waiting ? 66 : 58);
     }
     case "met": {
-      if (atStage < 7) return propose(`Send ${co} a follow-up and decide the next step`, `First conversation ${ago(atStage)}.`, "later", 30);
+      // The decision is owed since they last spoke, not since the stage was recorded: the tap often comes days after
+      // the call. A meeting long before the stage was set is not the one it records, so the stage clock stands in.
+      const spoke = deal.lastMeetingAt != null && days(deal.lastMeetingAt, started) <= RECENT_MEETING_DAYS ? Math.max(days(deal.lastMeetingAt), 0) : null;
+      const since = spoke ?? atStage;
+      if (since < 7) {
+        return propose(`Send ${co} a follow-up and decide the next step`, spoke != null ? `You spoke ${ago(spoke)}.` : `At Met since ${ago(atStage)}.`, "later", 30);
+      }
       const title = `Decide on ${co}: a next meeting, or a clear pass`;
-      if (atStage < 14) return propose(title, `It's been ${plural(atStage, "day")} since you met.`, "soon", 68);
-      return propose(title, `${plural(atStage, "day")} since you met: founders remember a slow no.`, "now", 76);
+      const waited = spoke != null ? `${plural(spoke, "day")} since you last spoke` : `${plural(atStage, "day")} at Met`;
+      if (since < 14) return { ...propose(title, `It's been ${waited}.`, "soon", 68), dealOffer: "open" };
+      return { ...propose(title, `${waited[0].toUpperCase()}${waited.slice(1)}: founders remember a slow no.`, "now", 76), dealOffer: "open" };
     }
     case "diligence": {
       if (quiet < 7) return null;
@@ -129,10 +153,11 @@ function proposal(deal: DealSnapshot, founder: string, now: Date, tz: string): P
     case "term_sheet":
       return quiet >= 2 ? propose(`Close ${co}: where is the term sheet?`, `Term sheet out for ${plural(atStage, "day")}.`, "now", 88) : null;
     case "passed": {
-      // Anything logged on or after the day of the pass counts as having told them.
-      const told = last != null && days(started, last) >= 0;
+      // A conversation on or after the day of the pass counts as having told them; so does the owner saying they
+      // already know (the pass is often recorded after the call that gave it).
+      const told = deal.toldAt != null || (last != null && days(started, last) >= 0);
       if (told || atStage > PASS_NOTE_DAYS) return null;
-      return propose(`Tell ${founder} it's a pass, and why`, `You passed on ${co} ${ago(atStage)} and haven't told them.`, "soon", 63);
+      return { ...propose(`Tell ${founder} it's a pass, and why`, `You passed on ${co} ${ago(atStage)}; nothing logged with them since.`, "soon", 63), dealOffer: "told" };
     }
     default:
       return null;
@@ -170,6 +195,9 @@ export function sourceLoopSteps(c: ContactSnapshot, now: Date, timeZone: string,
   if (d.stage === "passed" || d.stage === "lost") {
     const title = d.stage === "lost" ? `Tell ${c.name} how ${co} ended` : `Tell ${c.name} you passed on ${co}, and what you're looking for`;
     return [{ ...about, title, why: `${co}, which they sent you, ended ${ago(d.moved)}.`, urgency: "soon", score: 62 }];
+  }
+  if (d.stage === "tracking") {
+    return [{ ...about, title: `Tell ${c.name} it's too early for ${co}, and when you'll look again`, why: `You parked ${co}, which they sent you, ${ago(d.moved)}.`, urgency: "soon", score: 62 }];
   }
   return [{ ...about, title: `Tell ${c.name} how it's going with ${co}`, why: `${co}, which they sent you, moved to ${DEAL_STAGE_LABELS[d.stage]} ${ago(d.moved)}.`, urgency: "soon", score: 62 }];
 }

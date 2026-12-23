@@ -8,7 +8,7 @@ import type { FeatureFlags } from "@/domain/progression";
 import { safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
 import { uuid } from "@/server/validation";
-import { companyContact, leadContacts, personNames } from "./deal-snapshots";
+import { companyContact, leadContacts, outsideSource, personNames } from "./deal-snapshots";
 import { nextStepsFor } from "./next-steps";
 import { listPeople } from "./people";
 import { getSettings } from "./settings";
@@ -149,7 +149,7 @@ export async function getCompany(id: string, features: FeatureFlags, now = new D
       .orderBy(desc(interactions.occurredAt), desc(interactions.createdAt), asc(interactions.id)),
   ]);
   const lead = members.find((p) => p.id === leads.get(id)?.id) ?? null;
-  const source = company.sourcePersonId ? sources.get(company.sourcePersonId) : undefined;
+  const source = outsideSource(company.sourcePersonId ? sources.get(company.sourcePersonId) : null, id);
   return {
     company,
     source: source ? { id: source.id, name: source.fullName } : null,
@@ -197,7 +197,7 @@ async function board(features: FeatureFlags, now: Date): Promise<{ rows: DealRow
 
   const rows = deals.map((c): DealRow => {
     const lead = leads.get(c.id);
-    const source = c.sourcePersonId ? sources.get(c.sourcePersonId) : undefined;
+    const source = outsideSource(c.sourcePersonId ? sources.get(c.sourcePersonId) : null, c.id);
     return {
       companyId: c.id,
       company: c.name,

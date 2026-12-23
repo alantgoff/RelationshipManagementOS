@@ -1,0 +1,1 @@
+ALTER TABLE "companies" ADD COLUMN "pass_told_at" timestamp with time zone;

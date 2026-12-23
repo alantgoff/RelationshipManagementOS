@@ -16,6 +16,15 @@ export interface PersonName {
   preferredName: string | null;
 }
 
+/** A person by name, with where they work: whoever sent a deal is never someone at the company itself. */
+export interface NamedSource extends PersonName {
+  companyId: string | null;
+}
+
+/** Who sent the deal at `companyId`, unless they work there: then it came in directly and nobody is credited. */
+export const outsideSource = <T extends NamedSource>(source: T | null | undefined, companyId: string): T | null =>
+  source && source.companyId !== companyId ? source : null;
+
 /** A deal as its lead contact carries it, with whoever sent it still a person: the caller words the name. */
 export interface LedDeal {
   deal: Omit<DealSnapshot, "sourceName">;
@@ -44,8 +53,9 @@ export async function leadContacts(companyIds: string[]): Promise<Map<string, Pe
 
 /**
  * The latest conversation, and the latest meeting or call, with anyone at each
- * company. Everything logged counts, as it does for a person's last contact,
- * and so does a colleague since archived: the conversation still happened.
+ * company. A note is not a conversation (spec 0007 section 3 words quiet and
+ * "since the deal" by conversations), so a jotted note never answers a deal's
+ * step. A colleague since archived still counts: the conversation happened.
  */
 export async function companyContact(companyIds: string[]): Promise<Map<string, { lastContactAt: Date | null; lastMeetingAt: Date | null }>> {
   const out = new Map<string, { lastContactAt: Date | null; lastMeetingAt: Date | null }>();
@@ -54,7 +64,7 @@ export async function companyContact(companyIds: string[]): Promise<Map<string, 
   const rows = await getDb()
     .select({
       companyId: people.companyId,
-      lastContactAt: sql<Date | null>`max(${interactions.occurredAt})`.mapWith(toDate),
+      lastContactAt: sql<Date | null>`max(${interactions.occurredAt}) filter (where ${interactions.type} <> 'note')`.mapWith(toDate),
       lastMeetingAt: sql<Date | null>`max(${interactions.occurredAt}) filter (where ${interactions.type} in ('meeting', 'call'))`.mapWith(toDate),
     })
     .from(interactions)
@@ -66,11 +76,11 @@ export async function companyContact(companyIds: string[]): Promise<Map<string, 
 }
 
 /** The owner's people by id, as names. Someone archived is still who they were. */
-export async function personNames(ids: string[]): Promise<Map<string, PersonName>> {
+export async function personNames(ids: string[]): Promise<Map<string, NamedSource>> {
   if (ids.length === 0) return new Map();
   const userId = await requireUserId();
   const rows = await getDb()
-    .select({ id: people.id, fullName: people.fullName, preferredName: people.preferredName })
+    .select({ id: people.id, fullName: people.fullName, preferredName: people.preferredName, companyId: people.companyId })
     .from(people)
     .where(and(eq(people.userId, userId), inArray(people.id, ids)));
   return new Map(rows.map((r) => [r.id, r]));
@@ -100,6 +110,7 @@ export async function dealsFor(personIds: string[]): Promise<{ led: Map<string, 
       stageSince: companies.dealStageSince,
       revisitOn: companies.revisitOn,
       sourcePersonId: companies.sourcePersonId,
+      toldAt: companies.passToldAt,
     })
     .from(companies)
     .where(
@@ -123,14 +134,15 @@ export async function dealsFor(personIds: string[]): Promise<{ led: Map<string, 
   for (const d of deals) {
     const stage = d.stage!;
     const lead = leads.get(d.id);
+    // A source who is not the owner's own person (a broken link), or who works at the company, is never named or credited.
+    const source = outsideSource(d.sourcePersonId ? sources.get(d.sourcePersonId) : null, d.id);
     if (lead && asked.has(lead.id)) {
       led.set(lead.id, {
-        deal: { companyId: d.id, company: d.name, stage, stageSince: d.stageSince, revisitOn: d.revisitOn, lastContactAt: null, lastMeetingAt: null, ...contact.get(d.id) },
-        source: (d.sourcePersonId && sources.get(d.sourcePersonId)) || null,
+        deal: { companyId: d.id, company: d.name, stage, stageSince: d.stageSince, revisitOn: d.revisitOn, toldAt: d.toldAt, lastContactAt: null, lastMeetingAt: null, ...contact.get(d.id) },
+        source,
       });
     }
-    // A source who is not the owner's own person (a broken link) is never named or credited.
-    if (d.sourcePersonId && asked.has(d.sourcePersonId) && sources.has(d.sourcePersonId)) {
+    if (d.sourcePersonId && asked.has(d.sourcePersonId) && source) {
       const list = sourced.get(d.sourcePersonId) ?? [];
       list.push({ companyId: d.id, company: d.name, stage, stageSince: d.stageSince });
       sourced.set(d.sourcePersonId, list);

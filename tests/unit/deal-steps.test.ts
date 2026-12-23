@@ -57,15 +57,39 @@ describe("steps from a deal, for its lead contact (spec 0007 section 3, VC-3)", 
       expect(of({ stageSince: daysAgo(5), lastMeetingAt: daysAgo(8), lastContactAt: daysAgo(8) })).toStrictEqual(
         step("Move Halcyon to Met", "You spoke 8 days ago, but the deal still says New.", "soon", 64, { dealStageTo: "met" }),
       );
-      expect(of({ stageSince: daysAgo(5), lastMeetingAt: daysAgo(9), lastContactAt: daysAgo(9) })).toStrictEqual(reachOut("5 days ago"));
       expect(of({ stageSince: daysAgo(5), lastContactAt: daysAgo(8) })).toStrictEqual(step("Book a first call with Halcyon", "You reached out 8 days ago; no call yet.", "later", 30));
-      expect(of({ stageSince: daysAgo(5), lastContactAt: daysAgo(9) })).toStrictEqual(reachOut("5 days ago"));
+      // A note sent before that is not reaching out about this deal, but it is on file: never "nothing logged".
+      expect(of({ stageSince: daysAgo(5), lastContactAt: daysAgo(9) })).toStrictEqual(
+        step("Reach out to Halcyon", "New in your deal flow 5 days ago; you were last in touch 9 days ago.", "soon", 58),
+      );
     });
 
-    it("only email or messages since the deal: book the call, and press once it has been quiet 7 days", () => {
+    it("a call in the two weeks before the deal was started is the first call: the deal is often recorded afterwards", () => {
+      const spoke = (ago: string) => step("Move Halcyon to Met", `You spoke ${ago}, but the deal still says New.`, "soon", 64, { dealStageTo: "met" });
+      // The call was on Monday and the company went into the deal flow on Friday.
+      expect(of({ stageSince: daysAgo(0), lastMeetingAt: daysAgo(4), lastContactAt: daysAgo(4) })).toStrictEqual(spoke("4 days ago"));
+      expect(of({ stageSince: daysAgo(5), lastMeetingAt: daysAgo(14), lastContactAt: daysAgo(14) })).toStrictEqual(spoke("14 days ago"));
+      // Older than that, it is someone the owner knew before: reach out, and say when they last spoke.
+      expect(of({ stageSince: daysAgo(5), lastMeetingAt: daysAgo(15), lastContactAt: daysAgo(15) })).toStrictEqual(
+        step("Reach out to Halcyon", "New in your deal flow 5 days ago; you were last in touch 15 days ago.", "soon", 58),
+      );
+      expect(of({ stageSince: daysAgo(7), lastMeetingAt: daysAgo(300), lastContactAt: daysAgo(300) })).toStrictEqual(
+        step("Reach out to Halcyon", "New in your deal flow 7 days ago; you were last in touch 300 days ago.", "now", 66),
+      );
+    });
+
+    it("only email or messages since the deal: book the call, press once it has been quiet 7 days, and urgently after 14", () => {
       const book = (ago: string, urgency: NextStep["urgency"], score: number) => step("Book a first call with Halcyon", `You reached out ${ago}; no call yet.`, urgency, score);
       expect(of({ stageSince: daysAgo(10), lastContactAt: daysAgo(6) })).toStrictEqual(book("6 days ago", "later", 30));
-      expect(of({ stageSince: daysAgo(10), lastContactAt: daysAgo(7) })).toStrictEqual(book("7 days ago", "soon", 58));
+      // An unanswered first note must not drop the founder off every list: it crosses This week's bar of 60.
+      expect(of({ stageSince: daysAgo(10), lastContactAt: daysAgo(7) })).toStrictEqual(book("7 days ago", "soon", 62));
+      expect(of({ stageSince: daysAgo(20), lastContactAt: daysAgo(13) })).toStrictEqual(book("13 days ago", "soon", 62));
+      expect(of({ stageSince: daysAgo(20), lastContactAt: daysAgo(14) })).toStrictEqual(book("14 days ago", "now", 68));
+      // Someone vouched for this one, so the nudge comes sooner: 5 days, then 10.
+      const sent = { sourceName: "Paul", stageSince: daysAgo(20) };
+      expect(of({ ...sent, lastContactAt: daysAgo(4) })).toStrictEqual(book("4 days ago", "later", 30));
+      expect(of({ ...sent, lastContactAt: daysAgo(5) })).toStrictEqual(book("5 days ago", "soon", 62));
+      expect(of({ ...sent, lastContactAt: daysAgo(10) })).toStrictEqual(book("10 days ago", "now", 68));
       // A meeting from before the deal is not the first call.
       expect(of({ stageSince: daysAgo(10), lastMeetingAt: daysAgo(40), lastContactAt: daysAgo(1) })).toStrictEqual(book("yesterday", "later", 30));
     });
@@ -73,7 +97,7 @@ describe("steps from a deal, for its lead contact (spec 0007 section 3, VC-3)", 
     it("quiet runs from the later of the stage starting and the last conversation", () => {
       // An email two days before the deal was logged: the quiet week starts with the deal.
       expect(of({ stageSince: daysAgo(6), lastContactAt: daysAgo(8) })).toStrictEqual(step("Book a first call with Halcyon", "You reached out 8 days ago; no call yet.", "later", 30));
-      expect(of({ stageSince: daysAgo(7), lastContactAt: daysAgo(9) })).toStrictEqual(step("Book a first call with Halcyon", "You reached out 9 days ago; no call yet.", "soon", 58));
+      expect(of({ stageSince: daysAgo(7), lastContactAt: daysAgo(9) })).toStrictEqual(step("Book a first call with Halcyon", "You reached out 9 days ago; no call yet.", "soon", 62));
       // Diligence that started 10 days ago is 10 days quiet, however long ago the last conversation was.
       expect(of({ stage: "diligence", stageSince: daysAgo(10), lastContactAt: daysAgo(30) })).toStrictEqual(
         step("Move Halcyon's diligence forward", "In diligence for 10 days; last conversation 30 days ago.", "soon", 70),
@@ -106,18 +130,37 @@ describe("steps from a deal, for its lead contact (spec 0007 section 3, VC-3)", 
   describe("Met", () => {
     const decide = "Decide on Halcyon: a next meeting, or a clear pass";
 
-    it("under 7 days: follow up; 7 to 13: decide; 14 or more: a slow no", () => {
-      const followUp = (ago: string) => step("Send Halcyon a follow-up and decide the next step", `First conversation ${ago}.`, "later", 30);
+    const open = { dealOffer: "open" as const };
+
+    it("with no meeting logged it goes by the stage: under 7 days follow up; 7 to 13 decide; 14 or more a slow no", () => {
+      const followUp = (ago: string) => step("Send Halcyon a follow-up and decide the next step", `At Met since ${ago}.`, "later", 30);
       expect(of({ stage: "met", stageSince: daysAgo(0) })).toStrictEqual(followUp("today"));
       expect(of({ stage: "met", stageSince: daysAgo(6) })).toStrictEqual(followUp("6 days ago"));
-      expect(of({ stage: "met", stageSince: daysAgo(7) })).toStrictEqual(step(decide, "It's been 7 days since you met.", "soon", 68));
-      expect(of({ stage: "met", stageSince: daysAgo(13) })).toStrictEqual(step(decide, "It's been 13 days since you met.", "soon", 68));
-      expect(of({ stage: "met", stageSince: daysAgo(14) })).toStrictEqual(step(decide, "14 days since you met: founders remember a slow no.", "now", 76));
+      expect(of({ stage: "met", stageSince: daysAgo(7) })).toStrictEqual(step(decide, "It's been 7 days at Met.", "soon", 68, open));
+      expect(of({ stage: "met", stageSince: daysAgo(13) })).toStrictEqual(step(decide, "It's been 13 days at Met.", "soon", 68, open));
+      expect(of({ stage: "met", stageSince: daysAgo(14) })).toStrictEqual(step(decide, "14 days at Met: founders remember a slow no.", "now", 76, open));
+      // An email is not the meeting.
+      expect(of({ stage: "met", stageSince: daysAgo(14), lastContactAt: daysAgo(1) })).toStrictEqual(step(decide, "14 days at Met: founders remember a slow no.", "now", 76, open));
     });
 
-    it("goes by the stage clock, whatever has been said since", () => {
-      expect(of({ stage: "met", stageSince: daysAgo(14), lastContactAt: daysAgo(1), lastMeetingAt: daysAgo(1) })).toStrictEqual(
-        step(decide, "14 days since you met: founders remember a slow no.", "now", 76),
+    it("goes by when they last spoke, not by when the stage was recorded", () => {
+      const spoke = (n: number) => ({ lastMeetingAt: daysAgo(n), lastContactAt: daysAgo(n) });
+      // The one-tap move, today, for a call held 8 days ago: the decision has been owed for 8 days.
+      expect(of({ stage: "met", stageSince: daysAgo(0), ...spoke(8) })).toStrictEqual(step(decide, "It's been 8 days since you last spoke.", "soon", 68, open));
+      expect(of({ stage: "met", stageSince: daysAgo(0), ...spoke(14) })).toStrictEqual(step(decide, "14 days since you last spoke: founders remember a slow no.", "now", 76, open));
+      expect(of({ stage: "met", stageSince: daysAgo(3), ...spoke(5) })).toStrictEqual(step("Send Halcyon a follow-up and decide the next step", "You spoke 5 days ago.", "later", 30));
+      // A second meeting buys a week: nobody is told off the day after they talked.
+      expect(of({ stage: "met", stageSince: daysAgo(14), ...spoke(1) })).toStrictEqual(step("Send Halcyon a follow-up and decide the next step", "You spoke yesterday.", "later", 30));
+    });
+
+    it("a meeting more than two weeks before the stage was set is not the one it records", () => {
+      // Met at a conference a year ago; put at Met today.
+      expect(of({ stage: "met", stageSince: daysAgo(0), lastMeetingAt: daysAgo(365), lastContactAt: daysAgo(365) })).toStrictEqual(
+        step("Send Halcyon a follow-up and decide the next step", "At Met since today.", "later", 30),
+      );
+      expect(of({ stage: "met", stageSince: daysAgo(7), lastMeetingAt: daysAgo(22), lastContactAt: daysAgo(22) })).toStrictEqual(step(decide, "It's been 7 days at Met.", "soon", 68, open));
+      expect(of({ stage: "met", stageSince: daysAgo(7), lastMeetingAt: daysAgo(21), lastContactAt: daysAgo(21) })).toStrictEqual(
+        step(decide, "21 days since you last spoke: founders remember a slow no.", "now", 76, open),
       );
     });
   });
@@ -165,6 +208,20 @@ describe("steps from a deal, for its lead contact (spec 0007 section 3, VC-3)", 
       expect(tracking("2026-09-19")).toStrictEqual(check("You planned to check back on Sep 19; that was 5 days ago.", "now", 72));
     });
 
+    it("once the owner has checked back, what is left is the decision, and it is no longer urgent", () => {
+      const decide = (ago: string) => step("Decide on Halcyon: back in the pipeline, a new day, or a pass", `You checked back ${ago}.`, "soon", 62, { dealOffer: "open" });
+      // The day was 5 days ago and the call was yesterday.
+      expect(tracking("2026-09-19", { lastContactAt: daysAgo(1), lastMeetingAt: daysAgo(1) })).toStrictEqual(decide("yesterday"));
+      expect(tracking("2026-09-24", { lastContactAt: daysAgo(0) })).toStrictEqual(decide("today"));
+      // The window opens a week before the day: Sep 24 is 7 days before Oct 1.
+      expect(tracking("2026-10-01", { lastContactAt: daysAgo(0) })).toStrictEqual(decide("today"));
+      expect(tracking("2026-09-25", { lastContactAt: daysAgo(6) })).toStrictEqual(decide("6 days ago"));
+      // A conversation from before the window is not the check-back.
+      expect(tracking("2026-10-01", { lastContactAt: daysAgo(1) })).toStrictEqual(check("You planned to check back on Oct 1.", "soon", 62));
+      expect(tracking("2026-09-19", { lastContactAt: daysAgo(13) })).toStrictEqual(check("You planned to check back on Sep 19; that was 5 days ago.", "now", 72));
+      expect(tracking("2026-09-19", { lastContactAt: daysAgo(12) })).toStrictEqual(decide("12 days ago"));
+    });
+
     it("goes by the day alone: no day, no step; no stage clock, still a step", () => {
       expect(tracking(null)).toStrictEqual([]);
       expect(tracking("2026-09-24", { stageSince: null })).toStrictEqual(check("You planned to check back on Sep 24.", "now", 72));
@@ -172,7 +229,7 @@ describe("steps from a deal, for its lead contact (spec 0007 section 3, VC-3)", 
   });
 
   describe("Passed, Invested, Lost", () => {
-    const tell = (ago: string) => step("Tell Priya it's a pass, and why", `You passed on Halcyon ${ago} and haven't told them.`, "soon", 63);
+    const tell = (ago: string) => step("Tell Priya it's a pass, and why", `You passed on Halcyon ${ago}; nothing logged with them since.`, "soon", 63, { dealOffer: "told" });
 
     it("a pass is owed to the founder for 14 days", () => {
       expect(of({ stage: "passed", stageSince: daysAgo(0) })).toStrictEqual(tell("today"));
@@ -185,6 +242,13 @@ describe("steps from a deal, for its lead contact (spec 0007 section 3, VC-3)", 
       // Earlier the same day still counts: the pass is dated to the day.
       expect(of({ stage: "passed", stageSince: daysAgo(3), lastContactAt: new Date(daysAgo(3).getTime() - 6 * 3_600_000) })).toStrictEqual([]);
       expect(of({ stage: "passed", stageSince: daysAgo(3), lastContactAt: daysAgo(1) })).toStrictEqual([]);
+    });
+
+    it("or until the owner says they already know: the pass is often recorded after the call that gave it", () => {
+      const before = { stage: "passed" as const, stageSince: daysAgo(1), lastContactAt: daysAgo(2), lastMeetingAt: daysAgo(2) };
+      expect(of(before)).toStrictEqual(tell("yesterday"));
+      expect(of({ ...before, toldAt: daysAgo(0) })).toStrictEqual([]);
+      expect(of({ stage: "passed", stageSince: daysAgo(10), toldAt: daysAgo(10) })).toStrictEqual([]);
     });
 
     it("an investment or a lost deal proposes nothing", () => {
@@ -205,16 +269,16 @@ describe("steps from a deal, for its lead contact (spec 0007 section 3, VC-3)", 
       // Moved to Met at 23:30 on Sep 16 in New York (Sep 17 in UTC); it is now 09:00 on Sep 23 there.
       const moved = { stage: "met" as const, stageSince: at("2026-09-17T03:30:00Z") };
       const morning = at("2026-09-23T13:00:00Z");
-      expect(of(moved, {}, NY, morning)).toStrictEqual(step("Decide on Halcyon: a next meeting, or a clear pass", "It's been 7 days since you met.", "soon", 68));
-      expect(of(moved, {}, "UTC", morning)).toStrictEqual(step("Send Halcyon a follow-up and decide the next step", "First conversation 6 days ago.", "later", 30));
+      expect(of(moved, {}, NY, morning)).toStrictEqual(step("Decide on Halcyon: a next meeting, or a clear pass", "It's been 7 days at Met.", "soon", 68, { dealOffer: "open" }));
+      expect(of(moved, {}, "UTC", morning)).toStrictEqual(step("Send Halcyon a follow-up and decide the next step", "At Met since 6 days ago.", "later", 30));
       expect(of(moved, {}, "Not/AZone", morning)).toStrictEqual(of(moved, {}, "UTC", morning));
     });
 
     it("'since the deal' and the check-back day are the owner's days too", () => {
-      // The deal was logged at 23:30 on Sep 23 in New York (Sep 24 in UTC); the call was on Sep 20 either way.
-      const logged = { stageSince: at("2026-09-24T03:30:00Z"), lastMeetingAt: at("2026-09-20T12:00:00Z"), lastContactAt: at("2026-09-20T12:00:00Z") };
-      expect(of(logged, {}, NY)).toStrictEqual(step("Move Halcyon to Met", "You spoke 4 days ago, but the deal still says New.", "soon", 64, { dealStageTo: "met" }));
-      expect(of(logged, {}, "UTC")).toStrictEqual(step("Reach out to Halcyon", "New in your deal flow today; nothing logged yet.", "soon", 58));
+      // The deal was logged at 23:30 on Sep 23 in New York (Sep 24 in UTC); the email went on Sep 20 either way.
+      const logged = { stageSince: at("2026-09-24T03:30:00Z"), lastContactAt: at("2026-09-20T12:00:00Z") };
+      expect(of(logged, {}, NY)).toStrictEqual(step("Book a first call with Halcyon", "You reached out 4 days ago; no call yet.", "later", 30));
+      expect(of(logged, {}, "UTC")).toStrictEqual(step("Reach out to Halcyon", "New in your deal flow today; you were last in touch 4 days ago.", "soon", 58));
       // 22:30 on Sep 24 in New York is already Sep 25 in UTC.
       const evening = at("2026-09-25T02:30:00Z");
       const tracked = { stage: "tracking" as const, revisitOn: "2026-09-24" };
@@ -303,9 +367,15 @@ describe("closing the loop with whoever sent a deal (spec 0007 section 3, VC-4)"
     expect(loop(paul([sent({ stage: "lost" })]))).toStrictEqual(owed("Tell Paul how Halcyon ended", ended, "soon", 62));
   });
 
-  it("nothing is owed for a deal still at New, one being tracked, or one with no clock", () => {
+  it("a deal parked for later is word owed too: too early, and when the owner will look again", () => {
+    const parked = owed("Tell Paul it's too early for Halcyon, and when you'll look again", "You parked Halcyon, which they sent you, 3 days ago.", "soon", 62);
+    expect(loop(paul([sent({ stage: "tracking" })]))).toStrictEqual(parked);
+    // Heard since it was parked: nothing more is owed.
+    expect(loop(paul([sent({ stage: "tracking" })], { lastNonIntroContactAt: daysAgo(1) }))).toStrictEqual([]);
+  });
+
+  it("nothing is owed for a deal still at New or one with no clock", () => {
     expect(loop(paul([sent({ stage: "new" })]))).toStrictEqual([]);
-    expect(loop(paul([sent({ stage: "tracking" })]))).toStrictEqual([]);
     expect(loop(paul([sent({ stageSince: null })]))).toStrictEqual([]);
     expect(loop(paul([]))).toStrictEqual([]);
     expect(loop(contact())).toStrictEqual([]);

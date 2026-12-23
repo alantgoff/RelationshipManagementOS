@@ -126,7 +126,7 @@ describe("deal snapshots: what the deal knows about the company", () => {
     expect(snaps.get(quinn)?.deal).toMatchObject({ lastContactAt: null, lastMeetingAt: null });
   });
 
-  it("counts whatever a person's own last contact counts: for a company of one, the two agree", async () => {
+  it("a note is a person's last contact but not a conversation with the company: it never answers a deal's step", async () => {
     const solo = await company("Solo Co", { dealStage: "met", dealStageSince: at(1) });
     const sol = await person("Sol Solo", { roles: ["founder"], companyId: solo });
     await talk(sol, "call", at(3));
@@ -135,7 +135,9 @@ describe("deal snapshots: what the deal knows about the company", () => {
 
     const snap = (await snapshots()).get(sol);
     expect(snap?.lastContactAt).toEqual(at(7));
-    expect(snap?.deal).toMatchObject({ lastContactAt: at(7), lastMeetingAt: at(3) });
+    expect(snap?.deal).toMatchObject({ lastContactAt: at(5), lastMeetingAt: at(3) });
+    // Hearing back from someone is a conversation too: the note and the intro they made are neither.
+    expect(snap?.lastNonIntroContactAt).toEqual(at(3));
   });
 
   it("names who sent the deal the way a sentence would, and carries the day to check back", async () => {

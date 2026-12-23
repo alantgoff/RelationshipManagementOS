@@ -235,7 +235,7 @@ describe("deal and source steps by text (spec 0007 section 6)", () => {
     expect(data.reachOut.map((p) => [p.name, p.nextStep, p.why])).toEqual([
       ["Priya Shah", "Close Halcyon: where is the term sheet?", "Term sheet out for 4 days."],
       ["Lou Lane", "Take Paul's intro to Loom Labs", "Paul sent you Loom Labs yesterday."],
-      ["Dana Dropped", "Tell Dana it's a pass, and why", "You passed on Driftwood 3 days ago and haven't told them."],
+      ["Dana Dropped", "Tell Dana it's a pass, and why", "You passed on Driftwood 3 days ago; nothing logged with them since."],
     ]);
     expect(data).toMatchObject({ needAttentionTotal: 4, closing: "1 more needs you this week." });
     expect(line.texts().at(-1)).toBe(
@@ -243,7 +243,7 @@ describe("deal and source steps by text (spec 0007 section 6)", () => {
         "Good morning. Thursday's brief:",
         "Reach out: Priya Shah (never contacted; next: Close Halcyon: where is the term sheet? Term sheet out for 4 days); " +
           "Lou Lane (never contacted; next: Take Paul's intro to Loom Labs; Paul sent you Loom Labs yesterday); " +
-          "Dana Dropped (never contacted; next: Tell Dana it's a pass, and why; You passed on Driftwood 3 days ago and haven't told them). " +
+          "Dana Dropped (never contacted; next: Tell Dana it's a pass, and why; You passed on Driftwood 3 days ago; nothing logged with them since). " +
           "1 more needs you this week.",
       ].join("\n"),
     );

@@ -5,6 +5,7 @@ import { useState, useTransition } from "react";
 import { DEAL_SOURCE_QUALITIES, LP_STAGES, LP_STAGE_LABELS, type DealSourceQuality, type LpStage } from "@/domain/enums";
 import { toDateInput } from "@/lib/format";
 import { setCadence } from "@/server/actions/cadence";
+import { markPassTold } from "@/server/actions/companies";
 import { setFollowUpDone } from "@/server/actions/interactions";
 import { advanceLpStage, archivePerson, restorePerson, setDealSourceQuality, setLpStage } from "@/server/actions/people";
 import { completeReminder, createReminder, snoozeReminder } from "@/server/actions/reminders";
@@ -182,6 +183,16 @@ export function FollowUpDoneButton({ id }: { id: string }) {
   return (
     <button type="button" className="btn" disabled={pending} onClick={() => run(() => act(setFollowUpDone, id, true))}>
       Mark done
+    </button>
+  );
+}
+
+/** On "Tell them it's a pass": the founder already knows (the pass is often recorded after the call that gave it). */
+export function PassToldButton({ companyId }: { companyId: string }) {
+  const { pending, run } = useAction();
+  return (
+    <button type="button" className="btn" disabled={pending} data-testid={`pass-told-${companyId}`} onClick={() => run(() => act(markPassTold, companyId))}>
+      Already told them
     </button>
   );
 }

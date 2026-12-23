@@ -102,6 +102,8 @@ export const companies = pgTable(
     /** What they are raising, in whole US dollars. */
     raisingUsd: bigint("raising_usd", { mode: "number" }),
     passReason: text("pass_reason"),
+    /** passed: when the owner said the founder already knows. Cleared whenever the stage changes. */
+    passToldAt: timestamp("pass_told_at", { withTimezone: true }),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     ...timestamps,
   },

@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { followUps, interactions, pendingActions, people, reminders, userSettings } from "@/db/schema";
 import { capacityLine, splitFocus } from "@/domain/capacity";
@@ -79,7 +79,8 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
     db
       .select({ personId: interactions.personId, at: sql<Date>`max(${interactions.occurredAt})`.mapWith((v: string | Date) => new Date(v)) })
       .from(interactions)
-      .where(and(eq(interactions.userId, userId), ne(interactions.type, "intro"), inArray(interactions.personId, ids)))
+      // Hearing back is a conversation: neither an intro they made nor a note the owner jotted is one.
+      .where(and(eq(interactions.userId, userId), notInArray(interactions.type, ["intro", "note"]), inArray(interactions.personId, ids)))
       .groupBy(interactions.personId),
     db.select({ timezone: userSettings.timezone }).from(userSettings).where(eq(userSettings.userId, userId)),
     dealsFor(ids),
@@ -181,6 +182,17 @@ export interface ThisWeek {
  * only urgent now when it leads the row of someone already long quiet.
  */
 const MUST_DO = new Set<NextStepKind>(["keep_promise", "promise_soon", "reminder", "send_draft", "meet_intro"]);
+/**
+ * A deal waits on the owner as a promise does once it is late in the pipeline or
+ * someone vouched for it: a term sheet out, an answer owed after the partner
+ * meeting, an intro not yet taken, the thank-you for an investment (all score
+ * 80 and over, spec 0007 section 3). An early deal's nudge is sized with the
+ * week like any reach-out, so a busy pipeline still folds.
+ */
+const DEAL_MUST_DO_SCORE = 80;
+/** True of a top step that is never folded under "N more can wait". */
+export const isMustDoStep = (s: NextStep | undefined): boolean =>
+  s != null && s.urgency === "now" && (MUST_DO.has(s.kind) || ((s.kind === "deal" || s.kind === "source_loop") && s.score >= DEAL_MUST_DO_SCORE));
 /** Before the owner's pace is known, a list with more never-contacted people than this leads with a few. */
 const FIRST_DAY = { foldAbove: 7, keep: 5 };
 
@@ -208,10 +220,7 @@ export async function thisWeek(d: Pick<Dashboard, "all" | "attention">, features
   const everyone: ThisWeek = { rows, steps, later: [], laterLabel: null, note: null };
   if (opts.fold === false || rows.length === 0) return everyone;
 
-  const isMustDo = (p: PersonRow) => {
-    const s = top(p.id);
-    return s != null && s.urgency === "now" && MUST_DO.has(s.kind);
-  };
+  const isMustDo = (p: PersonRow) => isMustDoStep(top(p.id));
   const isNew = (p: PersonRow) => p.lastInteractionAt == null && !isMustDo(p);
 
   const capacity = await ownerCapacity(now, timeZone);

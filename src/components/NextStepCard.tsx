@@ -4,7 +4,7 @@ import type { NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
 import { AdvanceDealButton, DealMoves } from "./DealControls";
 import { LogInteractionDialog } from "./LogInteractionDialog";
-import { AdvanceLpButton, FollowUpDoneButton, ReminderControls, UseCadenceButton } from "./QuickControls";
+import { AdvanceLpButton, FollowUpDoneButton, PassToldButton, ReminderControls, UseCadenceButton } from "./QuickControls";
 
 const URGENCY_STYLE: Record<NextStep["urgency"], string> = {
   now: "bg-red-50 text-red-800",
@@ -132,9 +132,26 @@ function StepAction({ step, personId, personName, features, people, currentStage
           {step.nextStage && currentStage && <AdvanceLpButton personId={personId} from={currentStage} to={step.nextStage} />}
         </span>
       );
-    case "deal":
-      // A move the log has already earned is one tap; every other deal step is done by talking to them.
-      return dealMoveOffer(step, features, deal) ?? <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Done? Log it" className="btn" testId={logTestId} />;
+    case "deal": {
+      // A move the log has already earned is one tap. Otherwise the step is done by talking to them, with a second
+      // way out where talking is not what is left: they already know it's a pass, or the choice is made on the deal.
+      const move = dealMoveOffer(step, features, deal);
+      if (move) return move;
+      const log = <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Done? Log it" className="btn" testId={logTestId} />;
+      if (!features.dealFlow || !step.companyId || !step.dealOffer) return log;
+      return (
+        <span className="flex flex-wrap gap-2">
+          {step.dealOffer === "open" ? (
+            <Link href={`/companies/${step.companyId}`} className="btn" data-testid={`open-deal-${step.companyId}`}>
+              Open {step.company}&apos;s deal
+            </Link>
+          ) : (
+            <PassToldButton companyId={step.companyId} />
+          )}
+          {log}
+        </span>
+      );
+    }
     case "reach_out":
     case "slipping":
     case "first_contact":

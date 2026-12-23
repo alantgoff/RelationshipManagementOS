@@ -292,8 +292,8 @@ describe("next-step decision model (spec 0004)", () => {
       expect(steps(contact({ ...cold, deal: deal() }))).toStrictEqual([{ ...diligence, urgency: "now" }]);
       expect(steps(contact({ health: "due", lastContactAt: daysAgo(25), deal: deal() }))).toStrictEqual([{ ...diligence, urgency: "soon" }]);
       // One that scores below the reach-out is lifted past it, as a promise is.
-      const followUp = steps(contact({ ...cold, deal: deal({ stage: "met", stageSince: daysAgo(3) }) }));
-      expect(followUp).toStrictEqual([{ kind: "deal", title: "Send Halcyon a follow-up and decide the next step", why: "First conversation 3 days ago.", urgency: "now", score: 60, ...CO }]);
+      const followUp = steps(contact({ ...cold, deal: deal({ stage: "met", stageSince: daysAgo(3), lastContactAt: daysAgo(3), lastMeetingAt: daysAgo(3) }) }));
+      expect(followUp).toStrictEqual([{ kind: "deal", title: "Send Halcyon a follow-up and decide the next step", why: "You spoke 3 days ago.", urgency: "now", score: 60, ...CO }]);
     });
 
     it("a reach-out with wording of its own stays beside the deal step", () => {
@@ -380,9 +380,9 @@ describe("next-step decision model (spec 0004)", () => {
       // Moved to Met at 23:30 on Sep 16 in New York (Sep 17 in UTC); it is now 09:00 on Sep 23 there.
       const moved = new Date("2026-09-17T03:30:00Z");
       const morning = new Date("2026-09-23T13:00:00Z");
-      const lead = contact({ health: "fresh", lastContactAt: moved, deal: deal({ stage: "met", stageSince: moved }) });
-      expect(top(lead, all, NY, morning)).toMatchObject({ kind: "deal", why: "It's been 7 days since you met.", urgency: "soon", score: 68 });
-      expect(top(lead, all, "UTC", morning)).toMatchObject({ kind: "deal", why: "First conversation 6 days ago.", urgency: "later", score: 30 });
+      const lead = contact({ health: "fresh", lastContactAt: moved, deal: deal({ stage: "met", stageSince: moved, lastContactAt: moved, lastMeetingAt: moved }) });
+      expect(top(lead, all, NY, morning)).toMatchObject({ kind: "deal", why: "It's been 7 days since you last spoke.", urgency: "soon", score: 68 });
+      expect(top(lead, all, "UTC", morning)).toMatchObject({ kind: "deal", why: "You spoke 6 days ago.", urgency: "later", score: 30 });
       // Paul was told at 16:00 on Sep 16 in New York: the day it moved there, the day before in UTC.
       const paul = contact({ name: "Paul", health: "fresh", lastContactAt: new Date("2026-09-16T20:00:00Z"), lastNonIntroContactAt: new Date("2026-09-16T20:00:00Z"), sourced: [{ ...CO, stage: "met", stageSince: moved }] });
       expect(steps(paul, all, NY, morning).map((s) => s.kind)).toEqual(["all_good"]);

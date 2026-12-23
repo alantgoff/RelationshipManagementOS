@@ -86,11 +86,17 @@ function closingLine(week: ThisWeek, unnamed: PersonRow[]): string | undefined {
   const more = unnamed.length;
   const wait = week.later.length;
   if (wait === 0) return more ? `${need(more)}.` : undefined;
-  if (week.note) return more ? `${more} more to start with; ${wait} can wait.` : week.note;
+  // The Deals page lists every deal step that is urgent now as waiting on the owner, so the brief says when some were folded.
+  const folded = week.later.filter((p) => {
+    const s = week.steps.get(p.id)?.[0];
+    return s?.kind === "deal" && s.urgency === "now";
+  }).length;
+  const deals = folded ? ` ${folded} of those ${folded === 1 ? "is a deal" : "are deals"} waiting on you.` : "";
+  if (week.note) return (more ? `${more} more to start with; ${wait} can wait.` : week.note) + deals;
   // A long first-day list: everyone folded has nothing logged, and so may some of those not named.
   const fresh = unnamed.filter((p) => p.lastInteractionAt == null).length;
   const untouched = `${fresh + wait} more you haven't logged anything with yet.`;
-  return more > fresh ? `${need(more - fresh)}, plus ${untouched}` : `Plus ${untouched}`;
+  return (more > fresh ? `${need(more - fresh)}, plus ${untouched}` : `Plus ${untouched}`) + deals;
 }
 
 export async function gatherBriefData(userId: string, now: Date, tz: string): Promise<BriefData> {

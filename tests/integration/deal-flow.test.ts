@@ -101,13 +101,14 @@ describe("VC-3: a deal's step belongs to the company's lead contact, and to nobo
   }
 
   const DECIDE = "Decide on Halcyon: a next meeting, or a clear pass";
-  it.each<[DealStage, number, Pick<NextStep, "title" | "why" | "urgency" | "score"> | null]>([
+  it.each<[DealStage, number, Pick<NextStep, "title" | "why" | "urgency" | "score" | "dealOffer"> | null]>([
     // Nothing is logged with the founder, so this is also their first contact: one step, at the first contact's rank (60).
     ["new", 6, { title: "Reach out to Halcyon", why: "New in your deal flow 6 days ago; nothing logged yet.", urgency: "soon", score: 60 }],
     ["new", 7, { title: "Reach out to Halcyon", why: "New in your deal flow 7 days ago; nothing logged yet.", urgency: "now", score: 66 }],
-    ["met", 6, { title: "Send Halcyon a follow-up and decide the next step", why: "First conversation 6 days ago.", urgency: "later", score: 30 }],
-    ["met", 7, { title: DECIDE, why: "It's been 7 days since you met.", urgency: "soon", score: 68 }],
-    ["met", 14, { title: DECIDE, why: "14 days since you met: founders remember a slow no.", urgency: "now", score: 76 }],
+    // No meeting is logged with anyone there, so Met goes by the day the stage was set.
+    ["met", 6, { title: "Send Halcyon a follow-up and decide the next step", why: "At Met since 6 days ago.", urgency: "later", score: 30 }],
+    ["met", 7, { title: DECIDE, why: "It's been 7 days at Met.", urgency: "soon", score: 68, dealOffer: "open" }],
+    ["met", 14, { title: DECIDE, why: "14 days at Met: founders remember a slow no.", urgency: "now", score: 76, dealOffer: "open" }],
     ["diligence", 6, null],
     ["diligence", 7, { title: "Move Halcyon's diligence forward", why: "In diligence for 7 days; last conversation 7 days ago.", urgency: "soon", score: 70 }],
     ["diligence", 21, { title: "Move Halcyon's diligence forward", why: "In diligence for 21 days; last conversation 21 days ago.", urgency: "now", score: 77 }],
@@ -115,7 +116,7 @@ describe("VC-3: a deal's step belongs to the company's lead contact, and to nobo
     ["partner_meeting", 3, { title: "Give Halcyon an answer after the partner meeting", why: "At partner meeting for 3 days.", urgency: "now", score: 82 }],
     ["term_sheet", 1, null],
     ["term_sheet", 2, { title: "Close Halcyon: where is the term sheet?", why: "Term sheet out for 2 days.", urgency: "now", score: 88 }],
-    ["passed", 14, { title: "Tell Priya it's a pass, and why", why: "You passed on Halcyon 14 days ago and haven't told them.", urgency: "soon", score: 63 }],
+    ["passed", 14, { title: "Tell Priya it's a pass, and why", why: "You passed on Halcyon 14 days ago; nothing logged with them since.", urgency: "soon", score: 63, dealOffer: "told" }],
     ["passed", 15, null],
     ["won", 3, null],
     ["lost", 3, null],
@@ -143,7 +144,7 @@ describe("VC-3: a deal's step belongs to the company's lead contact, and to nobo
     // A second tap, from a page that still shows New, changes nothing.
     expect(await advanceDealStage(companyId, "new", "met")).toEqual({ moved: false, stage: "met" });
     const after = await week();
-    expect(ofKind(after.steps.get(priya), "deal")).toMatchObject([{ title: "Send Halcyon a follow-up and decide the next step", why: "First conversation today.", urgency: "later", score: 30 }]);
+    expect(ofKind(after.steps.get(priya), "deal")).toMatchObject([{ title: "Send Halcyon a follow-up and decide the next step", why: "You spoke yesterday.", urgency: "later", score: 30 }]);
     expect(ofKind(after.steps.get(omar), "deal")).toEqual([]);
   });
 
@@ -270,7 +271,7 @@ describe("the Deals page's notes for the Monday meeting", () => {
     // Nobody is attached, so nothing is asked of anyone, however long the term sheet has been out.
     const empty = await createCompany({ name: "Empty Co", kind: "startup" });
     await atStage(empty.id, "term_sheet", 9);
-    // Zephyr has now waited two weeks for a decision.
+    // Zephyr's stage says two weeks, but they last spoke 9 days ago: a decision is owed soon, not yet urgently.
     await atStage(zed.companyId, "met", 14);
 
     const features = await ownerFeatures(OWNER);
@@ -281,9 +282,8 @@ describe("the Deals page's notes for the Monday meeting", () => {
       "New (1)\n- Loom Labs · Seed · Fintech, from Paul Reyes",
       "Moved (4)\n- Tidepool Energy → Diligence\n- Halcyon → Term sheet\n- Summit → Invested\n- Dropped → Passed",
       [
-        "Waiting on me (4)",
+        "Waiting on me (3)",
         "- Take Paul's intro to Loom Labs",
-        "- Decide on Zephyr: a next meeting, or a clear pass",
         "- Close Halcyon: where is the term sheet?",
         "- Check back with Quill",
       ].join("\n"),
@@ -304,7 +304,7 @@ describe("the Deals page's notes for the Monday meeting", () => {
     const dealt = board.filter((r) => r.step?.kind === "deal");
     expect(dealt.map((r) => [r.company, r.step?.urgency, r.step?.score])).toEqual([
       ["Loom Labs", "now", 84],
-      ["Zephyr", "now", 76],
+      ["Zephyr", "soon", 68],
       ["Halcyon", "now", 88],
       ["Dropped", "soon", 63],
       ["Quill", "now", 72],

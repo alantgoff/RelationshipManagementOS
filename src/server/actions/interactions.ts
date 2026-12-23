@@ -58,6 +58,8 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
               eq(companies.kind, "startup"),
               isNull(companies.sourcePersonId),
               sql`${companies.id} = (select ${people.companyId} from ${people} where ${people.id} = ${introducedPersonId} and ${people.userId} = ${userId})`,
+              // Someone introducing a colleague at their own company did not send the deal: it came in directly.
+              sql`${companies.id} is distinct from (select ${people.companyId} from ${people} where ${people.id} = ${input.personId} and ${people.userId} = ${userId})`,
             ),
           )
           .for("update")

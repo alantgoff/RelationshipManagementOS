@@ -108,6 +108,8 @@ export interface NextStep {
   company?: string;
   /** deal: the stage one tap would move the deal to ("Move Acme to Met"). */
   dealStageTo?: DealStage;
+  /** deal: what the card offers beside logging: "told" (one tap: the founder already knows) or "open" (the choice is made on the company's deal). */
+  dealOffer?: "told" | "open";
 }
 
 /** True of a person's top step when they are slipping by their rhythm, whichever step leads. */

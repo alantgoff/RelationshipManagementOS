@@ -133,7 +133,7 @@ export async function seedCompany(o: SeedCompany): Promise<string> {
 export async function clearDeals(): Promise<void> {
   const sql = e2eDb();
   try {
-    await sql`update companies set deal_stage = null, deal_stage_since = null, revisit_on = null, pass_reason = null where user_id = ${E2E_USER}`;
+    await sql`update companies set deal_stage = null, deal_stage_since = null, revisit_on = null, pass_reason = null, pass_told_at = null where user_id = ${E2E_USER}`;
   } finally {
     await sql.end();
   }

@@ -117,6 +117,9 @@ function normalizeRole(raw: string): Role | null {
     co_investor: "co_investor",
     deal_source: "deal_source",
     dealsource: "deal_source",
+    // The labels the app shows for these two (spec 0007), so a file written from the screen reads back.
+    investor: "co_investor",
+    advisor: "mentor",
   };
   const candidate = aliases[key] ?? key;
   return (ROLES as readonly string[]).includes(candidate) ? (candidate as Role) : null;

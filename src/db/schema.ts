@@ -16,6 +16,9 @@ import {
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import {
+  ASK_KINDS,
+  ASK_STATUSES,
+  CANDIDATE_STATES,
   COMPANY_KINDS,
   DEAL_SOURCE_QUALITIES,
   DEAL_STAGES,
@@ -32,6 +35,9 @@ export const interactionTypeEnum = pgEnum("interaction_type", INTERACTION_TYPES)
 export const companyKindEnum = pgEnum("company_kind", COMPANY_KINDS);
 export const roundEnum = pgEnum("round", ROUNDS);
 export const dealStageEnum = pgEnum("deal_stage", DEAL_STAGES);
+export const askKindEnum = pgEnum("ask_kind", ASK_KINDS);
+export const askStatusEnum = pgEnum("ask_status", ASK_STATUSES);
+export const candidateStateEnum = pgEnum("candidate_state", CANDIDATE_STATES);
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -111,6 +117,54 @@ export const companies = pgTable(
     uniqueIndex("companies_user_name_idx").on(t.userId, sql`lower(${t.name})`),
     index("companies_user_stage_idx").on(t.userId, t.dealStage),
     index("companies_source_idx").on(t.sourcePersonId),
+  ],
+);
+
+/** One thing a company needs: a hire, a customer, investors, advice (spec 0008). */
+export const asks = pgTable(
+  "asks",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: text("user_id").notNull(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    kind: askKindEnum("kind").notNull().default("other"),
+    title: text("title").notNull(),
+    detail: text("detail"),
+    status: askStatusEnum("status").notNull().default("open"),
+    /** When the owner took it on. Reopening keeps it: the clock is how long the company has waited. */
+    openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [index("asks_user_status_idx").on(t.userId, t.status), index("asks_company_idx").on(t.companyId)],
+);
+
+/** Someone who might help with an ask, and how far the intro has got. One row per ask and person. */
+export const askCandidates = pgTable(
+  "ask_candidates",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: text("user_id").notNull(),
+    askId: uuid("ask_id")
+      .notNull()
+      .references(() => asks.id, { onDelete: "cascade" }),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    state: candidateStateEnum("state").notNull().default("idea"),
+    /** When the state last changed to its current value. */
+    stateSince: timestamp("state_since", { withTimezone: true }).notNull().defaultNow(),
+    /** When the intro was made: set the first time the state reaches introduced, and kept as they move on. */
+    introducedAt: timestamp("introduced_at", { withTimezone: true }),
+    note: text("note"),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("ask_candidates_ask_person_idx").on(t.askId, t.personId),
+    index("ask_candidates_person_idx").on(t.personId),
+    index("ask_candidates_user_state_idx").on(t.userId, t.state),
   ],
 );
 

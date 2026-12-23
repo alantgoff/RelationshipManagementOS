@@ -1,0 +1,152 @@
+import { describe, expect, it } from "vitest";
+import { matchWords, suggestCandidates, type AskToMatch, type PersonToMatch } from "@/domain/matching";
+
+/** Spec 0008 section 2 (PS-3): who might help, with exact scores, and nobody on a weak guess. */
+
+const NOW = new Date("2026-09-24T15:00:00Z");
+const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
+const OKAPI = { id: "okapi", sector: "Logistics" };
+
+function person(id: string, over: Partial<PersonToMatch> = {}): PersonToMatch {
+  return {
+    id,
+    roles: [],
+    title: null,
+    tags: [],
+    companyId: null,
+    company: null,
+    companyKind: null,
+    companySector: null,
+    notes: null,
+    howWeMet: null,
+    // Due: neither warm nor cold, so warmth adds nothing unless a test says so.
+    health: "due",
+    lastContactAt: null,
+    archived: false,
+    ...over,
+  };
+}
+const hire: AskToMatch = { kind: "hire", title: "VP Sales", detail: null };
+const suggest = (ask: AskToMatch, people: PersonToMatch[], taken: string[] = []) => suggestCandidates(ask, OKAPI, people, new Set(taken));
+const one = (ask: AskToMatch, p: PersonToMatch) => suggest(ask, [p])[0] ?? null;
+
+describe("the words of an ask", () => {
+  it("are lower-cased, without common words, plural endings dropped", () => {
+    expect(matchWords("Intro to a design partner in logistics")).toEqual(["design", "partner", "logistic"]);
+    // A stem only has to be the same on both sides: "series" is "sery" in the ask and in a title alike.
+    expect(matchWords("Series A leads")).toEqual(["sery", "lead"]);
+    expect(matchWords("Led two Series A rounds")).toContain("sery");
+    expect(matchWords("Looking for companies, and heads of Sales!")).toEqual(["company", "head", "sale"]);
+    // Three letters are left alone: "gas" is not "ga".
+    expect(matchWords("Gas and bus fleets")).toEqual(["gas", "bus", "fleet"]);
+    expect(matchWords(null)).toEqual([]);
+  });
+});
+
+describe("fit: the role that usually helps", () => {
+  it("is worth 3, by kind of ask", () => {
+    const fit = (kind: AskToMatch["kind"], role: PersonToMatch["roles"][number]) => one({ kind, title: "Something", detail: null }, person("p", { roles: [role] }))?.score ?? null;
+    expect(fit("hire", "operator")).toBe(3);
+    expect(fit("customer", "corporate")).toBe(3);
+    expect(fit("investor", "co_investor")).toBe(3);
+    expect(fit("advice", "mentor")).toBe(3);
+    expect(fit("advice", "operator")).toBe(3);
+    expect(fit("advice", "founder")).toBe(3);
+    // The wrong role for the ask is no reason, and "other" asks have no usual helper.
+    expect(fit("hire", "corporate")).toBeNull();
+    expect(fit("other", "operator")).toBeNull();
+  });
+
+  it("an investor at a fund is worth 2 more on an investor ask", () => {
+    const leads: AskToMatch = { kind: "investor", title: "Series A leads", detail: null };
+    expect(one(leads, person("p", { roles: ["co_investor"], company: "Northstar Ventures", companyId: "n", companyKind: "investor" }))).toEqual({
+      personId: "p",
+      score: 5,
+      reason: "Investor · Northstar Ventures",
+    });
+    expect(one(hire, person("p", { roles: ["operator"], company: "Northstar Ventures", companyId: "n", companyKind: "investor" }))?.score).toBe(3);
+  });
+});
+
+describe("words", () => {
+  it("3 for a word in their title or tags, 2 in their company's name or sector, 1 in notes or how you met", () => {
+    expect(one(hire, person("p", { title: "VP of Sales", company: "Northwind", companyId: "n" }))).toEqual({ personId: "p", score: 6, reason: "VP of Sales at Northwind" });
+    expect(one(hire, person("p", { tags: ["sales"] }))).toEqual({ personId: "p", score: 3, reason: "tagged sales" });
+    expect(one({ kind: "other", title: "Logistics intro", detail: null }, person("p", { company: "Hollin Logistics", companyId: "h", health: "fresh" }))).toEqual({
+      personId: "p",
+      score: 3,
+      reason: "Hollin Logistics",
+    });
+    expect(one({ kind: "other", title: "Pricing, churn and packaging", detail: null }, person("p", { notes: "Rebuilt pricing and packaging twice; knows churn cold" }))).toEqual({
+      personId: "p",
+      score: 3,
+      reason: "your notes mention pricing and churn",
+    });
+  });
+
+  it("each word counts once, where it matches best, and words give at most 9", () => {
+    // "sales" is in the title (3) and the notes (1): 3, not 4.
+    expect(one(hire, person("p", { title: "Sales lead", notes: "Sales, sales, sales" }))?.score).toBe(3);
+    const long: AskToMatch = { kind: "other", title: "Head of enterprise sales marketing growth", detail: "pricing" };
+    expect(one(long, person("p", { title: "Head of enterprise sales, marketing and growth", tags: ["pricing"] }))?.score).toBe(9);
+  });
+
+  it("reads the detail as well as the title", () => {
+    const ask: AskToMatch = { kind: "hire", title: "First sales hire", detail: "Someone who has sold to warehouses" };
+    expect(one(ask, person("p", { roles: ["operator"], tags: ["warehouses"] }))).toEqual({ personId: "p", score: 6, reason: "Operator · tagged warehouses" });
+  });
+});
+
+describe("sector and warmth", () => {
+  it("the same sector as the asking company is worth 2, whatever the case", () => {
+    expect(one(hire, person("p", { roles: ["operator"], title: "COO", company: "Hollin", companyId: "h", companySector: "logistics" }))).toEqual({
+      personId: "p",
+      score: 5,
+      reason: "Operator · COO at Hollin · also in logistics",
+    });
+    expect(suggestCandidates(hire, { id: "okapi", sector: null }, [person("p", { roles: ["operator"], companySector: "Logistics" })])[0].score).toBe(3);
+  });
+
+  it("fresh or warm adds 1; cold or never contacted takes 1 away, which can drop someone off the list", () => {
+    const op = (health: PersonToMatch["health"]) => one(hire, person("p", { roles: ["operator"], health }))?.score ?? null;
+    expect(op("fresh")).toBe(4);
+    expect(op("warm")).toBe(4);
+    expect(op("due")).toBe(3);
+    expect(op("no_cadence")).toBe(3);
+    expect(op("cold")).toBeNull();
+    expect(op("never")).toBeNull();
+  });
+});
+
+describe("the list", () => {
+  it("is the spec's example: role, where they work, what they are tagged", () => {
+    const ines = person("ines", { roles: ["operator"], title: "VP Sales", company: "Northwind", companyId: "n", tags: ["sales", "b2b"], health: "warm" });
+    // Fit 3, "vp" and "sale" in the title 6, warm 1.
+    expect(suggest(hire, [ines])).toEqual([{ personId: "ines", score: 10, reason: "Operator · VP Sales at Northwind" }]);
+    const tagged = person("t", { roles: ["operator"], title: "COO", company: "Northwind", companyId: "n", tags: ["sales"], health: "warm" });
+    expect(suggest(hire, [tagged])).toEqual([{ personId: "t", score: 7, reason: "Operator · COO at Northwind · tagged sales" }]);
+  });
+
+  it("never names someone at the asking company, an archived person or an existing candidate", () => {
+    const fits = { roles: ["operator" as const], title: "VP Sales" };
+    const people = [person("inside", { ...fits, companyId: "okapi", company: "Okapi" }), person("gone", { ...fits, archived: true }), person("taken", fits), person("free", fits)];
+    expect(suggest(hire, people, ["taken"]).map((s) => s.personId)).toEqual(["free"]);
+  });
+
+  it("is at most five, best first, and ties go to whoever was spoken to most recently", () => {
+    const people = [
+      person("a", { roles: ["operator"], lastContactAt: daysAgo(40) }),
+      person("b", { roles: ["operator"], lastContactAt: daysAgo(5) }),
+      person("c", { roles: ["operator"], lastContactAt: null }),
+      person("d", { roles: ["operator"], title: "VP Sales" }),
+      person("e", { roles: ["operator"], tags: ["sales"] }),
+      person("f", { roles: ["operator"], lastContactAt: daysAgo(90) }),
+    ];
+    expect(suggest(hire, people).map((s) => [s.personId, s.score])).toEqual([["d", 9], ["e", 6], ["b", 3], ["a", 3], ["f", 3]]);
+  });
+
+  it("returns nobody rather than a weak guess", () => {
+    const people = [person("a", { health: "fresh" }), person("b", { notes: "Met at a sales conference" }), person("c", { company: "Hollin", companyId: "h", companySector: "Logistics" })];
+    expect(suggest(hire, people)).toEqual([]);
+  });
+});

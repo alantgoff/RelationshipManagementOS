@@ -105,9 +105,11 @@ A portfolio founder's ordinary reach-out is worded for the job: "Ask what
 
 ## 5. The ramp
 
-`portfolio` unlocks at level 5 ("Portfolio and LPs"). To keep every level at
-four features or fewer, `import` moves to level 4. Level 6's first goal
-becomes "Set an LP stage, rate a deal source, log an intro or take on an ask".
+`portfolio` unlocks at level 5 ("Portfolio and LPs"), whose tagline becomes
+"Help the companies you back, work the raise, and keep close to the people
+who send you deals." To keep every level at four features or fewer, `import`
+moves to level 4. Level 6's first goal becomes "Set an LP stage, rate a deal
+source, log an intro or take on an ask" (an ask counts toward `fundSignals`).
 
 ## 6. The assistant
 

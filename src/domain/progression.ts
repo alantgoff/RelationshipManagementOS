@@ -35,6 +35,8 @@ export const FEATURES = [
   "intros",
   /** Deal flow (spec 0007): the Deals and Companies pages, the company form and a deal's controls. */
   "dealFlow",
+  /** Portfolio support (spec 0008): the Portfolio page, what companies ask for and who might help. */
+  "portfolio",
   /** The iMessage agent's settings and what it knows. */
   "agent",
   /** Settings page: timezone and export. */
@@ -63,7 +65,7 @@ export interface ProgressStats {
   peopleWithRoles: number;
   /** People not archived with any detail beyond name, company and cadence (contact info, title, notes, tags…). */
   peopleWithDetails: number;
-  /** People with an LP stage, a deal-source quality, or an intro logged. */
+  /** People with an LP stage, a deal-source quality, or an intro logged, plus asks taken on. */
   fundSignals: number;
   /** Companies not archived that carry a deal. */
   deals: number;
@@ -141,11 +143,12 @@ export const LEVELS: Level[] = [
     number: 4,
     name: "Know them",
     tagline: "Jot down the details that make the next conversation better.",
-    unlocks: ["details", "richLogging", "peopleFilters"],
+    unlocks: ["details", "richLogging", "peopleFilters", "import"],
     whatsNew: [
       "Title, email, phone, notes and labels now live on each person, beside their company.",
       "Any conversation can carry notes, and there are more ways to log one.",
       "People has search, filters and sort, so you can find a founder by company, label or something they said.",
+      "Have your network in a spreadsheet? Import is now in the menu.",
     ],
     goals: [
       { label: "Add a company to your deal flow", stat: "deals", target: 1, href: "/companies/new" },
@@ -157,12 +160,12 @@ export const LEVELS: Level[] = [
   {
     number: 5,
     name: "Portfolio and LPs",
-    tagline: "Work the raise and the people who send you deals.",
-    unlocks: ["lpPipeline", "dealSources", "intros", "import"],
+    tagline: "Help the companies you back, work the raise, and keep close to the people who send you deals.",
+    unlocks: ["portfolio", "lpPipeline", "dealSources", "intros"],
     whatsNew: [
+      "Portfolio is in the menu. Write down what each company needs (a hire, a customer, investors), see who in your network might help, and keep track of every intro you make.",
       "Prospective LPs get a stage and a commitment, and People has an LP board with committed and soft-circled totals.",
       "Rate the people who send you deals, and log their intros. An intro to someone at a startup records who sent you the deal.",
-      "Have your network in a spreadsheet? Import is now in the menu.",
     ],
     goals: [
       { label: "Add details for 3 people", stat: "peopleWithDetails", target: 3, href: "/people" },
@@ -181,7 +184,7 @@ export const LEVELS: Level[] = [
       "Settings also has your timezone, default schedules by role, and export.",
     ],
     goals: [
-      { label: "Set an LP stage, rate a deal source or log an intro", stat: "fundSignals", target: 1, href: "/people" },
+      { label: "Set an LP stage, rate a deal source, log an intro or take on an ask", stat: "fundSignals", target: 1, href: "/people" },
       { label: "Log 15 conversations", stat: "interactions", target: 15, href: "/people" },
       { label: "Conversations on 5 different days", stat: "activeDays", target: 5, href: "/people" },
     ],

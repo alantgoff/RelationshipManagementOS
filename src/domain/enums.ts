@@ -156,3 +156,39 @@ export const HEALTH_LABELS: Record<Health, string> = {
   due: "Due",
   cold: "Cold",
 };
+
+/** What a company needs (spec 0008): the kind decides who usually helps. */
+export const ASK_KINDS = ["hire", "customer", "investor", "advice", "other"] as const;
+export type AskKind = (typeof ASK_KINDS)[number];
+
+export const ASK_KIND_LABELS: Record<AskKind, string> = {
+  hire: "A hire",
+  customer: "A customer or partner",
+  investor: "Investors",
+  advice: "Advice",
+  other: "Something else",
+};
+
+export const ASK_STATUSES = ["open", "done", "dropped"] as const;
+export type AskStatus = (typeof ASK_STATUSES)[number];
+
+/** Where someone stands on an ask, in the order an intro moves (spec 0008). */
+export const CANDIDATE_STATES = ["idea", "asked", "introduced", "helped", "no_fit"] as const;
+export type CandidateState = (typeof CANDIDATE_STATES)[number];
+
+export const CANDIDATE_STATE_LABELS: Record<CandidateState, string> = {
+  idea: "Idea",
+  asked: "Asked",
+  introduced: "Introduced",
+  helped: "Helped",
+  no_fit: "No fit",
+};
+
+/** Where a one-tap move takes a candidate next; null where they rest. */
+export const CANDIDATE_NEXT: Record<CandidateState, CandidateState | null> = {
+  idea: "asked",
+  asked: "introduced",
+  introduced: "helped",
+  helped: null,
+  no_fit: null,
+};

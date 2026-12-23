@@ -1,12 +1,14 @@
 import { safeTimeZone } from "@/lib/time";
 import { calendarDaysBetween, dayAfter, shortDay } from "./calendar-days";
+import { askSteps, portfolioReachOut, type Candidacy, type OpenAsk } from "./ask-steps";
 import { dealSteps, sourceLoopSteps, type DealSnapshot, type SourcedDeal } from "./deal-steps";
-import { LP_STAGE_LABELS, type DealSourceQuality, type DealStage, type Health, type LpStage, type Role } from "./enums";
+import { LP_STAGE_LABELS, type CandidateState, type DealSourceQuality, type DealStage, type Health, type LpStage, type Role } from "./enums";
 import type { Learned } from "./history";
 import { hasPlan, rhythmSteps, suggestedSchedule, trustedRhythm } from "./learned-steps";
 import { stageDays, stallLevel, UNSTICK } from "./lp-clock";
 import { ago, every, gap, plural } from "./phrases";
 import type { FeatureFlags } from "./progression";
+import { rank, standInForFirstTouch } from "./step-rank";
 
 // Callers that prepare snapshots count days exactly as the model does.
 export { calendarDaysBetween };
@@ -58,6 +60,12 @@ export interface ContactSnapshot {
   deal?: DealSnapshot | null;
   /** Deals this person sent the owner (spec 0007). */
   sourced?: SourcedDeal[];
+  /** Open asks at their company, when they are its lead contact (spec 0008). */
+  asks?: OpenAsk[];
+  /** Open asks they might help with (spec 0008). */
+  candidacies?: Candidacy[];
+  /** The portfolio company they work at, by name (spec 0008). */
+  portfolioCompany?: string | null;
 }
 
 export type NextStepKind =
@@ -77,6 +85,7 @@ export type NextStepKind =
   | "fit_cadence"
   | "deal"
   | "source_loop"
+  | "ask"
   | "all_good";
 
 export interface NextStep {
@@ -110,6 +119,10 @@ export interface NextStep {
   dealStageTo?: DealStage;
   /** deal: what the card offers beside logging: "told" (one tap: the founder already knows) or "open" (the choice is made on the company's deal). */
   dealOffer?: "told" | "open";
+  /** ask: the ask the step is about (its company is `companyId`). */
+  askId?: string;
+  /** ask: the one-tap move the step offers ("Asked"), from the state the page showed. */
+  candidate?: { id: string; from: CandidateState; to: CandidateState };
 }
 
 /** True of a person's top step when they are slipping by their rhythm, whichever step leads. */
@@ -192,6 +205,8 @@ function unstickStep(c: ContactSnapshot, stage: LpStage): string {
 function tailoredReachOut(c: ContactSnapshot, f: FeatureFlags): string | null {
   if (f.lpPipeline && c.lpStage && isLp(c)) return lpStep(c, c.lpStage);
   if (!f.roles) return null;
+  const backed = portfolioReachOut(c, f);
+  if (backed) return backed.reachOut;
   const role = topRole(c.roles);
   if (!role) return null;
   if (role === "deal_source" && f.dealSources) {
@@ -204,14 +219,13 @@ function tailoredReachOut(c: ContactSnapshot, f: FeatureFlags): string | null {
 function tailoredFirstContact(c: ContactSnapshot, f: FeatureFlags): string | null {
   if (f.lpPipeline && c.lpStage && isLp(c) && (c.lpStage === "passed" || c.lpStage === "committed")) return lpStep(c, c.lpStage);
   if (!f.roles) return null;
+  const backed = portfolioReachOut(c, f);
+  if (backed) return backed.first;
   const role = topRole(c.roles);
   // The most fund-relevant role wins; family and friends just aren't told to introduce themselves.
   if (role === "prospective_lp" && isPersonal(c.roles)) return PERSONAL_PITCH;
   return (role && ROLE_WORDING[role]?.first) || null;
 }
-
-const URGENCY_RANK: Record<NextStep["urgency"], number> = { now: 2, soon: 1, later: 0 };
-const moreUrgent = (a: NextStep["urgency"], b: NextStep["urgency"]) => (URGENCY_RANK[a] >= URGENCY_RANK[b] ? a : b);
 
 /** Every step that applies to `c`, best first. */
 export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZone = "UTC"): NextStep[] {
@@ -363,7 +377,7 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
   // Deals (spec 0007): what the deal asks of its lead contact, and what is owed to whoever sent one.
   const deal = dealSteps(c, now, tz, f);
   if (deal[0]) standInForFirstTouch(steps, deal[0], c.deal?.stage === "new");
-  steps.push(...deal, ...sourceLoopSteps(c, now, tz, f));
+  steps.push(...deal, ...sourceLoopSteps(c, now, tz, f), ...askSteps(c, now, tz, f));
 
   // What the log has taught stays out of the way of a raise step or a pending intro, as a reach-out does;
   // it stands aside for a deal step too, so nobody is called slipping while their deal is speaking.
@@ -415,76 +429,6 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
   }
 
   return rank(steps);
-}
-
-/**
- * A deal's step is its company's wording of a first contact, and at New of the
- * intro to answer ("Take Paul's intro to Halcyon"): one act, so it is shown
- * once, in the deal's words. At New the deal step keeps the rank the step it
- * replaces had; later in the deal the table's own urgency stands. An LP's
- * intro keeps its own step: it moves their stage.
- */
-function standInForFirstTouch(steps: NextStep[], deal: NextStep, isNew: boolean): void {
-  const same = (s: NextStep) => s.kind === "first_contact" || (isNew && s.kind === "meet_intro" && s.nextStage == null);
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const s = steps[i];
-    if (!same(s)) continue;
-    if (isNew) {
-      deal.score = Math.max(deal.score, s.score);
-      deal.urgency = moreUrgent(deal.urgency, s.urgency);
-    }
-    steps.splice(i, 1);
-  }
-}
-
-/** Owed to someone who sent the owner a person or a deal: it leads even a reach-out with wording of its own. */
-const LOOPS: NextStepKind[] = ["close_intro_loop", "source_loop"];
-/** Reasons to get in touch that say more than a generic "Reach out". */
-const STANDS_IN: NextStepKind[] = ["keep_promise", "promise_soon", "open_promise", "deal", ...LOOPS];
-const hasTarget = (s: NextStep) => s.followUpId != null || s.reminderId != null;
-
-/**
- * Order the steps. A specific reason to get in touch (a promise, a deal's
- * step, a thank-you) stands in for a generic "Reach out" and is at least as
- * urgent; a thank-you, or word back to whoever sent a deal, leads a cold
- * introducer; "nothing needed" only stands alone; the same action never shows
- * twice (a promise or reminder keeps its one-tap action). Slipping is a
- * reach-out the rhythm raised, and is treated as one; whatever leads in its
- * place is marked `slipping`.
- */
-function rank(steps: NextStep[]): NextStep[] {
-  let out = [...steps];
-  const reach = out.find((s) => s.kind === "reach_out" || s.kind === "slipping");
-  const slip = reach?.kind === "slipping" ? reach : null;
-  if (reach) {
-    const kinds = reach.generic ? STANDS_IN : LOOPS;
-    const specific = out.filter((s) => kinds.includes(s.kind)).sort((a, b) => b.score - a.score)[0];
-    if (specific) {
-      const lifted = specific.score <= reach.score;
-      if (lifted) specific.score = reach.score + 1;
-      // Whatever leads or replaces the reach-out is at least as urgent as it was.
-      if (lifted || reach.generic) specific.urgency = moreUrgent(specific.urgency, reach.urgency);
-      if (reach.generic) out = out.filter((s) => s !== reach);
-    }
-  }
-  if (out.some((s) => s.kind !== "all_good" && s.kind !== "set_cadence" && s.urgency !== "later")) out = out.filter((s) => s.kind !== "all_good");
-  out.sort((a, b) => b.score - a.score);
-  const kept: NextStep[] = [];
-  const at = new Map<string, number>();
-  for (const s of out) {
-    const key = s.title.trim().toLowerCase();
-    const i = at.get(key);
-    if (i === undefined) {
-      at.set(key, kept.length);
-      kept.push(s);
-    } else if (!hasTarget(kept[i]) && hasTarget(s)) {
-      // Same words twice: keep the higher rank, but as the promise or reminder it is.
-      kept[i] = { ...s, score: kept[i].score, urgency: moreUrgent(kept[i].urgency, s.urgency) };
-    }
-  }
-  // When a promise or thank-you leads instead, it says they are slipping and why, so This week still lists them.
-  if (slip && kept[0] && kept[0] !== slip) kept[0] = { ...kept[0], slipping: true, learnedNote: kept[0].learnedNote ?? slip.learnedNote };
-  return kept;
 }
 
 /** The next step and up to `also` more. */

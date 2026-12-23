@@ -19,15 +19,23 @@ const none: ProgressStats = {
 const lots: ProgressStats = Object.fromEntries(Object.keys(none).map((k) => [k, 99])) as unknown as ProgressStats;
 
 describe("guided ramp levels", () => {
-  it("are the six of spec 0007 section 5: name, tagline and what each unlocks", () => {
+  it("are the six of spec 0007 section 5, with portfolio support at level 5 and import a level earlier (spec 0008 section 5)", () => {
     expect(LEVELS.map((l) => [l.number, l.name, l.tagline, l.unlocks])).toEqual([
       [1, "Your network", "Add the founders, investors and operators you need to stay close to, and log it when you talk.", []],
       [2, "Keep your word", "Write down what you promised, and tick it off when it's done.", ["followUps", "reminders"]],
       [3, "Deal flow", "Track the companies you're looking at, from first call to decision.", ["dealFlow", "roles", "customCadence", "archive"]],
-      [4, "Know them", "Jot down the details that make the next conversation better.", ["details", "richLogging", "peopleFilters"]],
-      [5, "Portfolio and LPs", "Work the raise and the people who send you deals.", ["lpPipeline", "dealSources", "intros", "import"]],
+      [4, "Know them", "Jot down the details that make the next conversation better.", ["details", "richLogging", "peopleFilters", "import"]],
+      [5, "Portfolio and LPs", "Help the companies you back, work the raise, and keep close to the people who send you deals.", ["portfolio", "lpPipeline", "dealSources", "intros"]],
       [6, "Your assistant", "You've logged plenty by hand. Time for help: an assistant you text.", ["agent", "settings"]],
     ]);
+  });
+
+  it("never add more than four features at a level", () => {
+    for (const l of LEVELS) expect(l.unlocks.length, l.name).toBeLessThanOrEqual(4);
+    expect(featuresAt(4).portfolio).toBe(false);
+    expect(featuresAt(5).portfolio).toBe(true);
+    expect(featuresAt(4).import).toBe(true);
+    expect(featuresAt(3).import).toBe(false);
   });
 
   it("keep their goals, and level 4 also asks for a company in the deal flow, which level 3's tools can add", () => {

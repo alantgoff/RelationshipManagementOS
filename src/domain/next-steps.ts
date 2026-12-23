@@ -1,11 +1,15 @@
-import { localDate, safeTimeZone } from "@/lib/time";
-import type { DealSnapshot, SourcedDeal } from "./deal-steps";
+import { safeTimeZone } from "@/lib/time";
+import { calendarDaysBetween, dayAfter, shortDay } from "./calendar-days";
+import { dealSteps, sourceLoopSteps, type DealSnapshot, type SourcedDeal } from "./deal-steps";
 import { LP_STAGE_LABELS, type DealSourceQuality, type DealStage, type Health, type LpStage, type Role } from "./enums";
 import type { Learned } from "./history";
 import { hasPlan, rhythmSteps, suggestedSchedule, trustedRhythm } from "./learned-steps";
 import { stageDays, stallLevel, UNSTICK } from "./lp-clock";
 import { ago, every, gap, plural } from "./phrases";
 import type { FeatureFlags } from "./progression";
+
+// Callers that prepare snapshots count days exactly as the model does.
+export { calendarDaysBetween };
 
 /**
  * The next-step decision model (spec 0004). A pure function of one contact's
@@ -20,6 +24,9 @@ import type { FeatureFlags } from "./progression";
  * What the owner's log has taught (spec 0005) refines it: the rhythm rules are
  * in learned-steps.ts and the LP stage clock in lp-clock.ts. A snapshot without
  * `learned`, `lpStageSince` and `madeAt` gets spec 0004's output exactly.
+ *
+ * Deals (spec 0007) add their own steps from deal-steps.ts; a snapshot without
+ * `deal` and `sourced` is untouched by them.
  */
 
 export interface ContactSnapshot {
@@ -131,7 +138,7 @@ export const LP_PLAYBOOK: Record<LpStage, { step: string; next: LpStage | null }
 };
 
 /** The most fund-relevant role decides the wording, except where a personal tie makes it absurd. */
-const ROLE_PRIORITY: Role[] = ["committed_lp", "prospective_lp", "co_investor", "deal_source", "founder", "mentor", "family", "friend", "service_provider", "other"];
+const ROLE_PRIORITY: Role[] = ["committed_lp", "prospective_lp", "co_investor", "deal_source", "founder", "operator", "corporate", "mentor", "family", "friend", "service_provider", "other"];
 
 const ROLE_WORDING: Partial<Record<Role, { reachOut: string; first: string }>> = {
   committed_lp: { reachOut: "Share a portfolio update", first: "Share a portfolio update" },
@@ -139,6 +146,8 @@ const ROLE_WORDING: Partial<Record<Role, { reachOut: string; first: string }>> =
   co_investor: { reachOut: "Compare notes on a deal you're looking at", first: "Compare theses over a call" },
   deal_source: { reachOut: "Ask what they're seeing", first: "Tell them what you invest in" },
   founder: { reachOut: "Ask how it's going and offer one way to help", first: "Learn what they're building" },
+  operator: { reachOut: "Ask what they're working on and who's great", first: "Learn what they do best and what they'd want next" },
+  corporate: { reachOut: "Ask what they're buying and building", first: "Learn what they need from startups" },
   // Nothing logged doesn't mean never met: these assume a relationship already exists.
   mentor: { reachOut: "Send an update and ask for advice", first: "Send an update and ask for advice" },
   family: { reachOut: "Call or make plans", first: "Call or make plans" },
@@ -147,20 +156,6 @@ const ROLE_WORDING: Partial<Record<Role, { reachOut: string; first: string }>> =
 
 const isPersonal = (roles: Role[]) => roles.includes("family") || roles.includes("friend");
 const isLp = (c: ContactSnapshot) => c.roles.includes("prospective_lp") || c.roles.includes("committed_lp");
-
-/* ───────────── Calendar days in the owner's timezone ───────────── */
-
-const dayNumber = (d: Date, tz: string) => Date.parse(`${localDate(d, tz)}T00:00:00Z`) / 86_400_000;
-
-/** Calendar days from `from` to `to` in `tz` (positive when `to` is later). */
-export function calendarDaysBetween(from: Date, to: Date, tz: string): number {
-  return Math.round(dayNumber(to, tz) - dayNumber(from, tz));
-}
-
-/** The calendar day `n` days after `d` in `tz`, as YYYY-MM-DD. */
-function dayAfter(d: Date, n: number, tz: string): string {
-  return new Date((dayNumber(d, tz) + n) * 86_400_000).toISOString().slice(0, 10);
-}
 
 /** "it was due yesterday", "it's due today", "it's due tomorrow", "it's due in 3 days" */
 function dueText(dayDelta: number): string {
@@ -363,8 +358,13 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
     break;
   }
 
-  // What the log has taught stays out of the way of a raise step or a pending intro, as a reach-out does.
-  const rhythm = raiseStepAdded ? null : trustedRhythm(c, since);
+  // Deals (spec 0007): what the deal asks of its lead contact, and what is owed to whoever sent one.
+  const deal = dealSteps(c, now, tz, f);
+  steps.push(...deal, ...sourceLoopSteps(c, now, tz, f));
+
+  // What the log has taught stays out of the way of a raise step or a pending intro, as a reach-out does;
+  // it stands aside for a deal step too, so nobody is called slipping while their deal is speaking.
+  const rhythm = raiseStepAdded || deal.length > 0 ? null : trustedRhythm(c, since);
 
   if (!raiseStepAdded && since != null) {
     const t = tailoredReachOut(c, f);
@@ -391,8 +391,7 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
         steps.push({ kind: "reach_out", title: t ?? "Reach out", why: `You aim for ${every(c.cadenceDays)}, ${when}.`, urgency: "soon", score: 38 + quality, generic: !t });
       } else {
         const dueOn = dayAfter(c.lastContactAt!, c.cadenceDays, tz);
-        const label = new Date(`${dueOn}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-        steps.push({ kind: "all_good", title: "Nothing needed right now", why: `You were in touch ${ago(since)}; next touch around ${label}.`, urgency: "later", score: 0, dueOn });
+        steps.push({ kind: "all_good", title: "Nothing needed right now", why: `You were in touch ${ago(since)}; next touch around ${shortDay(dueOn)}.`, urgency: "later", score: 0, dueOn });
       }
     }
   }
@@ -412,24 +411,27 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
   return rank(steps);
 }
 
+/** Owed to someone who sent the owner a person or a deal: it leads even a reach-out with wording of its own. */
+const LOOPS: NextStepKind[] = ["close_intro_loop", "source_loop"];
 /** Reasons to get in touch that say more than a generic "Reach out". */
-const STANDS_IN: NextStepKind[] = ["keep_promise", "promise_soon", "open_promise", "close_intro_loop"];
+const STANDS_IN: NextStepKind[] = ["keep_promise", "promise_soon", "open_promise", "deal", ...LOOPS];
 const hasTarget = (s: NextStep) => s.followUpId != null || s.reminderId != null;
 
 /**
- * Order the steps. A specific reason to get in touch (a promise, a thank-you)
- * stands in for a generic "Reach out" and is at least as urgent; a thank-you
- * leads a cold introducer; "nothing needed" only stands alone; the same action
- * never shows twice (a promise or reminder keeps its one-tap action). Slipping
- * is a reach-out the rhythm raised, and is treated as one; whatever leads in
- * its place is marked `slipping`.
+ * Order the steps. A specific reason to get in touch (a promise, a deal's
+ * step, a thank-you) stands in for a generic "Reach out" and is at least as
+ * urgent; a thank-you, or word back to whoever sent a deal, leads a cold
+ * introducer; "nothing needed" only stands alone; the same action never shows
+ * twice (a promise or reminder keeps its one-tap action). Slipping is a
+ * reach-out the rhythm raised, and is treated as one; whatever leads in its
+ * place is marked `slipping`.
  */
 function rank(steps: NextStep[]): NextStep[] {
   let out = [...steps];
   const reach = out.find((s) => s.kind === "reach_out" || s.kind === "slipping");
   const slip = reach?.kind === "slipping" ? reach : null;
   if (reach) {
-    const kinds: NextStepKind[] = reach.generic ? STANDS_IN : ["close_intro_loop"];
+    const kinds = reach.generic ? STANDS_IN : LOOPS;
     const specific = out.filter((s) => kinds.includes(s.kind)).sort((a, b) => b.score - a.score)[0];
     if (specific) {
       const lifted = specific.score <= reach.score;

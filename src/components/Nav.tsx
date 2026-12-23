@@ -15,7 +15,7 @@ export function Nav({ clerkEnabled, features, settingsAlways = false }: { clerkE
   ];
   return (
     <header className="border-b border-border bg-card">
-      {/* On a phone the links get a row of their own, which scrolls if they outgrow it; from sm up it is one row. */}
+      {/* On a phone the links get a row of their own, which wraps onto a second when they outgrow it, so none is ever off the edge; from sm up it is one row. */}
       <nav className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-x-1 px-4 py-2" aria-label="Main">
         <Link href="/" className="mr-3 shrink-0 font-semibold tracking-tight">
           Relationship OS
@@ -23,7 +23,7 @@ export function Nav({ clerkEnabled, features, settingsAlways = false }: { clerkE
         <span className="ml-auto flex shrink-0 items-center sm:order-last">
           {clerkEnabled ? <UserButton /> : <span className="text-xs text-muted">dev user</span>}
         </span>
-        <div className="-mx-2 flex w-full items-center gap-1 overflow-x-auto sm:mx-0 sm:w-auto">
+        <div className="-mx-2 flex w-full flex-wrap items-center gap-x-1 sm:mx-0 sm:w-auto">
           {links.map((l) => (
             <Link
               key={l.href}

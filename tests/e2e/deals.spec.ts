@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { clearDeals, isoDaysFromNow, scrollsSideways, seedCompany, seedPerson, setRamp, uniq } from "./helpers";
+import { clearDeals, e2eDb, isoDaysFromNow, scrollsSideways, seedCompany, seedPerson, setRamp, uniq } from "./helpers";
 
 /**
  * Spec 0007: companies are records of their own, a startup's deal moves
@@ -210,6 +210,90 @@ test.describe("a deal's next step", () => {
   });
 });
 
+test.describe("the stage picker and the keyboard", () => {
+  /** A deal as the database holds it. */
+  async function onFile(companyId: string) {
+    const sql = e2eDb();
+    try {
+      const [row] = await sql<{ stage: string; checkBack: Date | null }[]>`select deal_stage as stage, revisit_on as "checkBack" from companies where id = ${companyId}`;
+      return row;
+    } finally {
+      await sql.end();
+    }
+  }
+  /** Every server action the page sends from here on. */
+  function watchSaves(page: Page): string[] {
+    const saves: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && r.headers()["next-action"]) saves.push(r.url());
+    });
+    return saves;
+  }
+
+  test("arrowing through the stages saves only the one Enter lands on, and the picker keeps focus", async ({ page }) => {
+    const company = uniq("Halcyon");
+    const companyId = await seedCompany({ name: company, stage: "term_sheet", stageDaysAgo: 4 });
+    await page.goto(`/companies/${companyId}`);
+    const picker = page.getByLabel("Deal stage");
+    await expect(picker).toHaveValue("term_sheet");
+    const saves = watchSaves(page);
+    await picker.focus();
+
+    // Down twice: through Tracking to Invested. Nothing is written on the way, least of all a check-back date.
+    await page.keyboard.press("ArrowDown");
+    await expect(picker).toHaveValue("tracking");
+    await page.keyboard.press("ArrowDown");
+    await expect(picker).toHaveValue("won");
+    await expect(picker).toBeFocused();
+    await expect(page.getByTestId("deal-stage-hint")).toHaveText("Press Enter to save");
+    await expect(page.getByTestId("deal-stage")).toHaveText("Term sheet");
+    expect(saves).toHaveLength(0);
+    expect(await onFile(companyId)).toEqual({ stage: "term_sheet", checkBack: null });
+
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("deal-stage")).toHaveText("Invested");
+    await expect(page.getByTestId("deal-stage-hint")).toHaveText("");
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveValue("won");
+    expect(saves).toHaveLength(1);
+    expect(await onFile(companyId)).toEqual({ stage: "won", checkBack: null });
+
+    await page.reload();
+    await expect(page.getByLabel("Deal stage")).toHaveValue("won");
+    await expect(page.getByTestId("deal-stage")).toHaveText("Invested");
+  });
+
+  test("a stage reached with the keyboard is saved when focus leaves the picker", async ({ page }) => {
+    const company = uniq("Juniper");
+    const companyId = await seedCompany({ name: company, stage: "new", stageDaysAgo: 2 });
+    await page.goto(`/companies/${companyId}`);
+    const picker = page.getByLabel("Deal stage");
+    await expect(picker).toHaveValue("new");
+    const saves = watchSaves(page);
+    await picker.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(picker).toHaveValue("diligence");
+    expect(await onFile(companyId)).toEqual({ stage: "new", checkBack: null });
+
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId("deal-stage")).toHaveText("Diligence");
+    expect(saves).toHaveLength(1);
+    expect(await onFile(companyId)).toEqual({ stage: "diligence", checkBack: null });
+  });
+
+  test("a stage picked without the keyboard is saved at once", async ({ page }) => {
+    const company = uniq("Tessera");
+    const companyId = await seedCompany({ name: company, stage: "met", stageDaysAgo: 2 });
+    await page.goto(`/companies/${companyId}`);
+    const saves = watchSaves(page);
+    await page.getByLabel("Deal stage").selectOption("partner_meeting");
+    await expect(page.getByTestId("deal-stage")).toHaveText("Partner meeting");
+    await expect(page.getByTestId("deal-stage-hint")).toHaveText("");
+    expect(saves).toHaveLength(1);
+  });
+});
+
 test.describe("deal flow and the guided ramp", () => {
   test.afterAll(async () => setRamp({ level: 1, showAll: true }));
 
@@ -292,6 +376,8 @@ test.describe("deal flow and the guided ramp", () => {
 });
 
 test.describe("deal flow on a phone", () => {
+  test.afterAll(async () => setRamp({ level: 1, showAll: true }));
+
   test("Deals, Companies and a company page never scroll sideways", async ({ page }) => {
     const company = uniq("Extraordinarily Long Company Name Holdings International");
     const sender = await seedPerson({ name: uniq("Bartholomew Featherstonehaugh-Montgomery"), roles: ["deal_source"] });
@@ -303,9 +389,19 @@ test.describe("deal flow on a phone", () => {
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       expect(await scrollsSideways(page), `${path} scrolls sideways`).toBe(false);
     }
-    // Every entry in the menu can be reached, whatever the width.
-    const settings = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Settings" });
-    await settings.scrollIntoViewIfNeeded();
-    await expect(settings).toBeInViewport();
+  });
+
+  test("at level 6 every entry in the menu shows without scrolling, Settings included", async ({ page }) => {
+    await setRamp({ level: 6, showAll: false });
+    const nav = page.getByRole("navigation", { name: "Main" });
+    for (const width of [360, 375, 390, 414]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto("/");
+      const links = nav.getByRole("link");
+      await expect(links).toHaveText(["Relationship OS", "This week", "Deals", "People", "Companies", "Import", "Settings"]);
+      // Nothing is off the edge of the menu or cut by it: each entry is whole on the screen as the page opens.
+      for (const link of await links.all()) await expect(link, `${await link.textContent()} at ${width}px`).toBeInViewport({ ratio: 1 });
+      expect(await scrollsSideways(page), `the page scrolls sideways at ${width}px`).toBe(false);
+    }
   });
 });

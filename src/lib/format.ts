@@ -1,19 +1,19 @@
+import { calendarDaysBetween } from "@/domain/calendar-days";
+import { ago } from "@/domain/phrases";
 import { localDate } from "@/lib/time";
 
 const DAY = 86_400_000;
 
-export function formatDate(d: Date | string | null | undefined): string {
-  if (!d) return "";
-  const date = typeof d === "string" ? new Date(d) : d;
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-}
-
-export function daysAgo(d: Date | null | undefined, now = new Date()): string {
+/**
+ * "today", "yesterday", "12 days ago", or "never": whole calendar days in the
+ * owner's `timeZone`, as the company pages count them (`lastSpoke`), so a
+ * person's page and their company's give one answer. A conversation dated to
+ * a day is stored at noon; counted in 24-hour spans it read a day short every
+ * morning. One dated ahead reads "today".
+ */
+export function daysAgo(d: Date | null | undefined, timeZone: string, now = new Date()): string {
   if (!d) return "never";
-  const days = Math.floor((now.getTime() - d.getTime()) / DAY);
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  return `${days} days ago`;
+  return ago(Math.max(0, calendarDaysBetween(d, now, timeZone)));
 }
 
 /** Calendar days from `from` to `to` in `timeZone` (positive when `to` is later). */

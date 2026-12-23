@@ -4,12 +4,15 @@ import { agentActions, followUps, memoryFacts, pendingActions, people, reminders
 import { dayLabel, suggestDueDate } from "@/domain/due-dates";
 import { HEALTH_LABELS, LP_STAGE_LABELS } from "@/domain/enums";
 import { encrypt } from "@/lib/crypto";
+import { companyEdit, companyKey } from "@/lib/company-name";
 import { addDays, localDate, zonedTimeToUtc } from "@/lib/time";
 import { logInteraction, setFollowUpDone } from "@/server/actions/interactions";
 import { createPerson, setLpStage, updatePerson } from "@/server/actions/people";
 import { completeReminder, createReminder } from "@/server/actions/reminders";
+import { listCompanyNames } from "@/server/company-helpers";
 import { listPeople } from "@/server/queries/people";
 import { getPerson } from "@/server/queries/person";
+import { UserError } from "@/server/user-error";
 import type { PersonInput } from "@/server/validation";
 import { approveDraft, rejectDraft } from "./drafts";
 import { parseToolArguments, type ToolCall } from "./llm";
@@ -87,6 +90,34 @@ export function toPersonInput(p: NonNullable<Awaited<ReturnType<typeof getPerson
   };
 }
 
+/**
+ * What a changed company name means for the company the person is linked to:
+ * "rename" renames that company for everyone there, anything else links them to
+ * the company of the new name. A name the owner has no company for could be
+ * either, and only they know, so nothing is written until the model has asked.
+ */
+async function companyChangeFor(a: Args<"update_person">, who: string, linked: string | null): Promise<"rename" | "move" | undefined> {
+  const typed = a.company?.trim();
+  if (!typed || !linked) return undefined;
+  // The same company in another case (a text is often all lower case) makes no second company: its spelling changes only when asked.
+  if (companyKey(typed) === companyKey(linked)) return a.company_change === "rename" ? "rename" : undefined;
+  const edit = companyEdit(linked, typed, (await listCompanyNames()).map((c) => c.name));
+  // Only the spacing changed ("HalcyonAI", "Halcyon AI"): a correction of the company's own name.
+  if (edit.kind === "respell") return "rename";
+  if (edit.kind === "existing") {
+    if (a.company_change !== "rename") return undefined;
+    throw new ToolUserError(
+      `Nothing was saved. The owner already has a company called ${edit.name}, so ${linked} cannot take that name. If ${who} now works at ${edit.name}, call update_person again with company_change "move".`,
+    );
+  }
+  if (!a.company_change) {
+    throw new ToolUserError(
+      `Nothing was saved. ${who} is at ${linked}, and the owner has no company called ${typed}. Ask the owner which they mean: ${linked} is now called ${typed} (a rename, for everyone there), or ${who} moved to ${typed}, a different company. Then call update_person again with company_change "rename" or "move".`,
+    );
+  }
+  return a.company_change;
+}
+
 async function updatePersonTool(a: Args<"update_person">, ctx: ToolContext): Promise<ToolOutcome> {
   const id = await resolvePerson(a.person_id, ctx);
   const current = await getPerson(id, ctx.now);
@@ -104,7 +135,14 @@ async function updatePersonTool(a: Args<"update_person">, ctx: ToolContext): Pro
   };
   const fields = Object.keys(patch) as (keyof PersonInput)[];
   if (fields.length === 0) throw new ToolUserError("Nothing to update; pass at least one field.");
-  await updatePerson(id, { ...full, ...patch });
+  const companyChange = await companyChangeFor(a, current.fullName, current.companyRef?.name ?? null);
+  try {
+    await updatePerson(id, { ...full, ...patch, ...(companyChange ? { companyChange } : {}) });
+  } catch (err) {
+    // A refusal written for the owner (a name another company holds) is one the model can act on.
+    if (err instanceof UserError) throw new ToolUserError(`Nothing was saved. ${err.message}`);
+    throw err;
+  }
   // Record only what changed, read back after validation normalized it.
   const updated = await getPerson(id, ctx.now);
   const afterFull = updated ? toPersonInput(updated) : { ...full, ...patch };
@@ -114,11 +152,14 @@ async function updatePersonTool(a: Args<"update_person">, ctx: ToolContext): Pro
     (before as Record<string, unknown>)[f] = full[f] ?? null;
     (after as Record<string, unknown>)[f] = afterFull[f] ?? null;
   }
-  const changed = Object.keys(a).filter((k) => k !== "person_id");
+  const renamed = companyChange === "rename" && afterFull.company !== full.company ? `${full.company} to ${afterFull.company}` : null;
+  // Undo puts fields back through updatePerson: told "rename", it gives the company its old name back instead of making a second one.
+  if (renamed) before.companyChange = "rename";
+  const changed = Object.keys(a).filter((k) => k !== "person_id" && k !== "company_change");
   return {
     ok: true,
-    text: `Updated ${current.fullName} [${shortId(id)}]: ${changed.join(", ")}.`,
-    summary: `Updated ${current.fullName} (${changed.join(", ")})`,
+    text: `Updated ${current.fullName} [${shortId(id)}]: ${changed.join(", ")}.${renamed ? ` Renamed ${renamed} for everyone there.` : ""}`,
+    summary: `Updated ${current.fullName} (${changed.join(", ")})${renamed ? `; renamed ${renamed}` : ""}`,
     undo: { kind: "restore_person_fields", id, before, after },
   };
 }

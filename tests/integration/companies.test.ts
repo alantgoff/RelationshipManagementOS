@@ -354,7 +354,7 @@ describe("undoing the assistant's change to a person keeps name and link togethe
   it("an undone company edit restores the old name and the old link", async () => {
     const { id } = await createPerson({ fullName: "Priya Shah", company: "Halcyon", roles: ["founder"] });
     const before = await personRow(id);
-    await tool("update_person", { person_id: shortId(id), company: "Northwind" });
+    await tool("update_person", { person_id: shortId(id), company: "Northwind", company_change: "move" });
     const moved = await personRow(id);
     expect(moved.company).toBe("Northwind");
     expect(moved.companyId).not.toBe(before.companyId);
@@ -386,7 +386,7 @@ describe("undoing the assistant's change to a person keeps name and link togethe
 
   it("a company the owner renamed since is left alone, still matching its link", async () => {
     const { id } = await createPerson({ fullName: "Priya Shah", company: "Halcyon" });
-    await tool("update_person", { person_id: shortId(id), company: "Northwind" });
+    await tool("update_person", { person_id: shortId(id), company: "Northwind", company_change: "move" });
     const { companyId } = await personRow(id);
     await updateCompany(companyId!, { name: "Northwind Systems", kind: "other" });
 

@@ -22,7 +22,7 @@ export default async function NewPersonAtCompanyPage({ params }: { params: Promi
           Who you&apos;re talking to there.{features.dealFlow && " A deal's next step belongs to the first founder you add."}
         </p>
       </header>
-      <div className="card"><PersonAtCompanyForm company={company.name} roles={founder ? ["founder"] : []} cadenceOverrides={overrides} features={features} /></div>
+      <div className="card"><PersonAtCompanyForm company={company.name} roles={founder ? ["founder"] : []} cadenceOverrides={overrides} features={features} companies={companies.map((c) => ({ name: c.name, archived: false }))} /></div>
     </div>
   );
 }

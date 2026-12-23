@@ -76,7 +76,7 @@ describe("create_person and update_person", () => {
   it("changes only the given fields, keeps a custom cadence, and undo restores the profile", async () => {
     const { id } = await createPerson({ fullName: "Sarah Chen", company: "Sequoia", roles: ["deal_source"], cadenceDays: 10, tags: ["scout"] });
     const c = await ctx();
-    const res = await call("update_person", { person_id: shortId(id), company: "Benchmark", add_tags: ["ai"] }, c);
+    const res = await call("update_person", { person_id: shortId(id), company: "Benchmark", company_change: "move", add_tags: ["ai"] }, c);
     expect(res.ok).toBe(true);
     let p = await getPerson(id);
     expect(p).toMatchObject({ company: "Benchmark", cadenceDays: 10, roles: ["deal_source"] });

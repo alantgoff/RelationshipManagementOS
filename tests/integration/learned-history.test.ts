@@ -113,6 +113,37 @@ describe("learned signals from the log (spec 0005)", () => {
     expect(steps.get(id)?.[0]).toMatchObject({ kind: "slipping", why: "It's been 50 days; you two usually talk about every 3 weeks." });
   });
 
+  it("on a schedule: saving the form with a new email keeps the learned reading, and a real change of schedule drops it", async () => {
+    // A 90-day schedule set long ago; since then they have met every three weeks, and it has now been 50 days.
+    const { id } = await createPerson({ fullName: "Rosa Rhythm", roles: [], cadenceDays: 90 });
+    await met(id, EVERY_THREE_WEEKS);
+    await scheduleSetAt(id, ago(200));
+    const slipping = { kind: "slipping", why: "It's been 50 days; you two usually talk about every 3 weeks.", learnedNote: "You two usually talk about every 3 weeks." };
+    const listed = async () => {
+      const { rows, steps } = await week();
+      expect(rows.map((p) => [p.fullName, p.health])).toEqual([["Rosa Rhythm", "warm"]]);
+      expect(steps.get(id)?.[0]).toMatchObject(slipping);
+    };
+    await listed();
+
+    // The form saves the whole record: a new email, the same schedule.
+    await updatePerson(id, { fullName: "Rosa Rhythm", roles: [], cadenceDays: 90, email: "rosa@example.com" });
+    expect((await getDb().select().from(people).where(eq(people.id, id)))[0]).toMatchObject({ email: "rosa@example.com", cadenceDays: 90, cadenceSetAt: ago(200) });
+    await listed();
+
+    // A tap that sets the schedule she already has is no change either.
+    expect(await setCadence(id, 90, 90)).toEqual({ changed: false, cadenceDays: 90 });
+    await listed();
+
+    // A real change: the owner has just said how often, so the older history is not held against it.
+    expect(await setCadence(id, 90, 60)).toEqual({ changed: true, cadenceDays: 60 });
+    const [saved] = await getDb().select().from(people).where(eq(people.id, id));
+    expect(saved.cadenceSetAt!.getTime()).toBeGreaterThanOrEqual(now.getTime());
+    const { rows, steps } = await week();
+    expect(rows).toEqual([]);
+    expect(steps.get(id)?.map((s) => [s.kind, s.learned, s.learnedNote])).toEqual([["all_good", undefined, undefined]]);
+  });
+
   it("a record added today with its history filled in is not trusted yet: the day it was added stands in for a schedule change", async () => {
     const { id } = await createPerson({ fullName: "Nell New", roles: [] });
     await met(id, EVERY_THREE_WEEKS);

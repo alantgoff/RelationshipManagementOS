@@ -43,9 +43,10 @@ export default async function SettingsPage() {
         <section className="card grid gap-2" aria-labelledby="export">
           <h2 id="export" className="text-sm font-semibold">Export</h2>
           <p className="text-sm text-muted">Download everything you have entered.</p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <a className="btn" href="/api/export?format=json">JSON</a>
             <a className="btn" href="/api/export?format=csv">People CSV</a>
+            <a className="btn" href="/api/export?format=companies-csv">Companies CSV</a>
           </div>
         </section>
       )}

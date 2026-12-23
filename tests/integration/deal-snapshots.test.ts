@@ -126,6 +126,18 @@ describe("deal snapshots: what the deal knows about the company", () => {
     expect(snaps.get(quinn)?.deal).toMatchObject({ lastContactAt: null, lastMeetingAt: null });
   });
 
+  it("counts whatever a person's own last contact counts: for a company of one, the two agree", async () => {
+    const solo = await company("Solo Co", { dealStage: "met", dealStageSince: at(1) });
+    const sol = await person("Sol Solo", { roles: ["founder"], companyId: solo });
+    await talk(sol, "call", at(3));
+    await talk(sol, "intro", at(5));
+    await talk(sol, "note", at(7));
+
+    const snap = (await snapshots()).get(sol);
+    expect(snap?.lastContactAt).toEqual(at(7));
+    expect(snap?.deal).toMatchObject({ lastContactAt: at(7), lastMeetingAt: at(3) });
+  });
+
   it("names who sent the deal the way a sentence would, and carries the day to check back", async () => {
     const paul = await person("Dr. Paul Chen", { roles: ["deal_source"] });
     const jo = await person("Joanna Reyes", { preferredName: "Jo", roles: ["co_investor"], archivedAt: at(2) });

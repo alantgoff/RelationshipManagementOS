@@ -1,10 +1,12 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
-import { followUps, interactions, people } from "@/db/schema";
-import type { InteractionType } from "@/domain/enums";
+import { gatherBriefData } from "@/agent/brief";
+import { companies, followUps, interactions, people } from "@/db/schema";
+import type { DealStage, InteractionType } from "@/domain/enums";
 import { featuresAt, MAX_LEVEL } from "@/domain/progression";
 import { createPerson } from "@/server/actions/people";
+import { setShowAllFeatures } from "@/server/actions/progress";
 import { getDashboard } from "@/server/queries/dashboard";
 import { ownerCapacity } from "@/server/queries/history";
 import { thisWeek } from "@/server/queries/next-steps";
@@ -107,6 +109,49 @@ describe("This week sized to the owner's week (spec 0005 §3)", () => {
     expect(names(w.later)).toEqual(dueNames(6, 9));
     expect(w.laterLabel).toBe("4 more can wait");
     expect(w.note).toBe("You usually reach about 3 people a week. Start with these 5; 4 more can wait.");
+  });
+
+  it("never folds a deal that is late in the pipeline or that someone sent; an early deal's nudge is sized with the week", async () => {
+    await seedPace();
+    await seedDue(9);
+    const founder = async (fullName: string, company: string): Promise<string> => {
+      const { id } = await createPerson({ fullName, company, roles: ["founder"] });
+      // Known for a while, so nobody here is a first contact.
+      await talked(id, 100, { type: "email" });
+      const [row] = await getDb().select({ companyId: people.companyId }).from(people).where(eq(people.id, id));
+      return row.companyId!;
+    };
+    const at = (companyId: string, dealStage: DealStage, days: number, sourcePersonId?: string) =>
+      getDb().update(companies).set({ dealStage, dealStageSince: ago(days), sourcePersonId }).where(eq(companies.id, companyId));
+    const leo = await createPerson({ fullName: "Leo Park", roles: ["deal_source"] });
+    await talked(leo.id, 100);
+
+    await at(await founder("Tess Term", "Tern"), "term_sheet", 4);
+    await at(await founder("Tia Two", "Twofold"), "term_sheet", 3);
+    await at(await founder("Pat Partner", "Parallax"), "partner_meeting", 5);
+    await at(await founder("Ines Intro", "Inlet"), "new", 2, leo.id);
+    // Leo also sent Larkspur, which became an investment two days ago: the thank-you is his step.
+    const [larkspur] = await getDb().insert(companies).values({ userId: OWNER, name: "Larkspur", kind: "portfolio", sourcePersonId: leo.id }).returning({ id: companies.id });
+    await at(larkspur.id, "won", 2, leo.id);
+    // Two weeks at Met with no decision: urgent, but an early deal's nudge is sized with the week like a reach-out.
+    await at(await founder("Dee Decide", "Dovetail"), "met", 14);
+
+    const w = await week();
+    const top = (name: string) => w.steps.get([...w.rows, ...w.later].find((p) => p.fullName === name)!.id)?.[0];
+    expect(top("Tess Term")).toMatchObject({ kind: "deal", urgency: "now", score: 88 });
+    expect(top("Ines Intro")).toMatchObject({ kind: "deal", title: "Take Leo's intro to Inlet", urgency: "now", score: 84 });
+    expect(top("Pat Partner")).toMatchObject({ kind: "deal", urgency: "now", score: 82 });
+    expect(top("Leo Park")).toMatchObject({ kind: "source_loop", urgency: "now", score: 80 });
+    expect(top("Dee Decide")).toMatchObject({ kind: "deal", urgency: "now", score: 76 });
+    // Five must-dos in a week sized for four: all five lead, and nothing else does.
+    expect(names(w.rows).sort()).toEqual(["Ines Intro", "Leo Park", "Pat Partner", "Tess Term", "Tia Two"]);
+    expect(names(w.later)).toEqual(["Dee Decide", ...dueNames(1, 9)]);
+    expect(w.note).toBe("You usually reach about 3 people a week. Start with these 5; 10 more can wait.");
+
+    // The Deals page lists Dovetail as waiting on the owner, so the brief says a folded row is a deal.
+    await setShowAllFeatures(true);
+    const brief = await gatherBriefData(OWNER, NOW, "UTC");
+    expect(brief.closing).toBe("2 more to start with; 10 can wait. 1 of those is a deal waiting on you.");
   });
 
   it("never folds a promise due tomorrow that leads a long-quiet person's row as urgent now", async () => {

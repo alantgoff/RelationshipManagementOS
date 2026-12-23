@@ -65,7 +65,7 @@ Migration: one company per owner and distinct company name already on people
 A company of kind `startup` can carry a deal: `deal_stage`,
 `deal_stage_since` (set whenever the stage changes, as the LP clock is),
 `revisit_on` (a date), `source_person_id` (who sent it), `raising_usd`,
-`pass_reason`.
+`pass_reason`, `pass_told_at` (the founder already knows of the pass; section 3).
 
 | stage | label | meaning |
 |-------|-------|---------|
@@ -81,7 +81,9 @@ A company of kind `startup` can carry a deal: `deal_stage`,
 
 `setDealStage(companyId, stage, { revisitOn?, passReason? })` and
 `advanceDealStage(companyId, from, to)` (stale-safe, like `advanceLpStage`).
-Moving to `won` sets kind `portfolio`. Moving to `tracking` without a date
+Moving to `won` sets kind `portfolio`; moving a `won` deal to any other stage
+(a mistaken tap put right) sets it back to `startup`, while a portfolio
+company that was never won keeps its kind. Moving to `tracking` without a date
 sets `revisit_on` 90 days out; leaving `tracking` clears it. `pass_reason` is
 kept only on `passed` and `lost`. Setting a stage on a company that is not a
 startup makes it one. Logging a first meeting or call with someone at a `new`
@@ -96,6 +98,14 @@ was made, not when it was logged, so a call held since then counts. Deleting
 the intro on the web later leaves the source and the deal (both can be changed
 on the company page); the assistant's undo of an intro it just logged takes
 them back.
+
+Whoever sent a deal is never someone at the company itself: a founder who
+wrote in is a deal that came in directly, and the box stays empty. The company
+form and the deal card refuse such a person in words ("{Name} works at {Co}.
+Leave "who sent it" empty for a deal that came to you directly."), an intro
+between two people at the same company sources nothing and starts no deal, and
+a source who later joins the company is no longer read as its source by the
+steps, the Deals page or the notes (the stored link is left alone).
 
 ## 3. Next steps from the deal (`src/domain/deal-steps.ts`)
 
@@ -116,25 +126,57 @@ the deal** when its day is no more than 3 days before the day the stage
 started (conversations are often logged just before the deal is). `{Co}` is
 the company, `{Source}` who sent it, `{Founder}` the lead contact.
 
+A **conversation** is anything logged except a note: a note the owner jots on
+a founder never answers a deal's step, and one jotted on a source is not
+telling them how it went (a person's own last contact and health still count
+notes). The stage is often recorded days after the conversation it is about,
+so the rules read the log where the log knows better than the stage clock: a
+**recent** meeting or call is one no more than 14 days before the stage was
+set, or any time after it.
+
 | When | Step (title) | Why | Urgency, score |
 |------|--------------|-----|----------------|
-| `new`, a meeting or call since the deal | "Move {Co} to Met" (one tap, `dealStageTo: met`) | "You spoke {ago}, but the deal still says New." | soon, 64 |
-| `new`, only email or messages since the deal | "Book a first call with {Co}" | "You reached out {ago}; no call yet." | later, 30; soon, 58 once quiet 7 days |
+| `new`, a meeting or call since the deal, or in the last 14 days | "Move {Co} to Met" (one tap, `dealStageTo: met`) | "You spoke {ago}, but the deal still says New." | soon, 64 |
+| `new`, only email or messages since the deal | "Book a first call with {Co}" | "You reached out {ago}; no call yet." | later, 30; soon, 62 once quiet 7 days; now, 68 once quiet 14 (5 and 10 days when someone sent it) |
 | `new`, nothing since the deal, sent by someone | "Take {Source}'s intro to {Co}" | "{Source} sent you {Co} {ago}." | now, 84 |
-| `new`, nothing since the deal, no source | "Reach out to {Co}" | "New in your deal flow {ago}; nothing logged yet." | soon, 58; now, 66 at stage 7 days |
-| `met`, at stage under 7 days | "Send {Co} a follow-up and decide the next step" | "First conversation {ago}." | later, 30 |
-| `met`, at stage 7 to 13 days | "Decide on {Co}: a next meeting, or a clear pass" | "It's been {n} days since you met." | soon, 68 |
-| `met`, at stage 14 days or more | same title | "{n} days since you met: founders remember a slow no." | now, 76 |
+| `new`, nothing since the deal, no source | "Reach out to {Co}" | "New in your deal flow {ago}; nothing logged yet." (with older contact on file: "…; you were last in touch {ago}.") | soon, 58; now, 66 at stage 7 days |
+| `met`, under 7 days since they last spoke | "Send {Co} a follow-up and decide the next step" | "You spoke {ago}." | later, 30 |
+| `met`, 7 to 13 days since | "Decide on {Co}: a next meeting, or a clear pass" (the card links to the deal) | "It's been {n} days since you last spoke." | soon, 68 |
+| `met`, 14 days or more since | same title | "{n} days since you last spoke: founders remember a slow no." | now, 76 |
 | `diligence`, quiet 7 days or more | "Move {Co}'s diligence forward" | "In diligence for {n} days; last conversation {ago}." | soon, 70; now, 77 at stage 21 days |
 | `partner_meeting`, quiet 3 days or more | "Give {Co} an answer after the partner meeting" | "At partner meeting for {n} days." | now, 82 |
 | `term_sheet`, quiet 2 days or more | "Close {Co}: where is the term sheet?" | "Term sheet out for {n} days." | now, 88 |
 | `tracking`, `revisit_on` 1 to 7 days away | "Check back with {Co}" | "You planned to check back on {date}." | soon, 62 |
 | `tracking`, `revisit_on` today or past | same title | "You planned to check back on {date}." today; "… on {date}; that was {n} days ago." after | now, 72 |
-| `passed`, at stage 14 days or fewer, no conversation on or after the day of the pass | "Tell {Founder} it's a pass, and why" | "You passed on {Co} {ago} and haven't told them." | soon, 63 |
+| `tracking`, a conversation with anyone there since 7 days before `revisit_on` | "Decide on {Co}: back in the pipeline, a new day, or a pass" (the card links to the deal) | "You checked back {ago}." | soon, 62 |
+| `passed`, at stage 14 days or fewer, no conversation on or after the day of the pass, not marked told | "Tell {Founder} it's a pass, and why" (the card offers "Already told them") | "You passed on {Co} {ago}; nothing logged with them since." | soon, 63 |
 | `won`, `lost`, and every case not listed | none (pass 2 gives portfolio its own steps) | | |
 
 `{n} days` in a why is the at-stage count; `{ago}` uses the shared wording
-(`ago()`); `{date}` is "Mar 3". A deal step is specific the way a promise is:
+(`ago()`); `{date}` is "Mar 3".
+
+**Met goes by the conversation.** "Since they last spoke" is days since the
+latest recent meeting or call with anyone at the company, so a move tapped
+today for a call held 8 days ago reads "8 days since you last spoke", and a
+second meeting buys another week. With no recent meeting or call logged (the
+founder was met long before, or nothing is logged), the stage clock stands in
+and the reasons read "At Met since {ago}." and "{n} days at Met". The stage
+clock itself is never backdated: the Monday notes and the source loop read the
+day of the move.
+
+**A pass the founder already knows.** The pass is often recorded after the
+call that gave it. A conversation before the day of the pass is not counted as
+telling them (the meeting that led to the pass would silence the step exactly
+when it is owed); instead the step offers one tap, "Already told them", which
+sets `companies.pass_told_at` (`markPassTold`). It is cleared whenever the
+stage changes, so it belongs to that pass.
+
+**A check-back settles.** Once a conversation is logged inside the window (from
+7 days before `revisit_on`), the urgent "Check back" becomes the decision it
+leads to, at soon, and the company leaves "Waiting on me" until the owner picks
+a new day or moves the deal on its card.
+
+A deal step is specific the way a promise is:
 it takes the place of a generic reach-out for that person and is at least as
 urgent as it was, and the rhythm rules (0005) stand aside while it leads. When
 a deal proposes nothing, the person's ordinary rules apply, so a founder you
@@ -143,22 +185,32 @@ as in 0005: an open reminder or promise for that person dated today or later
 silences the `met`, `diligence` and `tracking` steps.
 
 **Closing the loop with the source.** For the person who sent a deal, when
-its stage reached `met` or beyond (or `passed`, `lost`) in the last 30 days
-and nothing is logged with them since:
+its stage reached `met` or beyond (or `passed`, `lost`, `tracking`) in the last
+30 days and no conversation is logged with them since:
 
 | Stage reached | Step for the source | Why | Urgency, score |
 |---------------|--------------------|-----|----------------|
 | `won` | "Thank {Source}: {Co} became an investment" | "You invested in {Co}, which {Source} sent you." | now, 80 |
 | `met` to `term_sheet` | "Tell {Source} how it's going with {Co}" | "{Co}, which they sent you, moved to {Stage} {ago}." | soon, 62 |
 | `passed`, `lost` | "Tell {Source} you passed on {Co}, and what you're looking for" (`lost`: "Tell {Source} how {Co} ended") | "{Co}, which they sent you, ended {ago}." | soon, 62 |
+| `tracking` | "Tell {Source} it's too early for {Co}, and when you'll look again" | "You parked {Co}, which they sent you, {ago}." | soon, 62 |
 
 "Logged with them since" ignores intros they made (as `close_intro_loop`
-does). With several deals sent, the one that matters most leads: an
+does) and notes. With several deals sent, the one that matters most leads: an
 investment first, then the most recent move.
 
 These rank and stand in for a generic reach-out exactly as today's
 `close_intro_loop` does. New kinds: `deal` and `source_loop`; This week's
 membership rule (now, or 60 and over) is unchanged.
+
+**Never folded.** A `deal` or `source_loop` step that is urgent now and scores
+80 or more is a must-do in This week's fold (0005 section 3), like a promise:
+a term sheet out, an answer owed after the partner meeting, an intro not yet
+taken, the thank-you for an investment. An earlier deal's nudge (a decision
+owed at Met, a new company not yet reached, a check-back) is sized with the
+week like any reach-out, so a busy pipeline still folds; when such a row is
+folded, the brief's closing line says how many of the rows that can wait are
+deals waiting on the owner, since the Deals page lists them.
 
 **One act, one step.** A deal's step is its company's wording of the first
 contact with its lead, and at `new` of the intro to answer, so those do not
@@ -273,3 +325,16 @@ Portfolio asks and matching; reading companies and deals from a sentence;
 moving a deal by text; learned source quality; LinkedIn, calendar and email
 connections; sharing with colleagues at Headline (this stays one person's
 tool).
+
+Known limits, kept on purpose for now:
+
+- **A person's history follows them.** The company timeline and "last
+  conversation with anyone there" read conversations through the person's
+  current company, so when someone changes company their past conversations
+  move with them. Fixing it means stamping each conversation with the company
+  at the time it was logged (`interactions.company_id`), which belongs with
+  pass 4 ("who do I know at").
+- **The Monday notes cover eight calendar days.** A company added on the
+  morning of last Monday's meeting is listed as new again this Monday. Cutting
+  at seven would instead drop a company added after last Monday's meeting,
+  which was in no earlier notes: a repeat is the better error.

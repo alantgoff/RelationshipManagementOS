@@ -146,7 +146,9 @@ pace). `typical` = median of the active weeks; `focusSize = max(typical + 1,
 3)`; `reachedThisWeek` = distinct people this week.
 
 **Split.** A must-do row has a top step that is urgent now and is a promise,
-reminder, draft or intro; must-dos are never folded. A new row is one with
+reminder, draft or intro, or a deal step scoring 80 or more (0007 section 3:
+a term sheet out, an answer owed after the partner meeting, an intro not yet
+taken, the thank-you for an investment); must-dos are never folded. A new row is one with
 nothing logged that is not a must-do. `k = max(mustDo, min(n, 12, max(focusSize -
 reachedThisWeek, 2)))`: what is left of the week's pace, capped at 12, so a
 busy owner mid-week still sees what their pace allows. Nothing folds when

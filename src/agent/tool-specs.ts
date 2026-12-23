@@ -68,7 +68,7 @@ export const toolSchemas = {
     input: z.object({
       person_id: personId,
       type: z.enum(INTERACTION_TYPES),
-      summary: z.string().min(1).max(300).describe("One line, e.g. 'Coffee, discussed Fund I timing'"),
+      summary: z.string().min(1).max(300).describe("One line, e.g. 'First call, walked through the seed round'"),
       occurred_on: isoDate.optional().describe("Defaults to today"),
       notes: z.string().optional(),
       introduced_person_id: z.string().optional().describe("For type 'intro': the person they were introduced to"),

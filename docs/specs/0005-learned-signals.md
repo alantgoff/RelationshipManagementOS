@@ -38,8 +38,9 @@ earlier, within the last 730 days (`HISTORY_LOOKBACK_DAYS`).
      least 56 days apart.
 6. `rhythm = { days: M, gaps: n }`; `contactDays` is the count from step 1.
 7. `gapsSinceEdit`: used gaps whose later episode began after the calendar day
-   of `recordEditedAt` (`people.updated_at`: every profile, schedule or stage
-   edit bumps it; logging does not).
+   of `recordEditedAt` (`people.cadence_set_at`, or `created_at` when it is
+   null: only a real change of schedule moves it. Fixing a name, adding an
+   email, a tag, an archive and restore, or logging, do not).
 8. `deepSinceStage`: meetings and calls on a day strictly after the day of
    `lpStageSince` (and not after today), as `{ count, lastAt }`; null when
    there are none or the clock is unknown.
@@ -205,7 +206,10 @@ No tool schema or prompt changes.
 
 ## 5. Data
 
-One nullable column, `people.lp_stage_since`, backfilled `= updated_at` where a
+Two nullable columns. `people.cadence_set_at`, backfilled `= updated_at`:
+written by `createPerson`, and by `updatePerson`, `setCadence`, the import
+merge and an undo only when `cadence_days` really changes (decided in SQL
+against the stored value). `people.lp_stage_since`, backfilled `= updated_at` where a
 stage exists. Writers: `createPerson` (now when a stage is set), `updatePerson`
 (reset only when the stage really changes; cleared with it), `setLpStage`
 (same; a commitment-only edit keeps the clock), `advanceLpStage` (now when

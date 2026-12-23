@@ -56,6 +56,8 @@ export const people = pgTable(
     notes: text("notes"),
     roles: roleEnum("roles").array().notNull().default(sql`'{}'::role[]`),
     cadenceDays: integer("cadence_days"),
+    /** When cadence_days last really changed. What the log taught is not trusted over a schedule the owner just set (spec 0005 1.7); no other edit resets it. */
+    cadenceSetAt: timestamp("cadence_set_at", { withTimezone: true }),
     lpStage: lpStageEnum("lp_stage"),
     /** When lp_stage last changed to its current value (spec 0005); backfilled from updated_at, a lower bound. */
     lpStageSince: timestamp("lp_stage_since", { withTimezone: true }),

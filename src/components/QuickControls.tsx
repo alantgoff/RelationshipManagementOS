@@ -83,6 +83,11 @@ export function useHeldChoice(value: string, write: (next: string) => Promise<un
           saveHeld();
         }
       },
+      // A stepping key changes the value as it goes down. Once it is up, a change is no longer the keyboard's:
+      // a pick by voice, by a switch or by anything else that sets the value is saved at once.
+      onKeyUp: () => {
+        stepping.current = false;
+      },
       onChange: (e: ChangeEvent<HTMLSelectElement>) => {
         const next = e.target.value;
         if (!stepping.current) save(next);

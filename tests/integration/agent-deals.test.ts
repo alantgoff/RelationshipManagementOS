@@ -249,6 +249,25 @@ describe("deal and source steps by text (spec 0007 section 6)", () => {
     );
   });
 
+  it("logging an intro says what it did: who sent the company, and that its deal started", async () => {
+    const paul = await person("Paul Reyes", "Riverbend Angels", ["deal_source"]);
+    const lou = await person("Lou Lane", "Loom Labs", ["founder"]);
+    const out = await tool("log_interaction", { person_id: shortId(paul.id), type: "intro", summary: "Paul introduced Lou", introduced_person_id: shortId(lou.id) });
+    expect(out).toContain("Paul Reyes is now recorded as who sent Loom Labs, and Loom Labs is in the deal flow at New.");
+
+    // A deal already there keeps its stage: only the source is news.
+    const tara = await person("Tara Tide", "Tidepool Energy", ["founder"]);
+    await atStage(tara.companyId, "diligence", 2);
+    const second = await tool("log_interaction", { person_id: shortId(paul.id), type: "intro", summary: "Paul introduced Tara", introduced_person_id: shortId(tara.id) });
+    expect(second).toContain("Paul Reyes is now recorded as who sent Tidepool Energy.");
+    expect(second).not.toContain("deal flow at New");
+
+    // A second intro to a company that has a source credits nobody, and says nothing of it.
+    const leo = await person("Leo Park", "Northstar Ventures", ["co_investor"]);
+    const third = await tool("log_interaction", { person_id: shortId(leo.id), type: "intro", summary: "Leo also knows Lou", introduced_person_id: shortId(lou.id) });
+    expect(third).not.toContain("who sent");
+  });
+
   it("the brief gives a source step its reason too", async () => {
     await setShowAllFeatures(true);
     const { paul, lou } = await pipeline();

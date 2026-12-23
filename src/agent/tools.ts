@@ -198,12 +198,16 @@ async function logInteractionTool(a: Args<"log_interaction">, ctx: ToolContext):
   // The audit copy keeps the call as the model made it, so the dates that were read and stored go in the summary, with their year.
   const readOn = promises.flatMap((f) => (f.readOn ? [f.readOn] : []));
   const audited = readOn.length ? ` (due ${readOn.join(", ")}, read from the words)` : "";
+  // An intro to a founder is how a deal arrives: say what it did, so the owner hears it (spec 0007 section 2).
+  const sent = sourced
+    ? ` ${p?.fullName ?? "They"} is now recorded as who sent ${sourced.companyName}${sourced.startedDeal ? `, and ${sourced.companyName} is in the deal flow at New` : ""}.`
+    : "";
   return {
     ok: true,
-    text: `Logged ${a.type} with ${p?.fullName ?? "them"} on ${a.occurred_on ?? today}${fus}. Health is now ${p ? HEALTH_LABELS[p.health].toLowerCase() : "updated"}.${dated}`,
+    text: `Logged ${a.type} with ${p?.fullName ?? "them"} on ${a.occurred_on ?? today}${fus}. Health is now ${p ? HEALTH_LABELS[p.health].toLowerCase() : "updated"}.${dated}${sent}`,
     summary: `Logged ${a.type} with ${p?.fullName ?? "someone"}: ${a.summary}${fus}${audited}`,
     // An intro that said who sent a deal takes that back with it.
-    undo: { kind: "delete_interaction", id, ...(sourced ? { sourced: { ...sourced, personId } } : {}) },
+    undo: { kind: "delete_interaction", id, ...(sourced ? { sourced: { companyId: sourced.companyId, startedDeal: sourced.startedDeal, personId } } : {}) },
   };
 }
 

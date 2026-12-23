@@ -20,6 +20,7 @@ async function assertOwnsPerson(userId: string, personId: string): Promise<void>
 /** What logging an intro gave a company (spec 0007 section 2): who sent it, and whether its deal started here. */
 export interface SourcedByIntro {
   companyId: string;
+  companyName: string;
   startedDeal: boolean;
 }
 
@@ -50,7 +51,7 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
     const occurredAt = fields.occurredAt ?? new Date();
     const [target] = introducedPersonId
       ? await tx
-          .select({ id: companies.id, dealStage: companies.dealStage })
+          .select({ id: companies.id, name: companies.name, dealStage: companies.dealStage })
           .from(companies)
           .where(
             and(
@@ -71,7 +72,7 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
       // The deal arrived when the intro was made, so its clock starts then: what was said since counts.
       .set({ sourcePersonId: input.personId, ...(startedDeal ? { dealStage: "new" as const, dealStageSince: occurredAt } : {}), updatedAt: new Date() })
       .where(eq(companies.id, target.id));
-    const sourced: SourcedByIntro = { companyId: target.id, startedDeal };
+    const sourced: SourcedByIntro = { companyId: target.id, companyName: target.name, startedDeal };
     return { id: row.id, sourced };
   });
   revalidateApp([

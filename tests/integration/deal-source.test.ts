@@ -65,7 +65,7 @@ describe("VC-12: an intro to someone at a startup says who sent the deal", () =>
   it("an intro logged as it happens starts the clock now", async () => {
     const { paul, priya, companyId } = await scene();
     const { sourced } = await intro(paul.id, priya.id);
-    expect(sourced).toEqual({ companyId, startedDeal: true });
+    expect(sourced).toEqual({ companyId, companyName: (await row(companyId)).name, startedDeal: true });
     expect(isJustNow((await row(companyId)).dealStageSince)).toBe(true);
   });
 

@@ -210,7 +210,7 @@ describe("closing the loop with whoever sent a deal", () => {
     expect(await companyRow(companyId)).toMatchObject({ kind: "startup", sourcePersonId: paul.id, dealStage: "new" });
     const introduced = await week();
     expect(names(introduced.rows)).toEqual(["Priya Shah"]);
-    expect(ofKind(introduced.steps.get(priya.id), "deal")).toMatchObject([{ title: "Take Paul's intro to Halcyon", why: "Paul sent you Halcyon today.", urgency: "now", score: 84 }]);
+    expect(ofKind(introduced.steps.get(priya.id), "deal")).toMatchObject([{ title: "Take Paul's intro to Halcyon", why: "Paul sent you Halcyon 2 days ago.", urgency: "now", score: 84 }]);
     expect(ofKind(introduced.steps.get(paul.id), "source_loop")).toEqual([]);
 
     // The first meeting: the log has outrun the stage, and one tap puts it right.
@@ -279,10 +279,10 @@ describe("the Deals page's notes for the Monday meeting", () => {
       "Moved (4)\n- Tidepool Energy → Diligence\n- Halcyon → Term sheet\n- Summit → Invested\n- Dropped → Passed",
       [
         "Waiting on me (4)",
-        "- Loom Labs: Take Paul's intro to Loom Labs",
-        "- Zephyr: Decide on Zephyr: a next meeting, or a clear pass",
-        "- Halcyon: Close Halcyon: where is the term sheet?",
-        "- Quill: Check back with Quill",
+        "- Take Paul's intro to Loom Labs",
+        "- Decide on Zephyr: a next meeting, or a clear pass",
+        "- Close Halcyon: where is the term sheet?",
+        "- Check back with Quill",
       ].join("\n"),
     ]);
 

@@ -33,6 +33,9 @@ function addedLine(l: DealLine): string {
   return from ? `${facts}, from ${from}` : facts;
 }
 
+/** "Close Halcyon: where is the term sheet?" already names the company; a promise to its founder ("Send the memo") does not, so it is named first. */
+const waitingLine = (company: string, title: string) => (title.includes(company) ? title : `${company}: ${title}`);
+
 /** The Monday of the week `now` falls in, as "Dec 21". */
 function weekOf(now: Date, tz: string): string {
   const monday = addDays(localDate(now, tz), -((zonedParts(now, tz).weekday + 6) % 7));
@@ -56,7 +59,7 @@ export function dealFlowNotes(lines: DealLine[], now: Date, timeZone: string): s
     { title: "Moved", items: recent.filter((l) => l.stage !== "new").map((l) => `${l.company} → ${DEAL_STAGE_LABELS[l.stage]}`) },
     {
       title: "Waiting on me",
-      items: lines.flatMap((l) => (l.step?.urgency === "now" && WAITING_STAGES.includes(l.stage) ? [`${l.company}: ${l.step.title}`] : [])),
+      items: lines.flatMap((l) => (l.step?.urgency === "now" && WAITING_STAGES.includes(l.stage) ? [waitingLine(l.company, l.step.title)] : [])),
     },
   ].filter((s) => s.items.length > 0);
   if (sections.length === 0) return "Nothing new in deal flow this week.";

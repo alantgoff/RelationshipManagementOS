@@ -187,7 +187,7 @@ describe("dealFlowText (VC-6)", () => {
     expect(waiting).toContain("Halcyon: Send the memo");
     // The same rows the Deals page shows decide it, in the same order.
     const stillLive = [...OPEN_DEAL_STAGES, "tracking"];
-    expect(waiting).toEqual(rows.filter((r) => r.step?.urgency === "now" && stillLive.includes(r.stage)).map((r) => `${r.company}: ${r.step!.title}`));
+    expect(waiting).toEqual(rows.filter((r) => r.step?.urgency === "now" && stillLive.includes(r.stage)).map((r) => (r.step!.title.includes(r.company) ? r.step!.title : `${r.company}: ${r.step!.title}`)));
     // A deal already passed on is not waiting, however urgent its founder's step.
     expect(rows.find((r) => r.company === "Dropped")?.step?.urgency).toBe("now");
     expect(waiting.some((l) => l.startsWith("Dropped:"))).toBe(false);

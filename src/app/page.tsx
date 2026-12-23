@@ -117,7 +117,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                   <span className="shrink-0 text-xs text-muted text-right">
                     <Link href={`/people/${fu.personId}`} className="hover:underline">{fu.personName}</Link>
                     <br />
-                    <span className={fu.overdue ? "text-red-700" : ""}>{relativeDue(fu.dueAt)}</span>
+                    <span className={fu.overdue ? "text-red-700" : ""}>{relativeDue(fu.dueAt, undefined, d.timeZone)}</span>
                   </span>
                 </li>
               ))}
@@ -137,7 +137,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                   <span>
                     <Link href={`/people/${r.personId}`} className="font-medium hover:underline">{r.personName}</Link>
                     <span className="text-muted"> · {r.reason} · </span>
-                    <span className={r.overdue ? "text-red-700" : "text-muted"}>{relativeDue(r.dueAt)}</span>
+                    <span className={r.overdue ? "text-red-700" : "text-muted"}>{relativeDue(r.dueAt, undefined, d.timeZone)}</span>
                   </span>
                   <ReminderControls id={r.id} readOnly={!f.reminders} />
                 </li>

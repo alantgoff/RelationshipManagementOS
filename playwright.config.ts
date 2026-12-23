@@ -20,6 +20,8 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${PORT}`,
     trace: "retain-on-failure",
+    // The app adopts the browser's timezone for an owner who has not chosen one; the suite counts days in UTC.
+    timezoneId: "UTC",
     launchOptions,
   },
   projects: [

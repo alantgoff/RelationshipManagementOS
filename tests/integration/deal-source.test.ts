@@ -49,16 +49,24 @@ describe("VC-12: an intro to someone at a startup says who sent the deal", () =>
   }
   const intro = (from: string, to: string | null) => logInteraction({ personId: from, type: "intro", summary: "Intro", introducedPersonId: to });
 
-  it("names the introducer and puts the company in the deal flow at New, its clock starting now", async () => {
+  it("names the introducer and puts the company in the deal flow at New, its clock starting when the intro was made", async () => {
     const { paul, priya, companyId } = await scene();
     expect(await row(companyId)).toMatchObject({ kind: "startup", sourcePersonId: null, dealStage: null });
 
-    // The intro happened a week ago; the deal is new today.
-    await logInteraction({ personId: paul.id, type: "intro", summary: "Intro to Priya", introducedPersonId: priya.id, occurredAt: daysAgo(7) });
+    // The intro happened a week ago and is logged today: the deal has been waiting a week.
+    const madeOn = daysAgo(7);
+    await logInteraction({ personId: paul.id, type: "intro", summary: "Intro to Priya", introducedPersonId: priya.id, occurredAt: madeOn });
 
     const c = await row(companyId);
     expect(c).toMatchObject({ sourcePersonId: paul.id, dealStage: "new", kind: "startup" });
-    expect(isJustNow(c.dealStageSince)).toBe(true);
+    expect(c.dealStageSince?.getTime()).toBe(madeOn.getTime());
+  });
+
+  it("an intro logged as it happens starts the clock now", async () => {
+    const { paul, priya, companyId } = await scene();
+    const { sourced } = await intro(paul.id, priya.id);
+    expect(sourced).toEqual({ companyId, startedDeal: true });
+    expect(isJustNow((await row(companyId)).dealStageSince)).toBe(true);
   });
 
   it("a deal that is already under way keeps its stage and its clock, and gains the source", async () => {

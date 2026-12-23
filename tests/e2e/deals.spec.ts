@@ -87,8 +87,8 @@ test.describe("the Deals page", () => {
     expect(listed("New")).toEqual([`- ${fresh} · Seed · Robotics, from ${paul}`, `- ${bare}`]);
     expect(listed("Moved")).toEqual([`- ${moved} → Diligence`]);
     expect(listed("Waiting on me")).toEqual([
-      `- ${fresh}: Take ${paul.split(" ")[0]}'s intro to ${fresh}`,
-      `- ${waiting}: Decide on ${waiting}: a next meeting, or a clear pass`,
+      `- Take ${paul.split(" ")[0]}'s intro to ${fresh}`,
+      `- Decide on ${waiting}: a next meeting, or a clear pass`,
     ]);
 
     // One tap copies them.

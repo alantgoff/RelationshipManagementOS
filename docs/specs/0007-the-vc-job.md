@@ -91,7 +91,11 @@ company does not move the stage by itself; the next step offers it
 **Who sent it.** `source_person_id` is set on the company form or the deal
 card. Logging an intro (`type: intro` with an introduced person) to someone at
 a startup with no source makes the introducer its source, and gives the
-company a deal at `new` if it has none.
+company a deal at `new` if it has none. That deal's clock starts when the intro
+was made, not when it was logged, so a call held since then counts. Deleting
+the intro on the web later leaves the source and the deal (both can be changed
+on the company page); the assistant's undo of an intro it just logged takes
+them back.
 
 ## 3. Next steps from the deal (`src/domain/deal-steps.ts`)
 

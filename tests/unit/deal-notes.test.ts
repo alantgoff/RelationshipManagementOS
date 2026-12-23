@@ -42,8 +42,8 @@ describe("dealFlowNotes", () => {
         "- Tidepool Energy → Diligence",
         "",
         "Waiting on me (2)",
-        "- Halcyon: Give Halcyon an answer after the partner meeting",
-        "- Pine: Check back with Pine",
+        "- Give Halcyon an answer after the partner meeting",
+        "- Check back with Pine",
       ].join("\n"),
     );
   });
@@ -63,7 +63,7 @@ describe("dealFlowNotes", () => {
   it("leaves out a section with nothing in it", () => {
     expect(notes([line("Tidepool Energy", { stage: "diligence", stageSince: ago(3) })])).toBe("Deal flow, week of Dec 21\n\nMoved (1)\n- Tidepool Energy → Diligence");
     expect(notes([line("Halcyon", { stage: "met", stageSince: ago(20), step: { title: "Decide on Halcyon", urgency: "now" } })])).toBe(
-      "Deal flow, week of Dec 21\n\nWaiting on me (1)\n- Halcyon: Decide on Halcyon",
+      "Deal flow, week of Dec 21\n\nWaiting on me (1)\n- Decide on Halcyon",
     );
     expect(notes([line("Acme")])).toBe("Deal flow, week of Dec 21\n\nNew (1)\n- Acme");
   });
@@ -128,7 +128,7 @@ describe("dealFlowNotes", () => {
       line("Mid", { stage: "won", stageSince: ago(1) }),
       line("Beta", { stage: "met", stageSince: ago(1) }),
     ]);
-    expect(text.split("\n\n").slice(1)).toEqual(["New (2)\n- Zephyr\n- Aster", "Moved (2)\n- Mid → Invested\n- Beta → Met", "Waiting on me (1)\n- Zephyr: Take Paul's intro to Zephyr"]);
+    expect(text.split("\n\n").slice(1)).toEqual(["New (2)\n- Zephyr\n- Aster", "Moved (2)\n- Mid → Invested\n- Beta → Met", "Waiting on me (1)\n- Take Paul's intro to Zephyr"]);
   });
 
   it("names the Monday of the current week, in the owner's timezone", () => {

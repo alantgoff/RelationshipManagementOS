@@ -11,12 +11,13 @@ import { listPeopleForPicker } from "@/server/queries/people";
 import { getPerson } from "@/server/queries/person";
 import { nextStepsFor } from "@/server/queries/next-steps";
 import { getProgress } from "@/server/queries/progress";
+import { getTimezoneChoice } from "@/server/queries/settings";
 
 export const dynamic = "force-dynamic";
 
 export default async function PersonPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [p, picker, { features: f }] = await Promise.all([getPerson(id), listPeopleForPicker(), getProgress()]);
+  const [p, picker, { features: f }, { timezone }] = await Promise.all([getPerson(id), listPeopleForPicker(), getProgress(), getTimezoneChoice()]);
   if (!p) notFound();
   const steps = p.archivedAt ? [] : ((await nextStepsFor([p], f)).get(p.id) ?? []);
   const isLp = f.lpPipeline && (p.roles.includes("prospective_lp") || p.roles.includes("committed_lp"));
@@ -108,7 +109,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
                     {i.followUps.map((fu) => (
                       <li key={fu.id} className="flex items-start justify-between gap-2">
                         <FollowUpCheckbox id={fu.id} done={fu.completedAt != null} label={fu.description} readOnly={!f.followUps} />
-                        <span className="text-xs text-muted">{relativeDue(fu.dueAt)}</span>
+                        <span className="text-xs text-muted">{relativeDue(fu.dueAt, undefined, timezone)}</span>
                       </li>
                     ))}
                   </ul>
@@ -148,7 +149,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
               <ul className="grid gap-2 text-sm">
                 {openReminders.map((r) => (
                   <li key={r.id} className="flex items-center justify-between gap-2">
-                    <span>{r.reason} <span className="text-muted">· {relativeDue(r.dueAt)}</span></span>
+                    <span>{r.reason} <span className="text-muted">· {relativeDue(r.dueAt, undefined, timezone)}</span></span>
                     <ReminderControls id={r.id} readOnly={!f.reminders} />
                   </li>
                 ))}

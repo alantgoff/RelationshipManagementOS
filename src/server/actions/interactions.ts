@@ -44,17 +44,13 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
       );
     }
     // An intro to someone at a startup nobody is credited with: the introducer sent it, and it
-    // enters the deal flow at New if it was not there (spec 0007 section 2). One statement, so
-    // a source or a deal that is already there is never replaced.
-    const [sourced] = introducedPersonId
+    // enters the deal flow at New if it was not there (spec 0007 section 2). The row is locked
+    // first, so a source or a deal that is already there is never replaced.
+    const occurredAt = fields.occurredAt ?? new Date();
+    const [target] = introducedPersonId
       ? await tx
-          .update(companies)
-          .set({
-            sourcePersonId: input.personId,
-            dealStage: sql`coalesce(${companies.dealStage}, 'new'::deal_stage)`,
-            dealStageSince: sql`case when ${companies.dealStage} is null then now() else ${companies.dealStageSince} end`,
-            updatedAt: new Date(),
-          })
+          .select({ id: companies.id, dealStage: companies.dealStage })
+          .from(companies)
           .where(
             and(
               eq(companies.userId, userId),
@@ -63,9 +59,16 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
               sql`${companies.id} = (select ${people.companyId} from ${people} where ${people.id} = ${introducedPersonId} and ${people.userId} = ${userId})`,
             ),
           )
-          // now() is the transaction's own time, so only a clock this statement started equals it.
-          .returning({ companyId: companies.id, startedDeal: sql<boolean>`coalesce(${companies.dealStageSince} = now(), false)` })
+          .for("update")
       : [];
+    if (!target) return { id: row.id, sourced: undefined };
+    const startedDeal = target.dealStage == null;
+    await tx
+      .update(companies)
+      // The deal arrived when the intro was made, so its clock starts then: what was said since counts.
+      .set({ sourcePersonId: input.personId, ...(startedDeal ? { dealStage: "new" as const, dealStageSince: occurredAt } : {}), updatedAt: new Date() })
+      .where(eq(companies.id, target.id));
+    const sourced: SourcedByIntro = { companyId: target.id, startedDeal };
     return { id: row.id, sourced };
   });
   revalidateApp([

@@ -1,3 +1,4 @@
+import { gte } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { renderBriefFallback, type BriefData } from "@/agent/brief";
 import type { ChatRequest } from "@/agent/llm";
@@ -131,7 +132,7 @@ describe("the agent lists This week's people (LS-9)", () => {
 
     // The context the model starts from.
     const inContext = contextLine(model.requests[0]);
-    expect(inContext).toMatch(/^- 3 people need attention \(7 more can wait\); most urgent: /);
+    expect(inContext).toMatch(/^- 3 people need attention, plus 7 more that can wait; most urgent: /);
     expect(contextPeople(inContext)).toEqual(names(week.rows));
 
     // whats_due: the focus rows, then one line for the rest, then the header sentence.
@@ -149,13 +150,47 @@ describe("the agent lists This week's people (LS-9)", () => {
     expect(founders.people).toEqual(Array.from({ length: 9 }, (_, i) => `Due ${i + 1}`));
     expect(founders.after).toEqual([]);
 
-    // The brief: what its model is handed, and the template sent when that model is down.
+    // The brief: what its model is handed, and the template sent when that model is down. All three
+    // focus rows are named, so the web's header is true here too and closes the list.
     const data = briefData(model.requests[4]);
     expect(data.reachOut.map((p) => p.name)).toEqual(names(week.rows));
-    expect(data).toMatchObject({ needAttentionTotal: 3, laterLabel: "7 more can wait", capacityNote: week.note });
+    expect(data).toMatchObject({ needAttentionTotal: 3, closing: week.note });
     expect(data.reachOut.map((p) => p.why)).toEqual([ROSA_NOTE, undefined, undefined]);
     expect(line.texts().at(-1)).toBe(
-      "Good morning. Thursday's brief:\nReach out: Rosa Rhythm (no cadence, last 2026-08-05; You two usually talk about every 3 weeks); Due 1 (due, last 2026-06-16); Due 2 (due, last 2026-06-16). 7 more can wait.",
+      "Good morning. Thursday's brief:\nReach out: Rosa Rhythm (no cadence, last 2026-08-05; You two usually talk about every 3 weeks); Due 1 (due, last 2026-06-16); Due 2 (due, last 2026-06-16). You usually reach about 3 people a week. Start with these 3; 7 more can wait.",
+    );
+  });
+
+  it("the brief names three of a longer list and counts the rest itself, without the web's 'these N'", async () => {
+    await seedBusyOwner();
+    // Nobody reached yet this week, so the whole of the owner's pace is open: a focus of four.
+    await getDb().delete(interactions).where(gte(interactions.occurredAt, ago(2)));
+    const week = await web();
+    expect(names(week.rows)).toEqual(["Rosa Rhythm", "Due 1", "Due 2", "Due 3"]);
+    expect(week.note).toBe("You usually reach about 3 people a week. Start with these 4; 6 more can wait.");
+
+    const { line, model, deps } = await bound([say("Rosa first."), new Error("model down")]);
+    await text(deps, "who needs me this week?");
+    await text(deps, "brief");
+
+    expect(contextLine(model.requests[0])).toMatch(/^- 4 people need attention, plus 6 more that can wait; most urgent: /);
+    const data = briefData(model.requests[1]);
+    expect(data.reachOut.map((p) => p.name)).toEqual(["Rosa Rhythm", "Due 1", "Due 2"]);
+    expect(data).toMatchObject({ needAttentionTotal: 4, closing: "1 more to start with; 6 can wait." });
+    expect(JSON.stringify(data)).not.toContain("these 4");
+    expect(line.texts().at(-1)).toBe(
+      "Good morning. Thursday's brief:\nReach out: Rosa Rhythm (no cadence, last 2026-08-05; You two usually talk about every 3 weeks); Due 1 (due, last 2026-06-16); Due 2 (due, last 2026-06-16). 1 more to start with; 6 can wait.",
+    );
+  });
+
+  it("with nothing folded, the brief still says how many it did not name", async () => {
+    for (let n = 1; n <= 5; n++) await talked(await person(`Due ${n}`, { cadenceDays: 90, roles: ["founder"] }), [100]);
+    expect(await web()).toMatchObject({ later: [], note: null });
+
+    const { line, deps } = await bound([new Error("model down")]);
+    await text(deps, "brief");
+    expect(line.texts().at(-1)).toBe(
+      "Good morning. Thursday's brief:\nReach out: Due 1 (due, last 2026-06-16); Due 2 (due, last 2026-06-16); Due 3 (due, last 2026-06-16). 2 more need you this week.",
     );
   });
 
@@ -210,7 +245,7 @@ describe("the agent lists This week's people (LS-9)", () => {
     expect(outrun.split("\n")[1]).toBe("Next step: Send the deck and offer data room access (You met or spoke 12 days ago, but the stage still says Intro made.)");
   });
 
-  it("a long first-day list is folded under the web's label, word for word", async () => {
+  it("a long first-day list is folded as on the web, and counted in the agent's own words", async () => {
     for (let n = 1; n <= 9; n++) await person(`New ${n}`, { cadenceDays: 30 });
     const week = await web();
     expect(names(week.rows)).toEqual(["New 1", "New 2", "New 3", "New 4", "New 5"]);
@@ -221,18 +256,18 @@ describe("the agent lists This week's people (LS-9)", () => {
     await text(deps, "brief");
 
     const inContext = contextLine(model.requests[0]);
-    expect(inContext).toMatch(/^- 5 people need attention \(4 people you haven't logged anything with yet\); most urgent: /);
+    expect(inContext).toMatch(/^- 5 people need attention, plus 4 more you haven't logged anything with yet; most urgent: /);
     expect(contextPeople(inContext)).toEqual(names(week.rows));
     expect(attention(toolResults(model.requests[1])[0])).toMatchObject({
       heading: "Needs attention (5, most urgent first):",
       people: names(week.rows),
       after: ["4 people you haven't logged anything with yet: New 6, New 7, New 8, and 1 more."],
     });
+    // The brief names three of the nine: the other two it leads with and the four folded are six more.
     const data = briefData(model.requests[2]);
-    expect(data.laterLabel).toBe(week.laterLabel);
-    expect(data).not.toHaveProperty("capacityNote");
+    expect(data).toMatchObject({ needAttentionTotal: 5, closing: "Plus 6 more you haven't logged anything with yet." });
     expect(line.texts().at(-1)).toBe(
-      "Good morning. Thursday's brief:\nReach out: New 1 (never contacted); New 2 (never contacted); New 3 (never contacted). 4 people you haven't logged anything with yet.",
+      "Good morning. Thursday's brief:\nReach out: New 1 (never contacted); New 2 (never contacted); New 3 (never contacted). Plus 6 more you haven't logged anything with yet.",
     );
   });
 
@@ -245,7 +280,7 @@ describe("the agent lists This week's people (LS-9)", () => {
     expect(contextLine(model.requests[0])).toBe(`- 1 person needs attention; most urgent: Priya Patel [${shortId(priya)}] (never)`);
     expect(toolResults(model.requests[1])[0]).toBe(`Needs attention (1, most urgent first):\n- Priya Patel [${shortId(priya)}] · Prospective LP · never contacted, every 21d`);
     const data = briefData(model.requests[2]);
-    expect(data).not.toHaveProperty("laterLabel");
+    expect(data).not.toHaveProperty("closing");
     expect(data.reachOut[0]).not.toHaveProperty("why");
     expect(line.texts().at(-1)).toBe("Good morning. Thursday's brief:\nReach out: Priya Patel (never contacted).");
   });
@@ -255,16 +290,22 @@ describe("the fallback brief (spec 0005 §6)", () => {
   const rosa = { name: "Rosa Rhythm", id: "a1b2c3d4", health: "no cadence", lastContact: "2026-08-05", lastSummary: "Call", cadenceDays: null, facts: [], nextStep: "Make plans to catch up" };
   const brief: BriefData = { today: "2026-09-24", weekday: "Thursday", reachOut: [rosa], dueToday: [{ text: "Send deck", person: "Priya Patel", overdue: true }], draftsWaiting: 1, needAttentionTotal: 1 };
 
-  it("puts the learned sentence in the person's parentheses and ends the list with who can wait", () => {
-    expect(renderBriefFallback({ ...brief, reachOut: [{ ...rosa, why: ROSA_NOTE }], laterLabel: "5 more can wait", capacityNote: "You usually reach about 3 people a week. Start with this one; 5 more can wait." })).toBe(
-      "Good morning. Thursday's brief:\nDue: Send deck (Priya Patel, overdue).\nReach out: Rosa Rhythm (no cadence, last 2026-08-05; next: Make plans to catch up; You two usually talk about every 3 weeks). 5 more can wait.\n1 draft waiting for you to send.",
+  it("puts the learned sentence in the person's parentheses and ends the list with its closing line", () => {
+    expect(renderBriefFallback({ ...brief, reachOut: [{ ...rosa, why: ROSA_NOTE }], closing: "2 more to start with; 5 can wait." })).toBe(
+      "Good morning. Thursday's brief:\nDue: Send deck (Priya Patel, overdue).\nReach out: Rosa Rhythm (no cadence, last 2026-08-05; next: Make plans to catch up; You two usually talk about every 3 weeks). 2 more to start with; 5 can wait.\n1 draft waiting for you to send.",
+    );
+  });
+
+  it("gives the closing line a line of its own when everyone it leads with is already under Due", () => {
+    expect(renderBriefFallback({ ...brief, reachOut: [], closing: "4 more can wait." })).toBe(
+      "Good morning. Thursday's brief:\nDue: Send deck (Priya Patel, overdue).\n4 more can wait.\n1 draft waiting for you to send.",
     );
   });
 
   it("reads as before without them", () => {
-    const before = "Good morning. Thursday's brief:\nDue: Send deck (Priya Patel, overdue).\nReach out: Rosa Rhythm (no cadence, last 2026-08-05; next: Make plans to catch up).\n1 draft waiting for you to send.";
-    expect(renderBriefFallback(brief)).toBe(before);
-    expect(renderBriefFallback({ ...brief, laterLabel: null, capacityNote: null })).toBe(before);
+    expect(renderBriefFallback(brief)).toBe(
+      "Good morning. Thursday's brief:\nDue: Send deck (Priya Patel, overdue).\nReach out: Rosa Rhythm (no cadence, last 2026-08-05; next: Make plans to catch up).\n1 draft waiting for you to send.",
+    );
   });
 });
 

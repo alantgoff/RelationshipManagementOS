@@ -2,9 +2,11 @@ import { HEALTH_LABELS } from "@/domain/enums";
 import type { NextStepKind } from "@/domain/next-steps";
 import { inWindow, localDate, localMinutes, parseHM, weekdayName, zonedParts } from "@/lib/time";
 import { getDashboard } from "@/server/queries/dashboard";
-import { thisWeek } from "@/server/queries/next-steps";
+import { thisWeek, type ThisWeek } from "@/server/queries/next-steps";
+import type { PersonRow } from "@/server/queries/people";
 import { ownerFeatures } from "@/server/queries/progress";
 import type { ChatRequest, ChatResult } from "./llm";
+import { isDealStep } from "./read-tools";
 import type { AgentPrefs } from "./store";
 import { stripReasoning } from "./text";
 import { shortId } from "./tools";
@@ -56,28 +58,48 @@ export interface BriefData {
     facts: string[];
     /** The next-step model's suggestion (spec 0004), when it says more than "reach out". */
     nextStep: string | null;
-    /** What the log has taught about the two of them (spec 0005), when the step rests on it. */
+    /** The step's own reason, when it has one to quote: what the log has taught about the two of them (spec 0005), or what a deal is waiting on (spec 0007). */
     why?: string;
   }[];
   dueToday: { text: string; person: string; overdue: boolean }[];
   draftsWaiting: number;
-  /** People This week leads with; the ones that can wait are counted in `laterLabel`. */
+  /** People This week leads with. At most three are named in `reachOut`; `closing` counts the rest. */
   needAttentionTotal: number;
-  /** What the people who can wait are called ("4 more can wait"), when This week was folded. */
-  laterLabel?: string | null;
-  /** This week's header sentence, sizing the list to the owner's usual week. */
-  capacityNote?: string | null;
+  /** The last word on the list: who else leads the week without being named here, and who can wait. */
+  closing?: string;
 }
 
 /** Steps the brief already lists on their own lines: due promises and reminders, waiting drafts. */
 const OWN_LINE = new Set<NextStepKind>(["keep_promise", "reminder", "send_draft"]);
+/** The brief names this many people; the rest of This week is counted. */
+const MAX_NAMED = 3;
+
+const need = (n: number) => `${n} more ${n === 1 ? "needs" : "need"} you this week`;
+
+/**
+ * The brief's own closing line. This week's header ("Start with these 5; 3
+ * more can wait.") points at rows the owner can see; here it is quoted only
+ * when everyone it counts has a line above. Otherwise the line is built from
+ * counts: `unnamed` leads the week without being named, and the rest can wait.
+ */
+function closingLine(week: ThisWeek, unnamed: PersonRow[]): string | undefined {
+  const more = unnamed.length;
+  const wait = week.later.length;
+  if (wait === 0) return more ? `${need(more)}.` : undefined;
+  if (week.note) return more ? `${more} more to start with; ${wait} can wait.` : week.note;
+  // A long first-day list: everyone folded has nothing logged, and so may some of those not named.
+  const fresh = unnamed.filter((p) => p.lastInteractionAt == null).length;
+  const untouched = `${fresh + wait} more you haven't logged anything with yet.`;
+  return more > fresh ? `${need(more - fresh)}, plus ${untouched}` : `Plus ${untouched}`;
+}
 
 export async function gatherBriefData(userId: string, now: Date, tz: string): Promise<BriefData> {
   const d = await getDashboard(undefined, now);
   const today = localDate(now, tz);
   // This week's people in This week's order, minus anyone whose next step is already a line of its own.
   const week = await thisWeek(d, await ownerFeatures(userId), now);
-  const reach = week.rows.filter((p) => !OWN_LINE.has(week.steps.get(p.id)?.[0]?.kind as NextStepKind)).slice(0, 3);
+  const open = week.rows.filter((p) => !OWN_LINE.has(week.steps.get(p.id)?.[0]?.kind as NextStepKind));
+  const reach = open.slice(0, MAX_NAMED);
   const facts = reach.length
     ? await getDb()
         .select({ personId: memoryFacts.personId, fact: memoryFacts.fact })
@@ -106,7 +128,8 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
       cadenceDays: p.cadenceDays,
       facts: facts.filter((f) => f.personId === p.id).slice(0, 2).map((f) => f.fact),
       nextStep: nextFor(p.id),
-      why: top(p.id)?.learnedNote,
+      // A deal's reason names the company and quotes its clock, so nobody has to guess why now from health.
+      why: isDealStep(top(p.id)) ? top(p.id)?.why : top(p.id)?.learnedNote,
     })),
     dueToday: [
       // Undated follow-ups aren't "due today"; they surface through the dashboard instead.
@@ -117,9 +140,8 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
     ].slice(0, 6),
     draftsWaiting: drafts.length,
     needAttentionTotal: week.rows.length,
-    // Left out when nothing was folded, so the model is handed no empty fields.
-    laterLabel: week.laterLabel ?? undefined,
-    capacityNote: week.note ?? undefined,
+    // Left out when there is nobody else to count, so the model is handed no empty field.
+    closing: closingLine(week, open.slice(MAX_NAMED)),
   };
 }
 
@@ -133,25 +155,26 @@ export function renderBriefFallback(d: BriefData): string {
   if (d.dueToday.length) {
     lines.push(`Due: ${d.dueToday.map((x) => `${x.text} (${x.person}${x.overdue ? ", overdue" : ""})`).join("; ")}.`);
   }
-  // The learned sentence sits inside the person's parentheses, so it gives up its own full stop.
-  const why = (p: BriefData["reachOut"][number]) => (p.why ? `; ${p.why.replace(/\.$/, "")}` : "");
-  const reachOut = d.reachOut.length
-    ? `Reach out: ${d.reachOut
-        .map((p) => `${p.name} (${p.lastContact ? `${p.health}, last ${p.lastContact}` : "never contacted"}${p.nextStep ? `; next: ${p.nextStep}` : ""}${why(p)})`)
-        .join("; ")}.`
-    : null;
-  const later = d.laterLabel ? `${d.laterLabel}.` : null;
-  if (reachOut || later) lines.push([reachOut, later].filter(Boolean).join(" "));
+  const person = (p: BriefData["reachOut"][number]) => {
+    const parts = [p.lastContact ? `${p.health}, last ${p.lastContact}` : "never contacted"];
+    if (p.nextStep) parts.push(`next: ${p.nextStep}`);
+    // The reason sits inside the person's parentheses, so it gives up its own full stop.
+    if (p.why) parts.push(p.why.replace(/\.$/, ""));
+    // A step that asks a question ("Close Halcyon: where is the term sheet?") keeps its own mark.
+    return `${p.name} (${parts.join("; ").replace(/\?; /g, "? ")})`;
+  };
+  const reachOut = d.reachOut.length ? `Reach out: ${d.reachOut.map(person).join("; ")}.` : null;
+  if (reachOut || d.closing) lines.push([reachOut, d.closing].filter(Boolean).join(" "));
   if (d.draftsWaiting) lines.push(`${d.draftsWaiting} draft${d.draftsWaiting > 1 ? "s" : ""} waiting for you to send.`);
   if (lines.length === 1) lines.push("Nothing urgent today.");
   return lines.join("\n");
 }
 
-const BRIEF_SYSTEM = `You write a venture capital fund manager's morning brief, delivered by iMessage. Use only the data given. Plain text, no markdown, at most 8 short lines:
+const BRIEF_SYSTEM = `You write a venture investor's morning brief, delivered by iMessage. Use only the data given. Plain text, no markdown, at most 8 short lines:
 1. One line on what's due today (promises first, overdue flagged).
-2. For each person to reach out to: name, a few words on why now (use nextStep when given: it is the suggested next step), and a one-sentence opener the owner could send, grounded in the last conversation or facts. Never invent details.
+2. For each person in reachOut: name, a few words on why now (use nextStep when given: it is the suggested next step, and for a deal it names the company), and a one-sentence opener the owner could send, grounded in the last conversation or facts. When the step is a decision or a move on a deal and not a message, say the step and skip the opener. Never invent details.
 3. If drafts are waiting, one line saying so.
-When given, use why (the reason for that person) and laterLabel or capacityNote (how many more can wait) as written, and add nothing to them.
+When given, use why (the reason for that person) and closing (who else needs the owner this week, and how many can wait) as written, and add nothing to them.
 End with: Reply "brief" anytime, or tell me who you talked to.`;
 
 /** Compose the brief, falling back to the template if the model fails. */

@@ -25,14 +25,15 @@ export const toolSchemas = {
     description:
       "Search the owner's people by name, company, email, tag, or words from past conversations. Use this before any tool that needs a person_id when the person is not already in the working set.",
     input: z.object({
-      query: z.string().min(1).describe("Name, company, or keywords, e.g. 'Sarah Sequoia'"),
+      query: z.string().min(1).describe("Name, company, or keywords, e.g. 'Priya Halcyon'"),
       role: z.enum(ROLES).optional(),
       health: z.enum(HEALTH_STATES).optional().describe("Filter by relationship health"),
       limit: z.number().int().min(1).max(20).optional(),
     }),
   },
   get_person: {
-    description: "Get one person's dossier: profile, relationship health, recent timeline, open follow-ups, and known facts.",
+    description:
+      "Get one person's dossier: profile, relationship health, next step, their company and its deal stage, deals they sent, recent timeline, open follow-ups, and known facts.",
     input: z.object({ person_id: personId }),
   },
   create_person: {
@@ -86,7 +87,7 @@ export const toolSchemas = {
     input: z.object({ follow_up_id: z.string().min(1) }),
   },
   set_reminder: {
-    description: "Remind the owner about a person on a date (birthday, check back after their launch, etc).",
+    description: "Remind the owner about a person on a date (a board meeting, a fund close, checking back after their launch).",
     input: z.object({ person_id: personId, due_on: isoDate, reason: z.string().min(1) }),
   },
   set_lp_stage: {
@@ -98,7 +99,7 @@ export const toolSchemas = {
     }),
   },
   whats_due: {
-    description: "List who needs attention this week and why, who can wait, open follow-ups, and reminders.",
+    description: "List who needs attention this week and why, deals waiting on the owner included, who can wait, open follow-ups, and reminders.",
     input: z.object({
       scope: z.enum(["today", "week"]).optional(),
       role: z.enum(ROLES).optional(),
@@ -106,7 +107,7 @@ export const toolSchemas = {
   },
   remember: {
     description:
-      "Save a durable fact the owner told you (preferences, family, where someone works now). Not for events; use log_interaction for those.",
+      "Save a durable fact the owner told you (how someone likes to be reached, what they invest in, where they work now). Not for events; use log_interaction for those.",
     input: z.object({
       person_id: personId.optional().describe("Omit for facts about the owner"),
       fact: z.string().min(1).max(500),
@@ -116,7 +117,7 @@ export const toolSchemas = {
     description:
       "Search facts you remembered earlier. With no arguments, lists facts about the owner; with person_id, that person's facts; with query, facts containing those words.",
     input: z.object({
-      query: z.string().optional().describe("Words to look for, e.g. 'kids school'"),
+      query: z.string().optional().describe("Words to look for, e.g. 'check size'"),
       person_id: personId.optional(),
     }),
   },

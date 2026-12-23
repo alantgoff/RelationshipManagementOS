@@ -286,7 +286,7 @@ describe("the Deals page's notes for the Monday meeting", () => {
       ].join("\n"),
     ]);
 
-    // The board behind the notes: each row's step is the one its lead contact's row shows on This week.
+    // The board behind the notes: a deal's step there is the one its lead contact's row leads with on This week.
     const [board, { steps }] = await Promise.all([dealsBoard(features, now), week()]);
     expect(board.map((r) => [r.company, r.stage, r.lead?.name ?? null])).toEqual([
       ["Loom Labs", "new", "Lou Lane"],
@@ -298,12 +298,17 @@ describe("the Deals page's notes for the Monday meeting", () => {
       ["Dropped", "passed", "Dana Dropped"],
       ["Quill", "tracking", "Quinn Quill"],
     ]);
-    for (const r of board) expect(r.step ?? undefined, r.company).toEqual(r.lead ? steps.get(r.lead.id)?.[0] : undefined);
-    const step = (company: string) => board.find((r) => r.company === company)?.step;
-    expect(step("Loom Labs")).toMatchObject({ kind: "deal", urgency: "now", score: 84, companyId: lou.companyId });
-    expect(step("Halcyon")).toMatchObject({ kind: "deal", urgency: "now", score: 88, companyId: priya.companyId });
-    expect(step("Dropped")).toMatchObject({ kind: "deal", title: "Tell Dana it's a pass, and why", urgency: "soon" });
-    expect(step("Empty Co")).toBeNull();
+    const dealt = board.filter((r) => r.step?.kind === "deal");
+    expect(dealt.map((r) => [r.company, r.step?.urgency, r.step?.score])).toEqual([
+      ["Loom Labs", "now", 84],
+      ["Zephyr", "now", 76],
+      ["Halcyon", "now", 88],
+      ["Dropped", "soon", 63],
+      ["Quill", "now", 72],
+    ]);
+    for (const r of dealt) expect(r.step, r.company).toEqual(steps.get(r.lead!.id)?.[0]);
+    expect(dealt.map((r) => r.step?.companyId).slice(0, 3)).toEqual([lou.companyId, zed.companyId, priya.companyId]);
+    expect(board.find((r) => r.company === "Empty Co")?.step).toBeNull();
   });
 });
 
@@ -372,14 +377,16 @@ describe("deal steps follow the level; the deal is there at any level", () => {
       expect((await week()).steps.get(priya.id)?.map((s) => [s.kind, s.title])).toEqual([["first_contact", "Get in touch"]]);
       expect(await tool("whats_due")).not.toContain(" · next: ");
     }
-    // The deal itself is on file all along, and the Deals page's data shows it.
+    // The deal itself is on file all along, and the Deals page's data shows it, without a deal step.
     expect(await companyRow(priya.companyId)).toMatchObject({ dealStage: "term_sheet", kind: "startup" });
-    expect((await dealsBoard(await ownerFeatures(OWNER), now)).map((r) => [r.company, r.stage, r.step?.kind])).toEqual([
-      ["Loom Labs", "new", "first_contact"],
-      ["Zephyr", "met", "all_good"],
-      ["Tidepool Energy", "diligence", "all_good"],
-      ["Halcyon", "term_sheet", "first_contact"],
+    const locked = await dealsBoard(await ownerFeatures(OWNER), now);
+    expect(locked.map((r) => [r.company, r.stage])).toEqual([
+      ["Loom Labs", "new"],
+      ["Zephyr", "met"],
+      ["Tidepool Energy", "diligence"],
+      ["Halcyon", "term_sheet"],
     ]);
+    expect(locked.filter((r) => r.step?.kind === "deal" || r.step?.kind === "source_loop")).toEqual([]);
 
     await atLevel(3);
     expect((await ownerFeatures(OWNER)).dealFlow).toBe(true);

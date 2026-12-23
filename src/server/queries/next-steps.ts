@@ -13,7 +13,10 @@ import { learnedFor, ownerCapacity } from "./history";
 import type { PersonRow } from "./people";
 
 /** The fields of a person the decision model reads (a PersonRow, or a person page's record). */
-export type NextStepBase = Pick<PersonRow, "id" | "fullName" | "preferredName" | "health" | "cadenceDays" | "lastInteractionAt" | "roles" | "lpStage" | "lpStageSince" | "dealSourceQuality" | "updatedAt">;
+export type NextStepBase = Pick<
+  PersonRow,
+  "id" | "fullName" | "preferredName" | "health" | "cadenceDays" | "cadenceSetAt" | "createdAt" | "lastInteractionAt" | "roles" | "lpStage" | "lpStageSince" | "dealSourceQuality"
+>;
 
 const HONORIFICS = new Set(["dr", "prof", "mr", "mrs", "ms", "mx", "sir", "dame", "rev"]);
 const KINSHIP = new Set(["aunt", "auntie", "uncle", "grandma", "grandpa", "granny", "nana", "cousin"]);
@@ -172,8 +175,12 @@ export interface ThisWeek {
   note: string | null;
 }
 
-/** Steps that can't wait for a quieter week: something promised, set or handed to the owner, due now. */
-const MUST_DO = new Set<NextStepKind>(["keep_promise", "reminder", "send_draft", "meet_intro"]);
+/**
+ * Steps that can't wait for a quieter week once they are urgent now: something
+ * promised, set or handed to the owner. A promise due in the next few days is
+ * only urgent now when it leads the row of someone already long quiet.
+ */
+const MUST_DO = new Set<NextStepKind>(["keep_promise", "promise_soon", "reminder", "send_draft", "meet_intro"]);
 /** Before the owner's pace is known, a list with more never-contacted people than this leads with a few. */
 const FIRST_DAY = { foldAbove: 7, keep: 5 };
 

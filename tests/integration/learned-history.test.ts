@@ -5,7 +5,7 @@ import { followUps, interactions, people } from "@/db/schema";
 import { featuresAt, MAX_LEVEL } from "@/domain/progression";
 import { setCadence } from "@/server/actions/cadence";
 import { logInteraction } from "@/server/actions/interactions";
-import { advanceLpStage, createPerson } from "@/server/actions/people";
+import { advanceLpStage, createPerson, updatePerson } from "@/server/actions/people";
 import { createReminder } from "@/server/actions/reminders";
 import { updateSettings } from "@/server/actions/settings";
 import { getDashboard } from "@/server/queries/dashboard";
@@ -43,9 +43,9 @@ async function met(personId: string, daysBack: number[], userId = OWNER): Promis
     .values(daysBack.map((n) => ({ userId, personId, type: "meeting" as const, summary: "Met", occurredAt: ago(n), createdAt: ago(n) })));
 }
 
-/** When the record was last edited: a freshly edited one is deliberately not second-guessed from older history. */
-async function editedAt(personId: string, at: Date): Promise<void> {
-  await getDb().update(people).set({ updatedAt: at }).where(eq(people.id, personId));
+/** When the schedule last really changed (null: no change on file). A freshly set one is deliberately not second-guessed from older history. */
+async function scheduleSetAt(personId: string, at: Date | null): Promise<void> {
+  await getDb().update(people).set({ cadenceSetAt: at }).where(eq(people.id, personId));
 }
 
 const week = async () => thisWeek(await getDashboard(undefined, now), all, now);
@@ -54,7 +54,7 @@ describe("learned signals from the log (spec 0005)", () => {
   it("someone with no schedule who has gone quiet by their own rhythm is on This week (LS-3)", async () => {
     const { id } = await createPerson({ fullName: "Rosa Rhythm", roles: [] });
     await met(id, EVERY_THREE_WEEKS);
-    await editedAt(id, ago(200));
+    await scheduleSetAt(id, ago(200));
 
     const { rows, steps } = await week();
     expect(rows.map((p) => p.fullName)).toEqual(["Rosa Rhythm"]);
@@ -75,7 +75,7 @@ describe("learned signals from the log (spec 0005)", () => {
   it("stays on This week when an old promise leads instead of 'Reach out'", async () => {
     const { id } = await createPerson({ fullName: "Rosa Rhythm", roles: [] });
     await met(id, EVERY_THREE_WEEKS);
-    await editedAt(id, ago(200));
+    await scheduleSetAt(id, ago(200));
     // Promised 71 days ago with no date: too old to come up by itself, but a better thing to say than "Reach out".
     const [meeting] = await getDb().select({ id: interactions.id }).from(interactions).where(eq(interactions.personId, id)).orderBy(interactions.occurredAt).offset(4).limit(1);
     await getDb().insert(followUps).values({ userId: OWNER, interactionId: meeting.id, description: "Send the reading list" });
@@ -86,14 +86,47 @@ describe("learned signals from the log (spec 0005)", () => {
     expect(steps.get(id)?.map((s) => s.kind)).toEqual(["open_promise", "set_cadence"]);
   });
 
-  it("a record edited today is not second-guessed from older history", async () => {
+  it("a schedule changed today is not second-guessed from older history", async () => {
     const { id } = await createPerson({ fullName: "Rosa Rhythm", roles: [] });
     await met(id, EVERY_THREE_WEEKS);
-    await editedAt(id, now);
+    await scheduleSetAt(id, now);
 
     const { rows, steps } = await week();
     expect(rows).toEqual([]);
     expect(steps.get(id)?.map((s) => [s.kind, s.title])).toEqual([["set_cadence", "Decide how often to keep in touch"]]);
+  });
+
+  it("an edit that leaves the schedule alone keeps a slipping person on This week", async () => {
+    const { id } = await createPerson({ fullName: "Rosa Rhythm", roles: [] });
+    await met(id, EVERY_THREE_WEEKS);
+    await scheduleSetAt(id, ago(200));
+    expect((await week()).rows.map((p) => p.fullName)).toEqual(["Rosa Rhythm"]);
+
+    // The owner adds the address they are about to write to: the record is edited, the schedule is not.
+    await updatePerson(id, { fullName: "Rosa Rhythm", roles: [], email: "rosa@example.com" });
+    const [saved] = await getDb().select().from(people).where(eq(people.id, id));
+    expect(saved.updatedAt.getTime()).toBeGreaterThanOrEqual(now.getTime());
+    expect(saved).toMatchObject({ email: "rosa@example.com", cadenceDays: null, cadenceSetAt: ago(200) });
+
+    const { rows, steps } = await week();
+    expect(rows.map((p) => p.fullName)).toEqual(["Rosa Rhythm"]);
+    expect(steps.get(id)?.[0]).toMatchObject({ kind: "slipping", why: "It's been 50 days; you two usually talk about every 3 weeks." });
+  });
+
+  it("a record added today with its history filled in is not trusted yet: the day it was added stands in for a schedule change", async () => {
+    const { id } = await createPerson({ fullName: "Nell New", roles: [] });
+    await met(id, EVERY_THREE_WEEKS);
+    await scheduleSetAt(id, null);
+
+    const today = await week();
+    expect(today.rows).toEqual([]);
+    expect(today.steps.get(id)?.map((s) => [s.kind, s.title])).toEqual([["set_cadence", "Decide how often to keep in touch"]]);
+
+    // The same record, had it been on file while that history happened.
+    await getDb().update(people).set({ createdAt: ago(200) }).where(eq(people.id, id));
+    const onFile = await week();
+    expect(onFile.rows.map((p) => p.fullName)).toEqual(["Nell New"]);
+    expect(onFile.steps.get(id)?.[0]).toMatchObject({ kind: "slipping", learnedNote: "You two usually talk about every 3 weeks." });
   });
 
   it("never reads another owner's log", async () => {
@@ -104,7 +137,7 @@ describe("learned signals from the log (spec 0005)", () => {
     await met(theirs.id, EVERY_THREE_WEEKS, "someone-else");
 
     // Even when handed the other owner's person, each caller learns only from their own log.
-    const base = [mine, theirs].map((p) => ({ id: p.id, updatedAt: ago(200), lpStageSince: null }));
+    const base = [mine, theirs].map((p) => ({ id: p.id, cadenceSetAt: ago(200), createdAt: ago(300), lpStageSince: null }));
     const nothing = { contactDays: 0, rhythm: null, gapsSinceEdit: 0, deepSinceStage: null };
     const learnt = { contactDays: 6, rhythm: { days: 21, gaps: 5 }, gapsSinceEdit: 5, deepSinceStage: null };
     expect(Object.fromEntries(await learnedFor(base, now, "UTC"))).toEqual({ [mine.id]: nothing, [theirs.id]: learnt });
@@ -120,7 +153,7 @@ describe("learned signals from the log (spec 0005)", () => {
     await getDb()
       .insert(interactions)
       .values([0, 21, 42, 63, 84, 105].map((n) => ({ userId: OWNER, personId: id, type: "call" as const, summary: "Call", occurredAt: new Date(lastMet.getTime() - n * DAY_MS) })));
-    await editedAt(id, new Date("2026-10-08T03:00:00Z"));
+    await scheduleSetAt(id, new Date("2026-10-08T03:00:00Z"));
 
     const learned = async () => (await contactSnapshots(await listPeople({ sort: "name" }, now), now)).get(id)?.learned;
     await updateSettings({ timezone: "America/New_York", defaultCadences: {} });
@@ -132,7 +165,7 @@ describe("learned signals from the log (spec 0005)", () => {
   it("a schedule suggested from the log is set in one tap, and the fresh edit is then left alone (LS-4)", async () => {
     const { id } = await createPerson({ fullName: "Sol Steady", roles: [] });
     await met(id, [244, 199, 154, 109, 64]);
-    await editedAt(id, ago(300));
+    await scheduleSetAt(id, ago(300));
 
     const before = await week();
     expect(before.rows).toEqual([]);

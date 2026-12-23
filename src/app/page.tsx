@@ -4,7 +4,7 @@ import { LogInteractionDialog } from "@/components/LogInteractionDialog";
 import { ProgressCard } from "@/components/ProgressCard";
 import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
-import { ROLES, ROLE_LABELS, type Role } from "@/domain/enums";
+import { ROLES, ROLE_LABELS, ROLE_ORDER, type Role } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
 import { daysAgo, relativeDue } from "@/lib/format";
@@ -45,11 +45,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
       {d.totals.people === 0 && (
         <section className="card grid gap-2" aria-labelledby="welcome" data-testid="welcome">
-          <h2 id="welcome" className="text-base font-semibold">Start with the people who matter</h2>
+          <h2 id="welcome" className="text-base font-semibold">Start with your network</h2>
           <ol className="grid gap-1 text-sm text-muted list-decimal pl-5">
-            <li>Add someone you want to stay close to, and how often you&apos;d like to be in touch.</li>
+            <li>Add a founder, an investor or an operator you need to stay close to, with their company and how often you&apos;d like to be in touch.</li>
             <li>When you talk, log it on their page.</li>
-            <li>This page tells you who&apos;s due for a hello.</li>
+            <li>This page tells you who needs you this week.</li>
           </ol>
           <div><Link href="/people/new" className="btn btn-primary">Add your first person</Link></div>
         </section>
@@ -58,7 +58,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       {f.roles && (
         <nav className="flex flex-wrap gap-1" aria-label="Filter by role">
           <Link href="/" className={`btn py-1 min-h-8 ${!roleFilter ? "btn-primary" : ""}`}>All</Link>
-          {ROLES.map((r) => (
+          {ROLE_ORDER.map((r) => (
             <Link key={r} href={`/?role=${r}`} className={`btn py-1 min-h-8 ${roleFilter === r ? "btn-primary" : ""}`}>
               {ROLE_LABELS[r]}
             </Link>

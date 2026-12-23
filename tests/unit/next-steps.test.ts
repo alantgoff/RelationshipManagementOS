@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { DealSnapshot } from "@/domain/deal-steps";
 import { calendarDaysBetween, nextSteps, topSteps, type ContactSnapshot } from "@/domain/next-steps";
 import { featuresAt, MAX_LEVEL } from "@/domain/progression";
 import { shortName } from "@/server/queries/next-steps";
@@ -277,6 +278,93 @@ describe("next-step decision model (spec 0004)", () => {
     it("asks for a cadence when there is none, and ignores reminders not yet due", () => {
       const none = contact({ health: "no_cadence", cadenceDays: null, openReminders: [{ id: "r", reason: "Later", dueAt: daysAgo(-2) }] });
       expect(steps(none)).toEqual([expect.objectContaining({ kind: "set_cadence", why: "Pick how often, and they'll come up on This week when it's time." })]);
+    });
+  });
+
+  describe("deals (spec 0007)", () => {
+    const CO = { companyId: "co1", company: "Halcyon" };
+    const deal = (over: Partial<DealSnapshot> = {}): DealSnapshot => ({ ...CO, stage: "diligence", stageSince: daysAgo(10), revisitOn: null, sourceName: null, lastContactAt: daysAgo(8), lastMeetingAt: daysAgo(8), ...over });
+    const cold = { health: "cold" as const, lastContactAt: daysAgo(40) };
+    const diligence = { kind: "deal", title: "Move Halcyon's diligence forward", why: "In diligence for 10 days; last conversation 8 days ago.", score: 70, ...CO };
+
+    it("a deal step takes the place of a generic reach-out and is at least as urgent as it was", () => {
+      expect(steps(contact(cold))).toEqual([expect.objectContaining({ kind: "reach_out", generic: true, urgency: "now", score: 59 })]);
+      expect(steps(contact({ ...cold, deal: deal() }))).toStrictEqual([{ ...diligence, urgency: "now" }]);
+      expect(steps(contact({ health: "due", lastContactAt: daysAgo(25), deal: deal() }))).toStrictEqual([{ ...diligence, urgency: "soon" }]);
+      // One that scores below the reach-out is lifted past it, as a promise is.
+      const followUp = steps(contact({ ...cold, deal: deal({ stage: "met", stageSince: daysAgo(3) }) }));
+      expect(followUp).toStrictEqual([{ kind: "deal", title: "Send Halcyon a follow-up and decide the next step", why: "First conversation 3 days ago.", urgency: "now", score: 60, ...CO }]);
+    });
+
+    it("a reach-out with wording of its own stays beside the deal step", () => {
+      const s = steps(contact({ ...cold, roles: ["founder"], deal: deal() }));
+      expect(s.map((x) => [x.kind, x.title, x.urgency, x.score])).toEqual([
+        ["deal", "Move Halcyon's diligence forward", "soon", 70],
+        ["reach_out", "Ask how it's going and offer one way to help", "now", 59],
+      ]);
+    });
+
+    it("an overdue promise still leads a deal step", () => {
+      const s = steps(contact({ ...cold, deal: deal(), openFollowUps: [{ id: "f", description: "send the data room link", dueAt: daysAgo(1) }] }));
+      expect(s.map((x) => [x.kind, x.urgency, x.score])).toEqual([["keep_promise", "now", 101], ["deal", "soon", 70]]);
+    });
+
+    it("the one-tap move carries the company and the stage it aims for", () => {
+      const moved = top(contact({ health: "fresh", lastContactAt: daysAgo(2), deal: deal({ stage: "new", stageSince: daysAgo(5), lastContactAt: daysAgo(2), lastMeetingAt: daysAgo(2) }) }));
+      expect(moved).toStrictEqual({ kind: "deal", title: "Move Halcyon to Met", why: "You spoke 2 days ago, but the deal still says New.", urgency: "soon", score: 64, dealStageTo: "met", ...CO });
+    });
+
+    it("when the deal proposes nothing, the person's ordinary rules apply: a tracked founder is kept warm by their schedule", () => {
+      const tracked = contact({ ...cold, roles: ["founder"], deal: deal({ stage: "tracking", revisitOn: "2026-12-01" }) });
+      expect(steps(tracked)).toStrictEqual([{ kind: "reach_out", title: "Ask how it's going and offer one way to help", why: "It's been 40 days; you aim for every 21 days.", urgency: "now", score: 59, generic: false }]);
+      expect(steps(tracked)).toStrictEqual(steps({ ...tracked, deal: null }));
+      // A week before the day, the deal speaks again, beside the schedule's step.
+      expect(kinds({ ...tracked, deal: deal({ stage: "tracking", revisitOn: "2026-09-30" }) })).toEqual(["deal", "reach_out"]);
+    });
+
+    it("someone not yet spoken to gets the deal's step beside their first contact", () => {
+      const fresh = contact({ health: "never", lastContactAt: null, roles: ["founder"], deal: deal({ stage: "new", stageSince: daysAgo(1), sourceName: "Paul", lastContactAt: null, lastMeetingAt: null }) });
+      expect(steps(fresh).map((x) => [x.kind, x.title, x.score])).toEqual([["deal", "Take Paul's intro to Halcyon", 84], ["first_contact", "Learn what they're building", 60]]);
+    });
+
+    it("word back to whoever sent a deal stands in for a generic reach-out, and leads a cold source as a thank-you does", () => {
+      const sourced = [{ ...CO, stage: "met" as const, stageSince: daysAgo(3) }];
+      const loop = { kind: "source_loop", title: "Tell Paul how it's going with Halcyon", why: "Halcyon, which they sent you, moved to Met 3 days ago.", ...CO };
+      expect(steps(contact({ name: "Paul", ...cold, sourced }))).toStrictEqual([{ ...loop, urgency: "now", score: 62 }]);
+      const rated = contact({ name: "Paul", health: "cold", lastContactAt: daysAgo(70), lastNonIntroContactAt: daysAgo(70), roles: ["deal_source"], dealSourceQuality: "high", sourced });
+      expect(steps(rated).map((x) => [x.kind, x.title, x.urgency, x.score])).toEqual([
+        ["source_loop", "Tell Paul how it's going with Halcyon", "now", 76],
+        ["reach_out", "Ask what they're seeing", "now", 75],
+      ]);
+      // Once a conversation with them is logged, it stops (VC-4).
+      expect(kinds({ ...rated, health: "fresh", lastContactAt: daysAgo(1), lastNonIntroContactAt: daysAgo(1) })).toEqual(["all_good"]);
+    });
+
+    it("deal and source steps wait for the deal-flow tools; the data changes nothing before then", () => {
+      const lead = contact({ ...cold, deal: deal(), sourced: [{ ...CO, stage: "won", stageSince: daysAgo(3) }] });
+      expect(kinds(lead, featuresAt(3))).toEqual(["source_loop", "deal"]);
+      expect(steps(lead, featuresAt(2))).toStrictEqual(steps(contact(cold), featuresAt(2)));
+      expect(steps(lead, level1)).toStrictEqual(steps(contact(cold), level1));
+    });
+  });
+
+  describe("wording for operators and corporates (spec 0007)", () => {
+    const due = { health: "cold" as const, lastContactAt: daysAgo(70) };
+    const never = { health: "never" as const, lastContactAt: null };
+
+    it("words the reach-out and the first contact for the job each does", () => {
+      expect(top(contact({ ...due, roles: ["operator"] }))).toMatchObject({ kind: "reach_out", title: "Ask what they're working on and who's great", generic: false });
+      expect(top(contact({ ...due, roles: ["corporate"] }))).toMatchObject({ kind: "reach_out", title: "Ask what they're buying and building", generic: false });
+      expect(top(contact({ ...never, roles: ["operator"] }))).toMatchObject({ kind: "first_contact", title: "Learn what they do best and what they'd want next", generic: false });
+      expect(top(contact({ ...never, roles: ["corporate"] }))).toMatchObject({ kind: "first_contact", title: "Learn what they need from startups", generic: false });
+      expect(top(contact({ ...due, roles: ["operator"] }), level1)).toMatchObject({ title: "Reach out", generic: true });
+    });
+
+    it("ranks them after founder and ahead of the rest", () => {
+      expect(top(contact({ ...due, roles: ["operator", "founder"] })).title).toBe("Ask how it's going and offer one way to help");
+      expect(top(contact({ ...due, roles: ["corporate", "operator"] })).title).toBe("Ask what they're working on and who's great");
+      expect(top(contact({ ...due, roles: ["mentor", "corporate"] })).title).toBe("Ask what they're buying and building");
+      expect(top(contact({ ...due, roles: ["friend", "operator"] })).title).toBe("Ask what they're working on and who's great");
     });
   });
 

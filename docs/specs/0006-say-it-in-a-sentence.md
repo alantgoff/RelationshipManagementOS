@@ -230,6 +230,12 @@ layout calls it once per browser session with
 chosen. Until then "yesterday", "today" and every calendar day in specs 0004
 and 0005 were counted in UTC for an owner who never opened Settings (level 6).
 
+The Timezone box in Settings follows the zone on file: when the browser's
+zone is taken while Settings is open, the box shows it, unless the owner has
+already typed over it. Saving Settings is still what marks the zone as
+chosen. An empty timezone is refused with "Enter a timezone, like
+America/New_York".
+
 ## 6. Acceptance
 
 - SS-1 "Coffee with Dana yesterday, send her the memo by Friday" (one Dana)

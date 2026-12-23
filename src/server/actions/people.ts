@@ -6,7 +6,7 @@ import { getDb } from "@/db/client";
 import { companies, interactions, people, personTags, reminders } from "@/db/schema";
 import { LP_STAGES, type DealSourceQuality, type LpStage, type Role } from "@/domain/enums";
 import { requireUserId } from "@/server/auth";
-import { kindForRoles, linkCompany, renameLinkedCompany } from "@/server/company-helpers";
+import { kindForRoles, kindFromRoles, linkCompany, renameLinkedCompany } from "@/server/company-helpers";
 import { cadenceClock, normalizePerson, upsertTags, type Executor } from "@/server/people-helpers";
 import { getCadenceOverrides } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
@@ -91,9 +91,12 @@ export async function updatePerson(id: string, raw: PersonInput): Promise<void> 
   revalidateApp(rename ? [`/people/${id}`, "/deals", "/companies"] : [`/people/${id}`]);
 }
 
-/** Any LP stage makes someone a prospective LP (unless already an LP); committed adds committed_lp. */
-function withLpRoles(current: Role[], stage: LpStage | null): Role[] {
-  const roles = [...current];
+/**
+ * Any LP stage makes someone a prospective LP (unless already an LP); committed adds committed_lp.
+ * Leaving Committed (`from`: a mistaken choice put right) takes that role back off.
+ */
+function withLpRoles(current: Role[], stage: LpStage | null, from?: LpStage | null): Role[] {
+  const roles = from === "committed" && stage !== "committed" ? current.filter((r) => r !== "committed_lp") : [...current];
   if (stage && !roles.includes("prospective_lp") && !roles.includes("committed_lp")) roles.push("prospective_lp");
   if (stage === "committed" && !roles.includes("committed_lp")) roles.push("committed_lp");
   return roles;
@@ -113,20 +116,22 @@ export async function setLpStage(id: string, stage: LpStage | null, commitmentUs
   }
   const db = getDb();
   const [row] = await db
-    .select({ roles: people.roles })
+    .select({ roles: people.roles, lpStage: people.lpStage })
     .from(people)
     .where(and(eq(people.id, id), eq(people.userId, userId)));
   if (!row) throw new UserError("Person not found");
+  const roles = withLpRoles(row.roles, stage, row.lpStage);
   await db
     .update(people)
     .set({
       lpStage: stage,
       lpStageSince: stageClock(stage),
-      roles: withLpRoles(row.roles, stage),
+      roles,
       ...(commitmentUsd !== undefined ? { lpCommitmentUsd: commitmentUsd === null ? null : Math.round(commitmentUsd) } : {}),
       updatedAt: new Date(),
     })
     .where(and(eq(people.id, id), eq(people.userId, userId)));
+  await kindFromRoles(db, userId, id, roles);
   revalidateApp([`/people/${id}`]);
 }
 
@@ -161,10 +166,12 @@ export async function advanceLpStage(
     if (row.lpStage !== fromStage || SETTLED_LP_STAGES.includes(fromStage) || fromStage === toStage) {
       return { moved: false, stage: row.lpStage };
     }
+    const roles = withLpRoles(row.roles, toStage);
     await tx
       .update(people)
-      .set({ lpStage: toStage, lpStageSince: sql`now()`, roles: withLpRoles(row.roles, toStage), updatedAt: new Date() })
+      .set({ lpStage: toStage, lpStageSince: sql`now()`, roles, updatedAt: new Date() })
       .where(and(owned, eq(people.lpStage, fromStage)));
+    await kindFromRoles(tx, userId, id, roles);
     return { moved: true, stage: toStage };
   });
   if (result.moved) revalidateApp([`/people/${id}`]);

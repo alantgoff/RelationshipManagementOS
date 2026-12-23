@@ -55,6 +55,21 @@ describe("people", () => {
     expect(p?.roles).toContain("prospective_lp");
   });
 
+  it("leaving Committed takes the committed_lp role back off: a mistaken choice put right leaves no trace", async () => {
+    const { id } = await createPerson({ fullName: "Lee LP", roles: ["prospective_lp", "founder"] });
+    await setLpStage(id, "committed");
+    await setLpStage(id, "soft_commit");
+    expect((await getPerson(id))?.roles).toEqual(["prospective_lp", "founder"]);
+    // Cleared altogether: still someone the owner once marked as a prospect.
+    await setLpStage(id, "committed");
+    await setLpStage(id, null);
+    expect((await getPerson(id))?.roles).toEqual(["prospective_lp", "founder"]);
+    // Saving Committed again (a commitment-only edit) keeps the role.
+    await setLpStage(id, "committed");
+    await setLpStage(id, "committed", 500_000);
+    expect((await getPerson(id))?.roles).toEqual(["prospective_lp", "founder", "committed_lp"]);
+  });
+
   it("archive hides from lists; restore brings back", async () => {
     const { id } = await createPerson({ fullName: "Old Friend", roles: ["friend"] });
     await archivePerson(id);

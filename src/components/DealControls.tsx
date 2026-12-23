@@ -1,10 +1,10 @@
 "use client";
 
-import { createContext, useContext, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { DEAL_STAGE_LABELS, type DealStage } from "@/domain/enums";
 import { advanceDealStage, archiveCompany, clearDeal, restoreCompany, setDealSource, setDealStage } from "@/server/actions/companies";
 import { BOARD_STAGES } from "./deal-display";
-import { useAction } from "./QuickControls";
+import { HeldHint, useAction, useHeldChoice } from "./QuickControls";
 import { act } from "@/lib/act";
 
 /** Says what a one-tap move did when it moved nothing. */
@@ -65,78 +65,22 @@ export function AdvanceDealButton({ companyId, company, from, to, named = false,
   );
 }
 
-/** A key that moves a closed select to another option, firing a change at each one it lands on. */
-const stepsThrough = (e: KeyboardEvent) =>
-  !e.altKey && !e.ctrlKey && !e.metaKey && (/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key) || (e.key.length === 1 && e.key !== " "));
-
 /**
- * The stage picker on a company's deal card. A stage picked with the mouse or
- * by touch is saved at once. One reached with the keyboard is held until Enter
- * or until focus leaves: arrowing through a closed select passes through every
- * stage on the way, and saving each wrote a check-back date at Tracking and
- * made the company Portfolio at Invested. The picker is never disabled, so it
- * keeps focus while it saves.
+ * The stage picker on a company's deal card. A stage reached with the keyboard
+ * is held until Enter or until focus leaves (`useHeldChoice`): saving each
+ * stage on the way wrote a check-back date at Tracking and made the company
+ * Portfolio at Invested.
  */
 export function DealStageSelect({ companyId, value }: { companyId: string; value: DealStage }) {
-  const { pending, run } = useAction();
-  // What the picker shows while it differs from the saved stage: a choice held for Enter, or one on its way to the server.
-  const [choice, setChoice] = useState<{ stage: DealStage; held: boolean } | null>(null);
-  const stepping = useRef(false);
-  // The saved stage changed under the picker (this save landed, a one-tap move, another tab): show it,
-  // unless the owner is part-way through a keyboard choice of their own.
-  const [seen, setSeen] = useState(value);
-  if (seen !== value) {
-    setSeen(value);
-    if (choice && (!choice.held || choice.stage === value)) setChoice(null);
-  }
-  const save = (stage: DealStage) => {
-    setChoice({ stage, held: false });
-    run(async () => {
-      try {
-        await act(setDealStage, companyId, stage);
-      } catch (err) {
-        // Refused: back to the stage that is saved. useAction says why.
-        setChoice((c) => (c?.held ? c : null));
-        throw err;
-      }
-    });
-  };
-  const saveHeld = () => {
-    if (choice?.held) save(choice.stage);
-  };
+  const { held, select } = useHeldChoice(value, (stage) => act(setDealStage, companyId, stage as DealStage));
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <select
-        className="input w-auto"
-        aria-label="Deal stage"
-        aria-busy={pending}
-        value={choice?.stage ?? value}
-        onPointerDown={() => (stepping.current = false)}
-        onKeyDown={(e) => {
-          stepping.current = stepsThrough(e);
-          if (e.key === "Enter" && choice?.held) {
-            e.preventDefault();
-            saveHeld();
-          }
-        }}
-        onChange={(e) => {
-          const stage = e.target.value as DealStage;
-          if (!stepping.current) save(stage);
-          else setChoice(stage === value ? null : { stage, held: true });
-        }}
-        onBlur={() => {
-          stepping.current = false;
-          saveHeld();
-        }}
-      >
+      <select className="input w-auto" aria-label="Deal stage" {...select}>
         {BOARD_STAGES.map((s) => (
           <option key={s} value={s}>{DEAL_STAGE_LABELS[s]}</option>
         ))}
       </select>
-      {/* Always in the page, so a screen reader announces the hint when it arrives. */}
-      <span role="status" data-testid="deal-stage-hint" className={choice?.held ? "text-xs text-muted" : "sr-only"}>
-        {choice?.held ? "Press Enter to save" : ""}
-      </span>
+      <HeldHint held={held} testId="deal-stage-hint" />
     </span>
   );
 }
@@ -205,22 +149,28 @@ interface SourceProps {
   people: { id: string; fullName: string }[];
 }
 
-/** Who sent the deal: one of the owner's people, or nobody. */
+/**
+ * Who sent the deal: one of the owner's people who is not at the company
+ * itself, or nobody. `people` is already without the company's own people.
+ */
 export function DealSourceSelect({ companyId, value, people }: SourceProps) {
-  const { pending, run } = useAction();
+  const { held, select } = useHeldChoice(value?.id ?? "", (personId) => act(setDealSource, companyId, personId || null));
   const id = `deal-source-${companyId}`;
   // Someone archived since is not in the list, and is still who sent it.
   const listed = value == null || people.some((p) => p.id === value.id);
   return (
     <div>
       <label className="label" htmlFor={id}>Who sent it</label>
-      <select id={id} className="input sm:w-auto" value={value?.id ?? ""} disabled={pending} onChange={(e) => run(() => act(setDealSource, companyId, e.target.value || null))}>
-        <option value="">Nobody recorded</option>
-        {!listed && <option value={value.id}>{value.name}</option>}
-        {people.map((p) => (
-          <option key={p.id} value={p.id}>{p.fullName}</option>
-        ))}
-      </select>
+      <span className="inline-flex flex-wrap items-center gap-2">
+        <select id={id} className="input sm:w-auto" {...select}>
+          <option value="">Nobody recorded</option>
+          {!listed && <option value={value.id}>{value.name}</option>}
+          {people.map((p) => (
+            <option key={p.id} value={p.id}>{p.fullName}</option>
+          ))}
+        </select>
+        <HeldHint held={held} testId="deal-source-hint" />
+      </span>
     </div>
   );
 }

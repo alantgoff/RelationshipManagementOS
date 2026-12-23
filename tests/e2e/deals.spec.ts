@@ -282,6 +282,60 @@ test.describe("the stage picker and the keyboard", () => {
     expect(await onFile(companyId)).toEqual({ stage: "diligence", checkBack: null });
   });
 
+  test("who sent it: a keyboard choice is held too, and nobody at the company is offered", async ({ page }) => {
+    const company = uniq("Maple");
+    const founder = uniq("Mona Adler");
+    const first = uniq("Aaron Aardvark");
+    const companyId = await seedCompany({ name: company, stage: "met", stageDaysAgo: 2 });
+    await seedPerson({ name: founder, roles: ["founder"], company: { id: companyId, name: company } });
+    const firstId = await seedPerson({ name: first, roles: ["deal_source"] });
+    await page.goto(`/companies/${companyId}`);
+    const picker = page.getByLabel("Who sent it");
+    // Whoever sent a deal is never someone at the company itself.
+    await expect(picker.locator("option", { hasText: first })).toHaveCount(1);
+    await expect(picker.locator("option", { hasText: founder })).toHaveCount(0);
+
+    const saves = watchSaves(page);
+    await picker.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByTestId("deal-source-hint")).toHaveText("Press Enter to save");
+    expect(saves).toHaveLength(0);
+    await picker.selectOption(firstId);
+    await expect(page.getByTestId("deal-source-hint")).toHaveText("");
+    await expect(picker).toHaveValue(firstId);
+    expect(saves).toHaveLength(1);
+    await page.reload();
+    await expect(page.getByLabel("Who sent it")).toHaveValue(firstId);
+  });
+
+  test("an LP's stage: arrowing past Committed writes nothing, least of all the committed role", async ({ page }) => {
+    const lp = uniq("Greta Lindqvist");
+    const id = await seedPerson({ name: lp, roles: ["prospective_lp"] });
+    const sql = e2eDb();
+    try {
+      await sql`update people set lp_stage = 'data_room', lp_stage_since = now() where id = ${id}`;
+      await page.goto(`/people/${id}`);
+      const picker = page.getByLabel("LP stage");
+      await expect(picker).toHaveValue("data_room");
+      const saves = watchSaves(page);
+      await picker.focus();
+      // Down three: Soft commit, Committed, Passed.
+      for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+      await expect(picker).toHaveValue("passed");
+      await expect(page.getByTestId("lp-stage-hint")).toHaveText("Press Enter to save");
+      expect(saves).toHaveLength(0);
+      await page.keyboard.press("Enter");
+      await expect(page.getByTestId("lp-stage-hint")).toHaveText("");
+      await expect(picker).toBeFocused();
+      expect(saves).toHaveLength(1);
+      const [row] = await sql<{ stage: string; roles: string }[]>`select lp_stage as stage, roles::text as roles from people where id = ${id}`;
+      expect(row).toEqual({ stage: "passed", roles: "{prospective_lp}" });
+    } finally {
+      await sql.end();
+    }
+  });
+
   test("a stage picked without the keyboard is saved at once", async ({ page }) => {
     const company = uniq("Tessera");
     const companyId = await seedCompany({ name: company, stage: "met", stageDaysAgo: 2 });

@@ -6,7 +6,7 @@ import { agentTurns, companies, people } from "@/db/schema";
 import type { ImportedPerson } from "@/domain/csv";
 import { createCompany, updateCompany } from "@/server/actions/companies";
 import { importPeople } from "@/server/actions/import";
-import { createPerson, mergePeople, updatePerson } from "@/server/actions/people";
+import { advanceLpStage, createPerson, mergePeople, setLpStage, updatePerson } from "@/server/actions/people";
 import { runAsOwner } from "@/server/auth";
 import { actAs, resetDb, teardownDb } from "./helpers";
 
@@ -30,6 +30,25 @@ const companiesOf = (userId = OWNER) => getDb().select().from(companies).where(e
 
 describe("VC-2: a company's kind comes from the people written on it, until it has one", () => {
   const kindOf = async (personId: string) => (await companyRow((await personRow(personId)).companyId!)).kind;
+
+  it("an LP stage set from someone's page gives them an LP role, and their company still at Other becomes an LP", async () => {
+    const greta = await createPerson({ fullName: "Greta Lindqvist", company: "Lindqvist Family Office", roles: [] });
+    expect(await kindOf(greta.id)).toBe("other");
+    await setLpStage(greta.id, "identified");
+    expect(await kindOf(greta.id)).toBe("lp");
+
+    // The one-tap move does the same for someone whose stage was set before their company was typed.
+    const hiro = await createPerson({ fullName: "Hiro Tanaka", roles: [], lpStage: "identified" });
+    await updatePerson(hiro.id, { fullName: "Hiro Tanaka", company: "Tanaka Endowment", roles: [] });
+    await getDb().update(companies).set({ kind: "other" }).where(eq(companies.id, (await personRow(hiro.id)).companyId!));
+    expect(await advanceLpStage(hiro.id, "identified", "intro_made")).toEqual({ moved: true, stage: "intro_made" });
+    expect(await kindOf(hiro.id)).toBe("lp");
+
+    // A kind the company already has is never changed by an LP stage: a founder who also invests in the fund.
+    const priya = await createPerson({ fullName: "Priya Shah", company: "Halcyon", roles: ["founder"] });
+    await setLpStage(priya.id, "first_meeting");
+    expect(await kindOf(priya.id)).toBe("startup");
+  });
 
   it("a founder's is a startup, an LP's an LP, an investor's an investor, anyone else's other", async () => {
     const founder = await createPerson({ fullName: "Priya Shah", company: "Halcyon", roles: ["founder"] });

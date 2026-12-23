@@ -14,12 +14,14 @@ export default async function EditCompanyPage({ params }: { params: Promise<{ id
   const [detail, people, existing] = await Promise.all([getCompany(id, features), listPeopleForPicker(), listCompaniesForPicker()]);
   if (!detail) notFound();
   const c = detail.company;
+  // Whoever sent a deal is never someone at the company itself (spec 0007 section 2), so they are not offered.
+  const here = new Set(detail.people.map((p) => p.id));
   return (
     <div className="grid gap-4">
       <h1 className="text-xl font-semibold">Edit {c.name}</h1>
       <div className="card">
         <CompanyForm
-          people={people}
+          people={people.filter((p) => !here.has(p.id))}
           existing={existing}
           hasDeal={c.dealStage != null}
           initial={{

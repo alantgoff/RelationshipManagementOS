@@ -25,6 +25,9 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
   const [detail, picker, settings] = await Promise.all([getCompany(id, f, now), listPeopleForPicker(), getSettings()]);
   if (!detail) notFound();
   const { company: c, people, timeline } = detail;
+  // Whoever sent a deal is never someone at the company itself (spec 0007 section 2), so they are not offered.
+  const atCompany = new Set(people.map((p) => p.id));
+  const outsiders = picker.filter((p) => !atCompany.has(p.id));
   const tz = safeTimeZone(settings.timezone);
   const archived = c.archivedAt != null;
   // Controls follow the guided ramp; data always shows (spec 0003). An archived company is a record to read.
@@ -57,7 +60,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
       <DealCard
         detail={detail}
         controls={controls}
-        people={picker}
+        people={outsiders}
         daysAtStage={c.dealStageSince ? daysSince(c.dealStageSince, now, tz) : null}
       />
 

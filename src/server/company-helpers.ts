@@ -49,6 +49,26 @@ export async function linkCompany(
 }
 
 /**
+ * A person's roles changed without their company being typed again (an LP
+ * stage set from their page adds an LP role): a company still at Other takes
+ * the kind those roles imply, exactly as linking does.
+ */
+export async function kindFromRoles(db: Executor, userId: string, personId: string, roles: readonly Role[]): Promise<void> {
+  const kind = kindForRoles(roles);
+  if (kind === "other") return;
+  await db
+    .update(companies)
+    .set({ kind, updatedAt: new Date() })
+    .where(
+      and(
+        eq(companies.userId, userId),
+        eq(companies.kind, "other"),
+        sql`${companies.id} = (select ${people.companyId} from ${people} where ${people.id} = ${personId} and ${people.userId} = ${userId})`,
+      ),
+    );
+}
+
+/**
  * Rename the company this person is linked to, for everyone there: the owner
  * said the company itself has a new name, so it keeps its deal, who sent it,
  * its notes and its people. Only ever on the owner's word, never inferred from

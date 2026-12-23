@@ -52,10 +52,35 @@ which finds the owner's company of that name or creates it, and write the
 company's own spelling back to the person. A new company's kind is taken from
 the person (`kindForRoles`): a founder gives `startup`; else an LP role `lp`;
 else a co-investor `investor`; otherwise `other`. An existing company's kind
-is never changed by linking. Clearing the name unlinks. Renaming a company
-renames it on its people; renaming it to another company's name is refused.
-Archiving a company unlinks nothing and hides it from lists. Undoing an
-assistant's edit of a person restores the name and the link together.
+is never changed by linking, **except from Other**: a company typed before
+anyone there had a role (the person form asks for a company from level 1,
+roles arrive at level 3) is still `other`, and takes the kind a person's roles
+imply the next time someone there is created, edited, merged or imported. An
+LP stage set from a person's page adds an LP role, and reaches the company
+the same way (`kindFromRoles`). In a CSV import a company's kind comes from
+every row the import puts there, and from the people those rows merge into,
+not from whichever row came first. Clearing the name unlinks. Archiving a
+company unlinks nothing and hides it from lists. Undoing an assistant's edit
+of a person restores the name and the link together.
+
+**A changed name: rename or move.** A company's deal, who sent it and its
+people hang off the company record, so a new name typed on one person must
+never quietly make a second company. When the Company on a person's edit form
+changes and they already have one (`src/lib/company-name.ts`):
+
+- a name that matches none of the owner's companies makes the form ask
+  "Did {Old} change its name, or did {who} move?", with no default, and the
+  save waits for the answer;
+- a name that matches another of the owner's companies is a move, said in one
+  line ("Moves {who} to {name}.");
+- a change of case or spacing only is a rename, said in one line.
+
+A rename renames the company record for everyone there and keeps its deal,
+source and history. It is refused when another of the owner's companies holds
+the name: "You already have a company called {name}." The server renames only
+when the save carries `companyChange: "rename"`; without it a changed name is
+a move, so nothing renames by accident. The Company box offers the owner's
+companies that are not archived. This holds at every level.
 
 Migration: one company per owner and distinct company name already on people
 (kind inferred the same way, from any person there), and each person linked.
@@ -241,13 +266,42 @@ unless the step's own words already do.
 - **Company** (`/companies/[id]`, `/companies/new`, edit): name, kind, round,
   sector, domain; the deal card (stage, one-tap move to the next stage, check
   back date, who sent it, raising, pass reason); the people there; one
-  timeline of every conversation with them; notes.
+  timeline of every conversation with them; notes. "Who sent it" offers the
+  owner's people who are not at the company itself (section 2).
+- **Pickers that save on a choice** (deal stage, who sent it, LP stage,
+  deal-source quality; `useHeldChoice`): a choice made with the mouse or by
+  touch is saved at once. One reached with the keyboard is held, with "Press
+  Enter to save" beside the picker, and saved on Enter or when focus leaves.
+  Arrowing through a closed picker lands on every option on the way, and
+  saving each wrote a check-back date at Tracking, made the company Portfolio
+  at Invested and gave an LP the committed role. The picker is never disabled
+  while it saves, and keeps focus.
 - **Companies** (`/companies`): every company, filter by kind, search. This is
   "who do I know at …".
 - **Person**: the company name links to its page and shows the deal stage.
   The person form's company field links or creates.
 - **This week**: unchanged in shape. Deal steps appear as each lead contact's
   Next line; the row also names the company.
+- **Days and dates**: days since a conversation are whole calendar days in
+  the owner's timezone on every page (a person's page, the People list, This
+  week, a company's page, Companies and Deals), and a conversation's date is
+  printed as the owner's calendar day on both the person's and the company's
+  timeline. One call reads the same number of days everywhere.
+- **The menu on a phone**: the links wrap onto a second row when they outgrow
+  the first. No entry is ever off the edge or reached by swiping; from 640 px
+  up the header is one row.
+- **The Deals empty state** links to Companies ("Or start a deal with a
+  company you already know"), unfiltered, so a company still at Other is
+  there to be found.
+- **A refusal** shown at the foot of the page stays until the owner dismisses
+  it, another refusal replaces it, or the next action succeeds. It does not
+  clear on navigation alone.
+- **Export** (Settings): JSON, People CSV and Companies CSV
+  (`/api/export?format=companies-csv`: name, kind, website, sector, round,
+  location, deal stage and its date, check-back date, raising, pass reason,
+  who sent it, archived date, notes). The JSON carries a `companies` key with
+  every company and its deal, archived ones included. An export without the
+  pipeline is not a copy of the owner's work.
 
 ## 5. The ramp and the words
 
@@ -281,14 +335,23 @@ Every example, placeholder, empty state and level note speaks the job
 ("Priya Shah, founder at Halcyon", not "a friend"). The demo seed becomes a
 VC's book with invented names: founders in each deal stage, two portfolio
 companies, co-investors, LPs, sources whose intros went somewhere, and the six
-months of history spec 0005 learns from.
+months of history spec 0005 learns from. There is a deal at every stage,
+including one lost to another fund, sent by a source who has not yet been
+told how it ended.
 
 ## 6. The assistant
 
 Read side only in this pass: a person's dossier names their company, its kind
 and deal stage; `whats_due`, the brief and the context carry deal and source
-steps because they share the model. No tool schema changes. Moving a deal by
-text arrives with pass 3.
+steps because they share the model. Moving a deal by text arrives with pass 3.
+
+One tool changes, because the assistant can write a company name:
+`update_person` takes `company_change` ("rename" or "move"). When a changed
+company name matches none of the owner's companies and the person already has
+one, the tool writes nothing and the assistant asks the owner which they
+mean, unless their words already say. A difference of case only in a text is
+not a rename unless the owner asks for one. Undoing a rename renames the
+company back.
 
 ## 7. Acceptance
 
@@ -338,3 +401,12 @@ Known limits, kept on purpose for now:
   morning of last Monday's meeting is listed as new again this Monday. Cutting
   at seven would instead drop a company added after last Monday's meeting,
   which was in no earlier notes: a repeat is the better error.
+- **Other is not a resting kind for a company with a founder or an LP.** A
+  company set back to Other by hand returns to the kind its people's roles
+  imply the next time one of them is saved. Other means "nobody there has
+  said what it is yet".
+- **An intro starts a deal only at a startup.** An intro to someone at a
+  company still at Other credits nobody: the app does not yet know it is a
+  company to invest in. Ticking Founder on them makes it one.
+- **A held keyboard choice is not saved** if the tab is closed before Enter
+  or before focus leaves the picker. The hint beside it says so.

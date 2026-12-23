@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition, type ChangeEvent, type KeyboardEvent } from "react";
 import { DEAL_SOURCE_QUALITIES, LP_STAGES, LP_STAGE_LABELS, type DealSourceQuality, type LpStage } from "@/domain/enums";
 import { toDateInput } from "@/lib/format";
 import { setCadence } from "@/server/actions/cadence";
@@ -27,6 +27,82 @@ export function useAction() {
       router.refresh();
     });
   return { pending, run };
+}
+
+/** A key that moves a closed select to another option, firing a change at each one it lands on. */
+const stepsThrough = (e: KeyboardEvent) =>
+  !e.altKey && !e.ctrlKey && !e.metaKey && (/^(Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key) || (e.key.length === 1 && e.key !== " "));
+
+/**
+ * A picker that saves when a choice is made. One made with the mouse or by
+ * touch is saved at once. One reached with the keyboard is held until Enter or
+ * until focus leaves: arrowing through a closed select lands on every option on
+ * the way, and saving each would write stages the owner never chose. The
+ * picker is never disabled, so it keeps focus while it saves. `value` is what
+ * is saved ("" for nothing); spread `select` onto the <select>.
+ */
+export function useHeldChoice(value: string, write: (next: string) => Promise<unknown>) {
+  const { pending, run } = useAction();
+  // What the picker shows while it differs from what is saved: a choice held for Enter, or one on its way to the server.
+  const [choice, setChoice] = useState<{ value: string; held: boolean } | null>(null);
+  const stepping = useRef(false);
+  // What is saved changed under the picker (this save landed, a one-tap move, another tab): show it,
+  // unless the owner is part-way through a keyboard choice of their own.
+  const [seen, setSeen] = useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    if (choice && (!choice.held || choice.value === value)) setChoice(null);
+  }
+  const save = (next: string) => {
+    setChoice({ value: next, held: false });
+    run(async () => {
+      try {
+        await write(next);
+      } catch (err) {
+        // Refused: back to what is saved. useAction says why.
+        setChoice((c) => (c?.held ? c : null));
+        throw err;
+      }
+    });
+  };
+  const saveHeld = () => {
+    if (choice?.held) save(choice.value);
+  };
+  return {
+    held: choice?.held === true,
+    select: {
+      value: choice?.value ?? value,
+      "aria-busy": pending,
+      onPointerDown: () => {
+        stepping.current = false;
+      },
+      onKeyDown: (e: KeyboardEvent<HTMLSelectElement>) => {
+        stepping.current = stepsThrough(e);
+        if (e.key === "Enter" && choice?.held) {
+          e.preventDefault();
+          saveHeld();
+        }
+      },
+      onChange: (e: ChangeEvent<HTMLSelectElement>) => {
+        const next = e.target.value;
+        if (!stepping.current) save(next);
+        else setChoice(next === value ? null : { value: next, held: true });
+      },
+      onBlur: () => {
+        stepping.current = false;
+        saveHeld();
+      },
+    },
+  };
+}
+
+/** Says a keyboard choice is held, so it is not mistaken for a saved one. Always in the page, so a screen reader announces it. */
+export function HeldHint({ held, testId }: { held: boolean; testId?: string }) {
+  return (
+    <span role="status" data-testid={testId} className={held ? "text-xs text-muted" : "sr-only"}>
+      {held ? "Press Enter to save" : ""}
+    </span>
+  );
 }
 
 interface FollowUpCheckboxProps {
@@ -128,38 +204,32 @@ export function ReminderForm({ personId }: { personId: string }) {
 }
 
 export function LpStageSelect({ personId, value }: { personId: string; value: LpStage | null }) {
-  const { pending, run } = useAction();
+  const { held, select } = useHeldChoice(value ?? "", (next) => act(setLpStage, personId, (next || null) as LpStage | null));
   return (
-    <select
-      className="input w-auto"
-      aria-label="LP stage"
-      value={value ?? ""}
-      disabled={pending}
-      onChange={(e) => run(() => act(setLpStage, personId, (e.target.value || null) as LpStage | null))}
-    >
-      <option value="">Stage not set</option>
-      {LP_STAGES.map((s) => (
-        <option key={s} value={s}>{LP_STAGE_LABELS[s]}</option>
-      ))}
-    </select>
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <select className="input w-auto" aria-label="LP stage" {...select}>
+        <option value="">Stage not set</option>
+        {LP_STAGES.map((s) => (
+          <option key={s} value={s}>{LP_STAGE_LABELS[s]}</option>
+        ))}
+      </select>
+      <HeldHint held={held} testId="lp-stage-hint" />
+    </span>
   );
 }
 
 export function DealQualitySelect({ personId, value }: { personId: string; value: DealSourceQuality | null }) {
-  const { pending, run } = useAction();
+  const { held, select } = useHeldChoice(value ?? "", (next) => act(setDealSourceQuality, personId, (next || null) as DealSourceQuality | null));
   return (
-    <select
-      className="input w-auto"
-      aria-label="Deal-source quality"
-      value={value ?? ""}
-      disabled={pending}
-      onChange={(e) => run(() => act(setDealSourceQuality, personId, (e.target.value || null) as DealSourceQuality | null))}
-    >
-      <option value="">Quality not set</option>
-      {DEAL_SOURCE_QUALITIES.map((q) => (
-        <option key={q} value={q}>{q}</option>
-      ))}
-    </select>
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <select className="input w-auto" aria-label="Deal-source quality" {...select}>
+        <option value="">Quality not set</option>
+        {DEAL_SOURCE_QUALITIES.map((q) => (
+          <option key={q} value={q}>{q}</option>
+        ))}
+      </select>
+      <HeldHint held={held} />
+    </span>
   );
 }
 

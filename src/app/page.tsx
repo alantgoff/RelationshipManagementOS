@@ -81,7 +81,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <section className="card p-0 overflow-hidden" aria-labelledby="attention">
           <h2 id="attention" className="px-4 py-3 text-sm font-semibold border-b border-border">Reach out</h2>
           {rows.length === 0 ? (
-            <p className="px-4 py-6 text-sm text-muted">Everyone with a cadence is warm. Nice.</p>
+            <p className="px-4 py-6 text-sm text-muted">
+              {f.dealFlow ? "Everyone is warm, and no deal is waiting on you." : "Everyone you're keeping in touch with is warm."}
+            </p>
           ) : (
             <ul className="divide-y divide-border" data-testid="attention-list">
               {rows.map(row)}

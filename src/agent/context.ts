@@ -9,6 +9,7 @@ import { listPeople, type PersonRow } from "@/server/queries/people";
 import { ownerFeatures } from "@/server/queries/progress";
 import type { ChatMessage } from "./llm";
 import { AGENT_SYSTEM_PROMPT } from "./prompt";
+import { isDealStep } from "./read-tools";
 import type { StoredMessage } from "./store";
 import { personLine, shortId } from "./tools";
 
@@ -191,14 +192,19 @@ export async function buildWorkingSet(input: WorkingSetInput): Promise<{ text: s
 
   const d = await getDashboard(undefined, now);
   // This week's people in This week's order, with what the log has taught and how many can wait (spec 0005 §6).
-  const { rows, steps, laterLabel } = await thisWeek(d, await ownerFeatures(userId), now);
+  const { rows, steps, later, note } = await thisWeek(d, await ownerFeatures(userId), now);
   const dueLines: string[] = [];
   if (rows.length) {
     const top = rows.slice(0, 5).map((p) => {
-      const learned = steps.get(p.id)?.[0]?.learnedNote;
-      return `${p.fullName} [${shortId(p.id)}] (${p.health}${learned ? `; ${learned}` : ""})`;
+      const step = steps.get(p.id)?.[0];
+      // Health alone misreads someone who is here for a deal: its step names the company and what is being asked.
+      const about = step && isDealStep(step) ? `next: ${step.title}` : step?.learnedNote;
+      return `${p.fullName} [${shortId(p.id)}] (${p.health}${about ? `; ${about}` : ""})`;
     });
-    dueLines.push(`${rows.length} ${rows.length === 1 ? "person needs" : "people need"} attention${laterLabel ? ` (${laterLabel})` : ""}; most urgent: ${top.join(", ")}`);
+    // Counted in the context's own words: the web's label for the folded rows is a heading, and reads here as a
+    // part of the people who need attention. Only a week sized to the owner's pace comes with a note.
+    const waiting = later.length === 0 ? "" : `, plus ${later.length} more ${note ? "that can wait" : "you haven't logged anything with yet"}`;
+    dueLines.push(`${rows.length} ${rows.length === 1 ? "person needs" : "people need"} attention${waiting}; most urgent: ${top.join(", ")}`);
   }
   for (const f of d.followUps.slice(0, 6)) {
     dueLines.push(`follow-up [${shortId(f.id)}] ${f.description} → ${f.personName}${f.dueAt ? `, due ${localDate(f.dueAt, tz)}` : ""}${f.overdue ? " (overdue)" : ""}`);

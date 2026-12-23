@@ -9,7 +9,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Relationship OS",
-  description: "Keep the right people warm.",
+  description: "Stay close to founders, keep deals moving and keep LPs warm.",
 };
 
 /** The signed-in owner's progress, for the nav and footer; null when signed out or unavailable. */

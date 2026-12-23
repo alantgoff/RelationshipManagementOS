@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { ROLES, ROLE_LABELS, type Role } from "@/domain/enums";
+import { ROLE_LABELS, ROLE_ORDER, type Role } from "@/domain/enums";
 import { DEFAULT_CADENCE_DAYS } from "@/domain/health";
 import { updateSettings } from "@/server/actions/settings";
 
@@ -20,7 +20,7 @@ export function SettingsForm({
   const [pending, start] = useTransition();
   const [tz, setTz] = useState(timezone);
   const [cad, setCad] = useState<Record<string, string>>(
-    Object.fromEntries(ROLES.map((r) => [r, defaultCadences[r]?.toString() ?? ""])),
+    Object.fromEntries(ROLE_ORDER.map((r) => [r, defaultCadences[r]?.toString() ?? ""])),
   );
   const [saved, setSaved] = useState(false);
 
@@ -31,7 +31,7 @@ export function SettingsForm({
         e.preventDefault();
         start(async () => {
           const overrides: Record<string, number> = {};
-          for (const r of ROLES) if (cad[r]) overrides[r] = Number(cad[r]);
+          for (const r of ROLE_ORDER) if (cad[r]) overrides[r] = Number(cad[r]);
           await updateSettings({ timezone: tz, defaultCadences: overrides as Record<Role, number> });
           setSaved(true);
           router.refresh();
@@ -46,7 +46,7 @@ export function SettingsForm({
       <fieldset>
         <legend className="label">Default cadence per role (days)</legend>
         <div className="grid gap-2 sm:grid-cols-2">
-          {ROLES.map((r) => (
+          {ROLE_ORDER.map((r) => (
             <label key={r} className="flex items-center justify-between gap-2 text-sm">
               <span>{ROLE_LABELS[r]}</span>
               <input

@@ -4,7 +4,8 @@
  * level becomes unlockable when its goals (counted from the owner's own data)
  * are met, and unlocks when the owner presses Unlock, so even a data-rich
  * account learns one step at a time. Levels never go backwards, and "show
- * everything" skips the ramp. Gating is presentation only.
+ * everything" skips the ramp. Gating is presentation only. The levels are worded
+ * and ordered for an investor's work (spec 0007 section 5).
  */
 
 export const FEATURES = [
@@ -12,9 +13,9 @@ export const FEATURES = [
   "followUps",
   /** Reminders on a person, and the reminders list. */
   "reminders",
-  /** Roles (friend, LP, founder…) on people, role chips and the role filter. */
+  /** Roles (founder, investor, LP…) on people, role chips and the role filter. */
   "roles",
-  /** Profile details beyond name and cadence: contact info, company, title, location, how we met, notes, tags. */
+  /** Profile details beyond name, company and cadence: contact info, title, location, how we met, notes, tags. */
   "details",
   /** Interaction types beyond the basic ones, and notes on a touchpoint. */
   "richLogging",
@@ -60,7 +61,7 @@ export interface ProgressStats {
   promisesKept: number;
   /** People not archived with at least one role. */
   peopleWithRoles: number;
-  /** People not archived with any detail beyond name and cadence (company, contact info, notes, tags…). */
+  /** People not archived with any detail beyond name, company and cadence (contact info, title, notes, tags…). */
   peopleWithDetails: number;
   /** People with an LP stage, a deal-source quality, or an intro logged. */
   fundSignals: number;
@@ -90,15 +91,16 @@ export interface Level {
 }
 
 /**
- * Six small steps, one habit each (spec 0003). No level adds more than four
- * features; every goal uses only tools already unlocked, and counts what the
- * owner has really done, so a week of normal use gets through the ramp.
+ * Six small steps, one habit each (spec 0003), in the order an investor's work
+ * needs them (spec 0007). No level adds more than four features; every goal
+ * uses only tools already unlocked, and counts what the owner has really done,
+ * so a week of normal use gets through the ramp.
  */
 export const LEVELS: Level[] = [
   {
     number: 1,
-    name: "Stay in touch",
-    tagline: "Add the people who matter, and log it when you talk.",
+    name: "Your network",
+    tagline: "Add the founders, investors and operators you need to stay close to, and log it when you talk.",
     unlocks: [],
     whatsNew: [],
     goals: [],
@@ -109,8 +111,8 @@ export const LEVELS: Level[] = [
     tagline: "Write down what you promised, and tick it off when it's done.",
     unlocks: ["followUps", "reminders"],
     whatsNew: [
-      "When you log a conversation, add anything you promised and by when, like \"send the deck Friday\".",
-      "Set a reminder on anyone's page, like a birthday or a fund close.",
+      "When you log a conversation, add what you promised and by when, like \"send the deck Friday\".",
+      "Set a reminder on anyone's page, like a board meeting or a fund close.",
       "Both wait on This week until you tick them off.",
     ],
     goals: [
@@ -120,12 +122,13 @@ export const LEVELS: Level[] = [
   },
   {
     number: 3,
-    name: "Who's who",
-    tagline: "Say who each person is to you: friend, founder, prospective LP.",
+    name: "Deal flow",
+    tagline: "Track the companies you're looking at, from first call to decision.",
     unlocks: ["dealFlow", "roles", "customCadence", "archive"],
     whatsNew: [
-      "Say who someone is to you (friend, founder, prospective LP…) and they get a suggested schedule, or set exact days.",
-      "Filter This week by role to see your raise on its own.",
+      "Deals and Companies are in the menu. Add a company you're looking at and move it from New to a decision.",
+      "The Deals page shows how long each company has sat at its stage, with notes you can copy for the Monday meeting.",
+      "Say who each person is (founder, investor, operator…) to get a suggested schedule, or set exact days. This week can filter by role.",
       "Archive anyone you've stopped tracking from their page.",
     ],
     goals: [
@@ -140,11 +143,12 @@ export const LEVELS: Level[] = [
     tagline: "Jot down the details that make the next conversation better.",
     unlocks: ["details", "richLogging", "peopleFilters"],
     whatsNew: [
-      "Company, title, email, phone, notes and labels now live on each person.",
+      "Title, email, phone, notes and labels now live on each person, beside their company.",
       "Any conversation can carry notes, and there are more ways to log one.",
-      "People has search, filters and sort, so you can find anyone by what you wrote down.",
+      "People has search, filters and sort, so you can find a founder by company, label or something they said.",
     ],
     goals: [
+      { label: "Add a company to your deal flow", stat: "deals", target: 1, href: "/companies/new" },
       { label: "Say who 3 people are to you", stat: "peopleWithRoles", target: 3, href: "/people" },
       { label: "Keep track of 8 people", stat: "people", target: 8, href: "/people/new" },
       { label: "Conversations on 3 different days", stat: "activeDays", target: 3, href: "/people" },
@@ -152,13 +156,13 @@ export const LEVELS: Level[] = [
   },
   {
     number: 5,
-    name: "Your fund",
-    tagline: "Run the raise: LP stages, deal-source quality and intros.",
+    name: "Portfolio and LPs",
+    tagline: "Work the raise and the people who send you deals.",
     unlocks: ["lpPipeline", "dealSources", "intros", "import"],
     whatsNew: [
       "Prospective LPs get a stage and a commitment, and People has an LP board with committed and soft-circled totals.",
-      "Rate deal sources, and log intros: they count on both people.",
-      "Have your LP list in a spreadsheet? Import is now in the menu.",
+      "Rate the people who send you deals, and log their intros. An intro to someone at a startup records who sent you the deal.",
+      "Have your network in a spreadsheet? Import is now in the menu.",
     ],
     goals: [
       { label: "Add details for 3 people", stat: "peopleWithDetails", target: 3, href: "/people" },
@@ -173,7 +177,7 @@ export const LEVELS: Level[] = [
     unlocks: ["agent", "settings"],
     whatsNew: [
       "Connect your phone in Settings and text what happened, like \"coffee with Priya, send her the deck Friday\".",
-      "It logs it, saves the promise, drafts messages you send yourself, and texts you a weekday morning brief.",
+      "It logs it, saves the promise, drafts messages you send yourself, and texts you a weekday morning brief of the people and deals that need you.",
       "Settings also has your timezone, default schedules by role, and export.",
     ],
     goals: [

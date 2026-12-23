@@ -99,8 +99,8 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
             ) : (
               <ul className="grid gap-3" data-testid="company-people">
                 {people.map((p) => (
-                  <li key={p.id} className={`flex flex-wrap items-start justify-between gap-2 ${p.archivedAt ? "opacity-60" : ""}`} data-testid="company-person">
-                    <div className="min-w-0 grid gap-1">
+                  <li key={p.id} className={`flex items-start justify-between gap-2 ${p.archivedAt ? "opacity-60" : ""}`} data-testid="company-person">
+                    <div className="min-w-0 flex-1 grid gap-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
                         <HealthBadge health={p.health} />
@@ -110,7 +110,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                       </p>
                       {f.roles && <RoleChips roles={p.roles} />}
                     </div>
-                    {!p.archivedAt && <LogInteractionDialog personId={p.id} personName={p.fullName} people={picker} features={f} label="Log" className="btn py-1 min-h-8" />}
+                    {!p.archivedAt && <LogInteractionDialog personId={p.id} personName={p.fullName} people={picker} features={f} label="Log" className="btn shrink-0 py-1 min-h-8" />}
                   </li>
                 ))}
               </ul>

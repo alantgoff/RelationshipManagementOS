@@ -128,11 +128,11 @@ test.describe("the Deals page", () => {
 
     await page.goto("/deals");
     await expect(stageSection(page, "met")).toContainText(company);
-    await dealRow(page, company).getByRole("button", { name: `Move to Diligence, ${company}` }).click();
+    await dealRow(page, company).getByRole("button", { name: `Move to Diligence for ${company}` }).click();
     await expect(stageSection(page, "diligence")).toContainText(company);
     await expect(stageSection(page, "met")).not.toContainText(company);
     await expect(dealRow(page, company)).toContainText("Diligence since today");
-    await expect(dealRow(page, company).getByRole("button", { name: `Move to Partner meeting, ${company}` })).toBeVisible();
+    await expect(dealRow(page, company).getByRole("button", { name: `Move to Partner meeting for ${company}` })).toBeVisible();
   });
 
   test("a stale tap on the board changes nothing and says so", async ({ page, context }) => {
@@ -148,7 +148,7 @@ test.describe("the Deals page", () => {
     await expect(other.getByLabel("Why you passed")).toBeVisible();
     await other.close();
 
-    await dealRow(page, company).getByRole("button", { name: `Move to Partner meeting, ${company}` }).click();
+    await dealRow(page, company).getByRole("button", { name: `Move to Partner meeting for ${company}` }).click();
     await expect(page.getByTestId("deal-move-notice")).toHaveText(`${company} had already moved to Passed. Nothing changed.`);
     await expect(stageSection(page, "diligence")).not.toContainText(company);
     await page.goto(`/companies/${companyId}`);

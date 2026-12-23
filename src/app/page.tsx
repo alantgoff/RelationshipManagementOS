@@ -162,7 +162,8 @@ interface AttentionRowProps {
 function AttentionRow({ person: p, step, features: f, deal }: AttentionRowProps) {
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-3" data-testid="attention-row">
-      <div className="min-w-0 flex-1">
+      {/* The words keep a width of their own, so on a phone two buttons go below them and one stays beside them. */}
+      <div className="min-w-0 flex-1 basis-44">
         <div className="flex flex-wrap items-center gap-2">
           <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
           <StepCompany step={step} />

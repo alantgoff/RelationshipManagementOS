@@ -59,7 +59,7 @@ export function AdvanceDealButton({ companyId, company, from, to, named = false,
         })
       }
     >
-      {named ? `Move ${company} to ${DEAL_STAGE_LABELS[to]}` : <>Move to {DEAL_STAGE_LABELS[to]}<span className="sr-only">, {company}</span></>}
+      {named ? `Move ${company} to ${DEAL_STAGE_LABELS[to]}` : <>Move to {DEAL_STAGE_LABELS[to]}<span className="sr-only"> for {company}</span></>}
     </button>
   );
 }

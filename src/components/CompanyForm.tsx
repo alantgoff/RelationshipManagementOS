@@ -79,7 +79,8 @@ export function CompanyForm({ initial, people, existing, hasDeal = false }: Prop
           await updateCompany(id, input);
         } else {
           ({ id } = await createCompany(input));
-          if (startDeal && v.kind === "startup") await setDealStage(id, "new");
+          // The company is saved whatever comes next: should this not land, its page offers "Start a deal".
+          if (startDeal && v.kind === "startup") await setDealStage(id, "new").catch(() => undefined);
         }
         router.push(`/companies/${id}`);
         router.refresh();

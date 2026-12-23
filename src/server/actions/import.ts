@@ -5,13 +5,14 @@ import { getDb } from "@/db/client";
 import { people, personTags } from "@/db/schema";
 import type { ImportedPerson } from "@/domain/csv";
 import { defaultCadenceForRoles } from "@/domain/health";
+import { companyKey } from "@/lib/company-name";
 import { requireUserId } from "@/server/auth";
 import { kindForRoles, linkCompany } from "@/server/company-helpers";
 import { getCadenceOverrides } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
 import { z } from "zod";
 import { cadenceClock, upsertTags } from "@/server/people-helpers";
-import { ROLES } from "@/domain/enums";
+import { ROLES, type CompanyKind, type Role } from "@/domain/enums";
 
 const importedPerson = z.object({
   fullName: z.string().trim().min(1).max(200),
@@ -59,6 +60,31 @@ export async function importPeople(raw: ImportRequest): Promise<ImportResult> {
   const result: ImportResult = { created: 0, merged: 0, skipped: 0 };
 
   await db.transaction(async (tx) => {
+    // A company's kind comes from everyone this import puts there, a founder first, then an LP, then an
+    // investor, as the migration that made companies did: not from whichever row happens to come first.
+    const mergeIds = [...new Set(Object.values(req.decisions).flatMap((d) => (d.action === "merge" ? [d.existingId] : [])))];
+    const targets = mergeIds.length
+      ? await tx
+          .select({ id: people.id, company: people.company, roles: people.roles })
+          .from(people)
+          .where(and(eq(people.userId, userId), inArray(people.id, mergeIds)))
+      : [];
+    const targetById = new Map(targets.map((t) => [t.id, t]));
+    const rolesAt = new Map<string, Role[]>();
+    req.people.forEach((p, i) => {
+      const decision = req.decisions[String(i)];
+      if (decision?.action === "skip") return;
+      // A merged row goes where the person already is, and brings the roles they already have.
+      const target = decision?.action === "merge" ? targetById.get(decision.existingId) : undefined;
+      if (decision?.action === "merge" && !target) return;
+      const company = target?.company || p.company;
+      if (!company) return;
+      const key = companyKey(company);
+      rolesAt.set(key, [...(rolesAt.get(key) ?? []), ...(target?.roles ?? []), ...p.roles]);
+    });
+    const kindAt = (company: string | null | undefined, own: readonly Role[]): CompanyKind =>
+      kindForRoles([...own, ...((company && rolesAt.get(companyKey(company))) || [])]);
+
     for (let i = 0; i < req.people.length; i++) {
       const p = req.people[i];
       const decision = req.decisions[String(i)];
@@ -79,7 +105,8 @@ export async function importPeople(raw: ImportRequest): Promise<ImportResult> {
           continue;
         }
         const roles = [...new Set([...existing.roles, ...fields.roles])];
-        const employer = await linkCompany(tx, userId, existing.company || fields.company, kindForRoles(roles));
+        const company = existing.company || fields.company;
+        const employer = await linkCompany(tx, userId, company, kindAt(company, roles));
         const cadenceDays = existing.cadenceDays ?? fields.cadenceDays ?? defaultCadenceForRoles(roles, overrides);
         await tx
           .update(people)
@@ -109,7 +136,7 @@ export async function importPeople(raw: ImportRequest): Promise<ImportResult> {
         continue;
       }
 
-      const employer = await linkCompany(tx, userId, fields.company, kindForRoles(fields.roles));
+      const employer = await linkCompany(tx, userId, fields.company, kindAt(fields.company, fields.roles));
       const [row] = await tx
         .insert(people)
         .values({

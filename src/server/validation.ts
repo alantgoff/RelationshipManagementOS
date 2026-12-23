@@ -34,8 +34,15 @@ export const personInput = z.object({
   cadenceDays: z.coerce.number().int().min(1).max(3650).nullable().optional(),
   lpStage: z.enum(LP_STAGES).nullable().optional(),
   dealSourceQuality: z.enum(DEAL_SOURCE_QUALITIES).nullable().optional(),
+  /**
+   * On an edit that changes `company`: "rename" renames the company they are linked to, for
+   * everyone there; "move" (or nothing) links them to the company of the new name. Never stored.
+   */
+  companyChange: z.enum(["rename", "move"]).optional(),
 });
 export type PersonInput = z.input<typeof personInput>;
+/** A new person has no company to rename, so `companyChange` is dropped. */
+export const newPersonInput = personInput.omit({ companyChange: true });
 
 /** The company form (spec 0007). The deal's stage, check-back date and pass reason move through the deal actions. */
 export const companyInput = z.object({

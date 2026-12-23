@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import {
   DEAL_SOURCE_QUALITIES,
   LP_STAGES,
@@ -17,6 +17,7 @@ import type { FeatureFlags } from "@/domain/progression";
 import { createPerson, updatePerson } from "@/server/actions/people";
 import type { PersonInput } from "@/server/validation";
 import { act } from "@/lib/act";
+import { companyEdit, type CompanyEdit } from "@/lib/company-name";
 
 export interface PersonFormValues {
   id?: string;
@@ -86,18 +87,31 @@ export function PersonForm({
   initial,
   cadenceOverrides = {},
   features,
+  companies = [],
 }: {
   initial: PersonFormValues;
   cadenceOverrides?: Partial<Record<Role, number>>;
   /** What the guided ramp has unlocked (spec 0003); hidden fields keep their values. */
   features: FormFeatures;
+  /** Every name the owner's companies hold: offered in the Company box, and what a changed name is compared with. */
+  companies?: readonly { name: string; archived: boolean }[];
 }) {
   const router = useRouter();
   // Before custom cadences unlock, a new person starts at "every month" so they show up on This week.
   const [v, setV] = useState(() => (!initial.id && !features.customCadence && initial.cadenceDays === "" ? { ...initial, cadenceDays: "30" } : initial));
   const [error, setError] = useState<string | null>(null);
+  // The owner's answer when a changed company name could be a rename or a move. No default: only they know.
+  const [companyChange, setCompanyChange] = useState<"rename" | "move" | null>(null);
+  const [unanswered, setUnanswered] = useState(false);
+  const firstChoice = useRef<HTMLInputElement>(null);
   const [pending, start] = useTransition();
   const set = <K extends keyof PersonFormValues>(k: K, val: PersonFormValues[K]) => setV((s) => ({ ...s, [k]: val }));
+  // On an edit, the company they are linked to is the one the form opened with.
+  const linked = v.id ? initial.company.trim() : "";
+  const typed = v.company.trim();
+  const edit: CompanyEdit = linked && typed ? companyEdit(linked, typed, companies.map((c) => c.name)) : { kind: "same" };
+  const suggestions = companies.filter((c) => !c.archived);
+  const who = v.preferredName.trim() || v.fullName.trim().split(/\s+/)[0];
   const suggested = defaultCadenceForRoles(v.roles, cadenceOverrides);
   const isLp = features.lpPipeline && (v.roles.includes("prospective_lp") || v.roles.includes("committed_lp"));
   const isDealSource = features.dealSources && v.roles.includes("deal_source");
@@ -106,10 +120,18 @@ export function PersonForm({
   function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (edit.kind === "new" && !companyChange) {
+      setUnanswered(true);
+      // Save sits at the foot of a long form: bring the question back into view.
+      firstChoice.current?.focus();
+      return;
+    }
+    // A change of case or spacing alone is a correction of the company's name, so it needs no question.
+    const change = edit.kind === "new" ? companyChange : edit.kind === "respell" ? "rename" : null;
     start(async () => {
       try {
         if (v.id) {
-          await act(updatePerson, v.id, toInput(v));
+          await act(updatePerson, v.id, change ? { ...toInput(v), companyChange: change } : toInput(v));
           router.push(`/people/${v.id}`);
         } else {
           const { id } = await act(createPerson, toInput(v));
@@ -128,8 +150,47 @@ export function PersonForm({
         <label className="label" htmlFor="fullName">Full name</label>
         <input id="fullName" className="input" required placeholder="Priya Shah" value={v.fullName} onChange={(e) => set("fullName", e.target.value)} />
       </div>
-      {/* Asked from level 1: for an investor a person without their company is half a record (spec 0007). */}
-      <Field id="company" label="Company" placeholder="Their startup, fund or firm, like Halcyon" value={v.company} onChange={(x) => set("company", x)} />
+      {/* Asked from level 1: for an investor a person without their company is half a record (spec 0007).
+          The owner's own companies are offered, so a co-founder lands in the company that is already there. */}
+      <div>
+        <label className="label" htmlFor="company">Company</label>
+        <input
+          id="company"
+          className="input"
+          placeholder="Their startup, fund or firm, like Halcyon"
+          value={v.company}
+          onChange={(e) => set("company", e.target.value)}
+          list={suggestions.length > 0 ? "company-names" : undefined}
+          autoComplete="off"
+        />
+        {suggestions.length > 0 && (
+          <datalist id="company-names">
+            {suggestions.map((c) => <option key={c.name} value={c.name} />)}
+          </datalist>
+        )}
+        {edit.kind === "existing" && (
+          <p className="mt-1 text-sm text-muted" data-testid="company-change">
+            Moves {who || "them"} to {edit.name}.{companies.some((c) => c.archived && c.name === edit.name) && " It is archived."}
+          </p>
+        )}
+        {edit.kind === "respell" && (
+          <p className="mt-1 text-sm text-muted" data-testid="company-change">Renames {linked} to {typed}, for everyone there.</p>
+        )}
+        {edit.kind === "new" && (
+          <fieldset className="mt-2 grid gap-2" data-testid="company-change" aria-describedby={unanswered && !companyChange ? "company-change-missing" : undefined}>
+            <legend className="mb-1 text-sm font-medium">Did {linked} change its name, or did {who || "they"} move?</legend>
+            <label className="flex items-start gap-2 text-sm">
+              <input ref={firstChoice} type="radio" name="companyChange" className="mt-1" checked={companyChange === "rename"} onChange={() => setCompanyChange("rename")} />
+              <span>Rename {linked} to {typed}, for everyone there</span>
+            </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="radio" name="companyChange" className="mt-1" checked={companyChange === "move"} onChange={() => setCompanyChange("move")} />
+              <span>{who || "They"} moved to {typed}, a different company</span>
+            </label>
+            {unanswered && !companyChange && <p id="company-change-missing" role="alert" className="text-sm text-red-700">Choose one to save.</p>}
+          </fieldset>
+        )}
+      </div>
       {f.details && (
         <>
           <Field id="title" label="Title" placeholder="Founder and CEO" value={v.title} onChange={(x) => set("title", x)} />

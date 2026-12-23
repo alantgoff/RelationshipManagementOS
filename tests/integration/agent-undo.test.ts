@@ -85,7 +85,7 @@ describe("undo of update_person (finding 9)", () => {
   it("records only the changed fields and restores just those, keeping the owner's later edits to the rest", async () => {
     const { send } = await connect();
     const { id } = await priya();
-    await tool("update_person", { person_id: shortId(id), company: "Halcyon Capital", title: "Managing Partner" });
+    await tool("update_person", { person_id: shortId(id), company: "Halcyon Capital", company_change: "move", title: "Managing Partner" });
     const [a] = await actions();
     expect(a.undo).toEqual({
       kind: "restore_person_fields",
@@ -107,7 +107,7 @@ describe("undo of update_person (finding 9)", () => {
   it("leaves a field the owner changed since, says so, and still restores the others", async () => {
     const { send } = await connect();
     const { id } = await priya();
-    await tool("update_person", { person_id: shortId(id), company: "Halcyon Capital", title: "Managing Partner" });
+    await tool("update_person", { person_id: shortId(id), company: "Halcyon Capital", company_change: "move", title: "Managing Partner" });
     await webEdit(id, { title: "General Partner" });
 
     expect(await send("undo")).toEqual([

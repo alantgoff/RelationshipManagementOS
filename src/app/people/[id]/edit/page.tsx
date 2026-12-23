@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { PersonForm } from "@/components/PersonForm";
 import { StopTrackingLink } from "@/components/QuickControls";
+import { listCompanyNames } from "@/server/company-helpers";
 import { getPerson } from "@/server/queries/person";
 import { getProgress } from "@/server/queries/progress";
 import { getCadenceOverrides } from "@/server/queries/settings";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 export default async function EditPersonPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [p, overrides, { features }] = await Promise.all([getPerson(id), getCadenceOverrides(), getProgress()]);
+  const [p, overrides, { features }, companies] = await Promise.all([getPerson(id), getCadenceOverrides(), getProgress(), listCompanyNames()]);
   if (!p) notFound();
   return (
     <div className="grid gap-4">
@@ -18,6 +19,7 @@ export default async function EditPersonPage({ params }: { params: Promise<{ id:
         <PersonForm
           features={features}
           cadenceOverrides={overrides}
+          companies={companies}
           initial={{
             id: p.id,
             fullName: p.fullName,

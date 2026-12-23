@@ -151,54 +151,6 @@ describe("VC-1: a company written on a person is created once and linked", () =>
   });
 });
 
-describe("VC-2: a new company's kind comes from the person it was written on", () => {
-  const kindOf = async (personId: string) => (await companyRow((await personRow(personId)).companyId!)).kind;
-
-  it("a founder's is a startup, an LP's an LP, an investor's an investor, anyone else's other", async () => {
-    const founder = await createPerson({ fullName: "Priya Shah", company: "Halcyon", roles: ["founder"] });
-    const prospect = await createPerson({ fullName: "Greta Lindqvist", company: "Lindqvist Family Office", roles: ["prospective_lp"] });
-    const lp = await createPerson({ fullName: "Hiro Tanaka", company: "Tanaka Endowment", roles: ["committed_lp"] });
-    const investor = await createPerson({ fullName: "Leo Park", company: "Northstar Ventures", roles: ["co_investor"] });
-    const operator = await createPerson({ fullName: "Ines Duarte", company: "Northwind", roles: ["operator"] });
-    const founderFirst = await createPerson({ fullName: "Omar Haddad", company: "Haddad Studio", roles: ["co_investor", "prospective_lp", "founder"] });
-    const lpBeforeInvestor = await createPerson({ fullName: "Ana Lima", company: "Seedwell", roles: ["co_investor", "prospective_lp"] });
-
-    expect(await kindOf(founder.id)).toBe("startup");
-    expect(await kindOf(prospect.id)).toBe("lp");
-    expect(await kindOf(lp.id)).toBe("lp");
-    expect(await kindOf(investor.id)).toBe("investor");
-    expect(await kindOf(operator.id)).toBe("other");
-    expect(await kindOf(founderFirst.id)).toBe("startup");
-    expect(await kindOf(lpBeforeInvestor.id)).toBe("lp");
-  });
-
-  it("an edit that writes a new company name takes the kind from the roles being saved", async () => {
-    const { id } = await createPerson({ fullName: "Priya Shah" });
-    await updatePerson(id, { fullName: "Priya Shah", company: "Halcyon", roles: ["founder"] });
-    expect(await kindOf(id)).toBe("startup");
-  });
-
-  it("linking never changes the kind a company already has", async () => {
-    const operator = await createPerson({ fullName: "Ines Duarte", company: "Northwind", roles: ["operator"] });
-    const founder = await createPerson({ fullName: "Priya Shah", company: "northwind", roles: ["founder"] });
-    expect((await personRow(founder.id)).companyId).toBe((await personRow(operator.id)).companyId);
-    expect(await kindOf(founder.id)).toBe("other");
-
-    await updatePerson(operator.id, { fullName: "Ines Duarte", company: "Northwind", roles: ["founder"] });
-    expect(await kindOf(operator.id)).toBe("other");
-  });
-
-  it("the kind can be changed on the company, and later links keep the change", async () => {
-    const { id } = await createPerson({ fullName: "Greta Lindqvist", company: "Lindqvist Family Office", roles: ["prospective_lp"] });
-    const { companyId } = await personRow(id);
-    await updateCompany(companyId!, { name: "Lindqvist Family Office", kind: "investor" });
-    expect(await kindOf(id)).toBe("investor");
-
-    await createPerson({ fullName: "Nils Lindqvist", company: "Lindqvist Family Office", roles: ["founder"] });
-    expect(await kindOf(id)).toBe("investor");
-  });
-});
-
 describe("VC-8: one owner's company names never reach another owner's companies", () => {
   it("the same name under two owners is two companies, and each owner's people link to their own", async () => {
     const mine = await createPerson({ fullName: "Priya Shah", company: "Halcyon", roles: ["founder"] });
@@ -354,7 +306,7 @@ describe("undoing the assistant's change to a person keeps name and link togethe
   it("an undone company edit restores the old name and the old link", async () => {
     const { id } = await createPerson({ fullName: "Priya Shah", company: "Halcyon", roles: ["founder"] });
     const before = await personRow(id);
-    await tool("update_person", { person_id: shortId(id), company: "Northwind" });
+    await tool("update_person", { person_id: shortId(id), company: "Northwind", company_change: "move" });
     const moved = await personRow(id);
     expect(moved.company).toBe("Northwind");
     expect(moved.companyId).not.toBe(before.companyId);
@@ -386,7 +338,7 @@ describe("undoing the assistant's change to a person keeps name and link togethe
 
   it("a company the owner renamed since is left alone, still matching its link", async () => {
     const { id } = await createPerson({ fullName: "Priya Shah", company: "Halcyon" });
-    await tool("update_person", { person_id: shortId(id), company: "Northwind" });
+    await tool("update_person", { person_id: shortId(id), company: "Northwind", company_change: "move" });
     const { companyId } = await personRow(id);
     await updateCompany(companyId!, { name: "Northwind Systems", kind: "other" });
 

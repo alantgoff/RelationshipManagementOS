@@ -49,10 +49,17 @@ export const toolSchemas = {
     }),
   },
   update_person: {
-    description: "Change a person's profile fields, roles, tags, cadence, or deal-source quality.",
+    description:
+      "Change a person's profile fields, roles, tags, cadence, or deal-source quality. A new company name that is not yet one of the owner's companies needs company_change.",
     input: z.object({
       person_id: personId,
       company: z.string().optional(),
+      company_change: z
+        .enum(["rename", "move"])
+        .optional()
+        .describe(
+          "With company, when the person is at a company and the new name is not one of the owner's companies: 'rename' if their company itself has a new name or spelling (it is renamed for everyone there and keeps its deal), 'move' if they now work somewhere else. Pass it only when the owner's words say which; otherwise leave it out and ask them.",
+        ),
       title: z.string().optional(),
       email: z.string().optional(),
       location: z.string().optional(),

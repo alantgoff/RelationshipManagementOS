@@ -206,7 +206,7 @@ describe("the assistant's edits and their undo", () => {
 
   it("a fact texted about someone leaves the clock alone, and so does undoing it", async () => {
     const id = await person({ company: "Halcyon" });
-    await tool("update_person", { person_id: shortId(id), company: "Northwind", location: "Chicago", add_tags: ["fintech"] });
+    await tool("update_person", { person_id: shortId(id), company: "Northwind", company_change: "move", location: "Chicago", add_tags: ["fintech"] });
     await expectUntouched(id);
     expect(await row(id)).toMatchObject({ company: "Northwind", location: "Chicago" });
 

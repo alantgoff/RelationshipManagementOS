@@ -6,11 +6,11 @@ import { getDb } from "@/db/client";
 import { companies, interactions, people, personTags, reminders } from "@/db/schema";
 import { LP_STAGES, type DealSourceQuality, type LpStage, type Role } from "@/domain/enums";
 import { requireUserId } from "@/server/auth";
-import { kindForRoles, linkCompany } from "@/server/company-helpers";
+import { kindForRoles, linkCompany, renameLinkedCompany } from "@/server/company-helpers";
 import { cadenceClock, normalizePerson, upsertTags, type Executor } from "@/server/people-helpers";
 import { getCadenceOverrides } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
-import { personInput, uuid, type PersonInput } from "@/server/validation";
+import { newPersonInput, personInput, uuid, type PersonInput } from "@/server/validation";
 import { UserError } from "@/server/user-error";
 
 async function setPersonTags(db: Executor, userId: string, personId: string, names: string[]): Promise<void> {
@@ -31,7 +31,7 @@ function stageClock(stage: LpStage | null) {
 
 export async function createPerson(raw: PersonInput): Promise<{ id: string }> {
   const userId = await requireUserId();
-  const parsed = normalizePerson(personInput.parse(raw), await getCadenceOverrides());
+  const parsed = normalizePerson(newPersonInput.parse(raw), await getCadenceOverrides());
   const { tags: tagNames, ...fields } = parsed;
   // One transaction, so a person who fails to save leaves no company behind.
   const id = await getDb().transaction(async (tx) => {
@@ -54,12 +54,21 @@ export async function createPerson(raw: PersonInput): Promise<{ id: string }> {
   return { id };
 }
 
+/**
+ * Save the person form. A changed company name links them to the company of
+ * that name, creating it when the owner has none: a move. Only with
+ * `companyChange: "rename"` is the company they are linked to renamed instead,
+ * for everyone there, so a corrected spelling keeps the deal where it is.
+ */
 export async function updatePerson(id: string, raw: PersonInput): Promise<void> {
   const userId = await requireUserId();
   uuid.parse(id);
   const parsed = normalizePerson(personInput.parse(raw), await getCadenceOverrides());
-  const { tags: tagNames, ...fields } = parsed;
+  const { tags: tagNames, companyChange, ...fields } = parsed;
+  const rename = companyChange === "rename" && fields.company != null;
   await getDb().transaction(async (tx) => {
+    // Renamed first, so the link below finds the same company under its new name.
+    if (rename) await renameLinkedCompany(tx, userId, id, fields.company!);
     // A form without a company field leaves the name and its link alone; a cleared name clears both.
     const employer =
       fields.company === undefined ? undefined : await linkCompany(tx, userId, fields.company, kindForRoles(fields.roles));
@@ -79,7 +88,7 @@ export async function updatePerson(id: string, raw: PersonInput): Promise<void> 
     if (updated.length === 0) throw new UserError("Person not found");
     await setPersonTags(tx, userId, id, tagNames);
   });
-  revalidateApp([`/people/${id}`]);
+  revalidateApp(rename ? [`/people/${id}`, "/deals", "/companies"] : [`/people/${id}`]);
 }
 
 /** Any LP stage makes someone a prospective LP (unless already an LP); committed adds committed_lp. */

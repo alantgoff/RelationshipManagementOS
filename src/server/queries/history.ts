@@ -17,7 +17,11 @@ const BOUNDARY_DAYS = 2;
 const CAPACITY_LOOKBACK_DAYS = 70;
 
 /** What history says about each person in `base`, in one query. Everyone gets an entry. */
-export async function learnedFor(base: { id: string; updatedAt: Date; lpStageSince: Date | null }[], now: Date, timeZone: string): Promise<Map<string, Learned>> {
+export async function learnedFor(
+  base: { id: string; cadenceSetAt: Date | null; createdAt: Date; lpStageSince: Date | null }[],
+  now: Date,
+  timeZone: string,
+): Promise<Map<string, Learned>> {
   const userId = await requireUserId();
   const out = new Map<string, Learned>();
   if (base.length === 0) return out;
@@ -34,7 +38,10 @@ export async function learnedFor(base: { id: string; updatedAt: Date; lpStageSin
     else touches.set(r.personId, [r]);
   }
   for (const p of base) {
-    out.set(p.id, learnHistory({ touches: touches.get(p.id) ?? [], recordEditedAt: p.updatedAt, lpStageSince: p.lpStageSince }, now, timeZone));
+    // Trust restarts when the schedule last really changed, not on any other edit (spec 0005 1.7).
+    // A record with no change on file counts from the day it was added, so a backfilled history is not trusted at once.
+    const recordEditedAt = p.cadenceSetAt ?? p.createdAt;
+    out.set(p.id, learnHistory({ touches: touches.get(p.id) ?? [], recordEditedAt, lpStageSince: p.lpStageSince }, now, timeZone));
   }
   return out;
 }

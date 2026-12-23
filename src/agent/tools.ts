@@ -140,7 +140,7 @@ async function logInteractionTool(a: Args<"log_interaction">, ctx: ToolContext):
     return { description: f.description, dueOn: f.due_on ?? readOn, readOn };
   });
   const occurredAt = a.occurred_on && a.occurred_on !== today ? noonOn(a.occurred_on, ctx) : ctx.now;
-  const { id } = await logInteraction({
+  const { id, sourced } = await logInteraction({
     personId,
     type: a.type,
     summary: a.summary,
@@ -161,7 +161,8 @@ async function logInteractionTool(a: Args<"log_interaction">, ctx: ToolContext):
     ok: true,
     text: `Logged ${a.type} with ${p?.fullName ?? "them"} on ${a.occurred_on ?? today}${fus}. Health is now ${p ? HEALTH_LABELS[p.health].toLowerCase() : "updated"}.${dated}`,
     summary: `Logged ${a.type} with ${p?.fullName ?? "someone"}: ${a.summary}${fus}${audited}`,
-    undo: { kind: "delete_interaction", id },
+    // An intro that said who sent a deal takes that back with it.
+    undo: { kind: "delete_interaction", id, ...(sourced ? { sourced: { ...sourced, personId } } : {}) },
   };
 }
 

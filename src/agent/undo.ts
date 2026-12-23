@@ -1,6 +1,7 @@
 import { and, count, desc, eq, gte, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { agentActions, agentTurns, channelMessages, interactions, memoryFacts, pendingActions, people, reminders } from "@/db/schema";
+import { agentActions, agentTurns, channelMessages, companies, interactions, memoryFacts, pendingActions, people, reminders } from "@/db/schema";
+import { clearDeal, setDealSource } from "@/server/actions/companies";
 import { deleteInteraction, setFollowUpDone } from "@/server/actions/interactions";
 import { archivePerson, updatePerson } from "@/server/actions/people";
 import { deleteReminder } from "@/server/actions/reminders";
@@ -24,6 +25,26 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 
 const notFound = (err: unknown) => err instanceof Error && /not found/i.test(err.message);
 
+/**
+ * Take back what logging an intro gave a company (spec 0007 section 2): who
+ * sent it, and the deal at New it started. Each only while it is still as the
+ * intro left it, so a source the owner has since picked, or a deal they have
+ * moved on, stays.
+ */
+async function unsource(s: NonNullable<Extract<UndoOp, { kind: "delete_interaction" }>["sourced"]>, userId: string): Promise<string | null> {
+  const [company] = await getDb()
+    .select({ name: companies.name, sourcePersonId: companies.sourcePersonId, dealStage: companies.dealStage })
+    .from(companies)
+    .where(and(eq(companies.id, s.companyId), eq(companies.userId, userId)));
+  if (!company) return null;
+  if (company.sourcePersonId !== s.personId) return `left who sent you ${company.name} alone because it changed since`;
+  // The deal first: should the second write fail, a retry still finds the source and finishes the job.
+  if (s.startedDeal && company.dealStage === "new") await clearDeal(s.companyId);
+  await setDealSource(s.companyId, null);
+  const moved = s.startedDeal && company.dealStage !== null && company.dealStage !== "new";
+  return moved ? `left ${company.name} in your deal flow because the deal has moved since` : null;
+}
+
 /** Apply one undo op. Returns a note when part of it was skipped. */
 async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
   const db = getDb();
@@ -32,7 +53,7 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
       await deleteInteraction(op.id).catch((err) => {
         if (!notFound(err)) throw err;
       });
-      return null;
+      return op.sourced ? unsource(op.sourced, userId) : null;
     case "delete_person": {
       const owned = and(eq(people.id, op.id), eq(people.userId, userId));
       // History is anything that would be lost with them: interactions (including intros

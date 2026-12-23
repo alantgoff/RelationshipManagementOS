@@ -66,6 +66,10 @@ export interface SeedPerson {
   recordAgeDays?: number;
   /** One meeting for each entry, that many days ago. */
   metDaysAgo?: number[];
+  /** Roles as stored ("founder", "deal_source"); none when omitted. */
+  roles?: string[];
+  /** The company they work at (spec 0007): linked, with its name written on the person as the app does. */
+  company?: { id: string; name: string };
 }
 
 /**
@@ -79,8 +83,8 @@ export async function seedPerson(o: SeedPerson): Promise<string> {
   try {
     const edited = daysAgo(o.recordAgeDays ?? 0);
     const [{ id }] = await sql<{ id: string }[]>`
-      insert into people (user_id, full_name, cadence_days, created_at, updated_at)
-      values (${E2E_USER}, ${o.name}, ${o.cadenceDays ?? null}, ${edited}, ${edited}) returning id`;
+      insert into people (user_id, full_name, cadence_days, roles, company, company_id, created_at, updated_at)
+      values (${E2E_USER}, ${o.name}, ${o.cadenceDays ?? null}, ${`{${(o.roles ?? []).join(",")}}`}::role[], ${o.company?.name ?? null}, ${o.company?.id ?? null}, ${edited}, ${edited}) returning id`;
     for (const n of o.metDaysAgo ?? []) {
       await sql`insert into interactions (user_id, person_id, type, occurred_at, summary) values (${E2E_USER}, ${id}, 'meeting', ${daysAgo(n)}, ${`Met ${n} days ago`})`;
     }
@@ -89,3 +93,62 @@ export async function seedPerson(o: SeedPerson): Promise<string> {
     await sql.end();
   }
 }
+
+export interface SeedCompany {
+  name: string;
+  /** What it is to the owner; a startup when omitted. */
+  kind?: "startup" | "portfolio" | "investor" | "lp" | "other";
+  round?: "pre_seed" | "seed" | "series_a" | "series_b" | "growth";
+  sector?: string;
+  /** The deal's stage as stored ("new", "partner_meeting", "won"); no deal when omitted. */
+  stage?: string;
+  /** The stage was set this many days ago (default: now). */
+  stageDaysAgo?: number;
+  /** Tracking: the day to check back, YYYY-MM-DD. */
+  revisitOn?: string;
+  /** Who sent the deal: a person's id. */
+  sourcePersonId?: string;
+}
+
+/**
+ * Insert a company, with a deal whose clock started in the past when `stage`
+ * is given (spec 0007): a stage's age is something the UI cannot produce.
+ * Returns the company's id.
+ */
+export async function seedCompany(o: SeedCompany): Promise<string> {
+  const sql = e2eDb();
+  try {
+    const since = o.stage ? new Date(Date.now() - (o.stageDaysAgo ?? 0) * 86_400_000) : null;
+    const [{ id }] = await sql<{ id: string }[]>`
+      insert into companies (user_id, name, kind, round, sector, deal_stage, deal_stage_since, revisit_on, source_person_id)
+      values (${E2E_USER}, ${o.name}, ${o.kind ?? "startup"}, ${o.round ?? null}, ${o.sector ?? null}, ${o.stage ?? null}, ${since}, ${o.revisitOn ?? null}, ${o.sourcePersonId ?? null})
+      returning id`;
+    return id;
+  } finally {
+    await sql.end();
+  }
+}
+
+/** Take every company out of the deal flow, so a test can say exactly what the Deals page holds. The companies stay. */
+export async function clearDeals(): Promise<void> {
+  const sql = e2eDb();
+  try {
+    await sql`update companies set deal_stage = null, deal_stage_since = null, revisit_on = null, pass_reason = null where user_id = ${E2E_USER}`;
+  } finally {
+    await sql.end();
+  }
+}
+
+/** Put the e2e owner at a level of the guided ramp (spec 0003), or back to seeing everything as the rest of the suite expects. */
+export async function setRamp(state: { level: number; showAll: boolean }): Promise<void> {
+  const sql = e2eDb();
+  try {
+    await sql`update user_settings set level = ${state.level}, level_seen = ${state.level}, show_all_features = ${state.showAll} where user_id = ${E2E_USER}`;
+  } finally {
+    await sql.end();
+  }
+}
+
+/** True when the page scrolls sideways: something is wider than the screen. */
+export const scrollsSideways = (page: Page): Promise<boolean> =>
+  page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);

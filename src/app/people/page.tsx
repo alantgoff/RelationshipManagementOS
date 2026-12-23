@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { HealthBadge } from "@/components/HealthBadge";
 import { RoleChips } from "@/components/RoleChips";
-import { LP_STAGES, LP_STAGE_LABELS, ROLES, ROLE_LABELS, type LpStage, type Role } from "@/domain/enums";
+import { LP_STAGES, LP_STAGE_LABELS, ROLES, ROLE_LABELS, ROLE_ORDER, type LpStage, type Role } from "@/domain/enums";
 import { daysAgo } from "@/lib/format";
 import type { FeatureFlags } from "@/domain/progression";
 import { listPeople, listTags, type PeopleSort } from "@/server/queries/people";
@@ -43,7 +43,7 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
         <input name="q" className="input" placeholder="Search name, company, tags, notes…" defaultValue={sp.q ?? ""} aria-label="Search" />
         <select name="role" className="input" defaultValue={role ?? ""} aria-label="Role">
           <option value="">All roles</option>
-          {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+          {ROLE_ORDER.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
         </select>
         <select name="tag" className="input" defaultValue={sp.tag ?? ""} aria-label="Tag">
           <option value="">All tags</option>
@@ -75,8 +75,9 @@ function PeopleTable({ rows, f }: { rows: Row[]; f: FeatureFlags }) {
   if (rows.length === 0) {
     return (
       <p className="card text-sm text-muted">
-        No people {f.peopleFilters ? "match" : "yet"}. <Link href="/people/new" className="underline">Add someone</Link>
-        {f.import && <> or <Link href="/import" className="underline">import a CSV</Link></>}.
+        {f.peopleFilters ? "Nobody matches." : "Nobody here yet."}{" "}
+        <Link href="/people/new" className="underline">Add a founder, an investor or an operator</Link>
+        {f.import && <> or <Link href="/import" className="underline">import your network from a CSV</Link></>}.
       </p>
     );
   }
@@ -97,13 +98,18 @@ function PeopleTable({ rows, f }: { rows: Row[]; f: FeatureFlags }) {
             <tr key={p.id} data-testid="person-row" className={p.archivedAt ? "opacity-60" : ""}>
               <td className="px-4 py-2">
                 <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
-                {f.details && p.company && <span className="text-muted"> · {p.company}</span>}
+                {p.company && (
+                  <span className="text-muted">
+                    {" · "}
+                    {p.companyId ? <Link href={`/companies/${p.companyId}`} className="hover:underline">{p.company}</Link> : p.company}
+                  </span>
+                )}
                 {f.dealSources && p.dealSourceQuality && <span className="ml-2 rounded bg-background px-1.5 text-xs text-muted">deals: {p.dealSourceQuality}</span>}
               </td>
               <td className="px-4 py-2"><HealthBadge health={p.health} /></td>
               {f.roles && <td className="px-4 py-2 hidden sm:table-cell"><RoleChips roles={p.roles} tags={f.details ? p.tags : []} /></td>}
               <td className="px-4 py-2 hidden md:table-cell text-muted">{daysAgo(p.lastInteractionAt)}</td>
-              <td className="px-4 py-2 hidden md:table-cell text-muted">{p.cadenceDays ? `${p.cadenceDays}d` : "—"}</td>
+              <td className="px-4 py-2 hidden md:table-cell text-muted">{p.cadenceDays ? `${p.cadenceDays}d` : "none"}</td>
             </tr>
           ))}
         </tbody>

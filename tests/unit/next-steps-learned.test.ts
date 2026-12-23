@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { DealStage } from "@/domain/enums";
 import type { Learned } from "@/domain/history";
 import { fitCadence, hasPlan } from "@/domain/learned-steps";
 import { isSlipping, nextSteps, type ContactSnapshot } from "@/domain/next-steps";
@@ -211,6 +212,27 @@ describe("learned signals in the decision model (spec 0005 §2)", () => {
 
     it("off under a pending intro", () => {
       expect(kinds(quarterly(45, { introducedBy: { name: "Leo", at: daysAgo(5) } }))).toEqual(["meet_intro"]);
+    });
+
+    it("off while a deal step is proposed: the rhythm rules stand aside for the deal (spec 0007)", () => {
+      const co = { companyId: "co1", company: "Halcyon" };
+      const deal = (stage: DealStage, at: number) => ({ deal: { ...co, stage, stageSince: daysAgo(at), revisitOn: null, sourceName: null, lastContactAt: null, lastMeetingAt: null } });
+      expect(kinds(quarterly(45, deal("diligence", 10)))).toEqual(["deal"]);
+      expect(isSlipping(top(quarterly(45, deal("diligence", 10))))).toBe(false);
+      // Even a low-key deal step speaks for them; the schedule's "nothing needed" is all that sits beside it.
+      expect(kinds(quarterly(45, deal("met", 2)))).toEqual(["deal", "all_good"]);
+      expect(steps(unscheduled(42, 21, deal("diligence", 10))).map((s) => s.title)).toEqual(["Move Halcyon's diligence forward", SET_CADENCE.title]);
+      // A stretched schedule goes back to its own reach-out, which the deal step then stands in for.
+      expect(steps(monthly(50, deal("diligence", 10)), featuresAt(3))).toEqual([expect.objectContaining({ kind: "deal", urgency: "now", score: 70 })]);
+      // A deal that proposes nothing leaves the rhythm rules as they were.
+      expect(steps(quarterly(45, deal("won", 10)))).toStrictEqual(steps(quarterly(45)));
+      expect(steps(quarterly(45, deal("diligence", 10)), level1)).toStrictEqual(steps(quarterly(45), level1));
+    });
+
+    it("word back to whoever sent a deal stands in for a generic slipping step and carries its mark, as a thank-you does", () => {
+      const sourced = [{ companyId: "co1", company: "Halcyon", stage: "met" as const, stageSince: daysAgo(3) }];
+      expect(steps(quarterly(45, { name: "Paul", sourced }))).toEqual([expect.objectContaining({ kind: "source_loop", score: 62, urgency: "soon", slipping: true, learnedNote: THREE_WEEKS })]);
+      expect(kinds(quarterly(45, { name: "Paul", roles: ["friend"], sourced }))).toEqual(["source_loop", "slipping"]);
     });
 
     it("a dated promise stands in for a generic slipping step, as it does for 'Reach out'", () => {

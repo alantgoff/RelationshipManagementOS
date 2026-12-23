@@ -1,8 +1,8 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { followUps, interactions, people } from "@/db/schema";
+import { companies, followUps, interactions, people } from "@/db/schema";
 import { requireUserId } from "@/server/auth";
 import { revalidateApp } from "@/server/revalidate";
 import { followUpInput, interactionInput, uuid, type InteractionInput } from "@/server/validation";
@@ -16,7 +16,13 @@ async function assertOwnsPerson(userId: string, personId: string): Promise<void>
   if (!row) throw new Error("Person not found");
 }
 
-export async function logInteraction(raw: InteractionInput): Promise<{ id: string }> {
+/** What logging an intro gave a company (spec 0007 section 2): who sent it, and whether its deal started here. */
+export interface SourcedByIntro {
+  companyId: string;
+  startedDeal: boolean;
+}
+
+export async function logInteraction(raw: InteractionInput): Promise<{ id: string; sourced?: SourcedByIntro }> {
   const userId = await requireUserId();
   const input = interactionInput.parse(raw);
   await assertOwnsPerson(userId, input.personId);
@@ -26,25 +32,47 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
   }
   const db = getDb();
   const { followUps: fus, ...fields } = input;
-  const id = await db.transaction(async (tx) => {
+  const introducedPersonId = fields.type === "intro" ? fields.introducedPersonId ?? null : null;
+  const { id, sourced } = await db.transaction(async (tx) => {
     const [row] = await tx
       .insert(interactions)
-      .values({
-        ...fields,
-        userId,
-        occurredAt: fields.occurredAt ?? new Date(),
-        introducedPersonId: fields.type === "intro" ? fields.introducedPersonId ?? null : null,
-      })
+      .values({ ...fields, userId, occurredAt: fields.occurredAt ?? new Date(), introducedPersonId })
       .returning({ id: interactions.id });
     if (fus.length) {
       await tx.insert(followUps).values(
         fus.map((f) => ({ userId, interactionId: row.id, description: f.description, dueAt: f.dueAt ?? null })),
       );
     }
-    return row.id;
+    // An intro to someone at a startup nobody is credited with: the introducer sent it, and it
+    // enters the deal flow at New if it was not there (spec 0007 section 2). One statement, so
+    // a source or a deal that is already there is never replaced.
+    const [sourced] = introducedPersonId
+      ? await tx
+          .update(companies)
+          .set({
+            sourcePersonId: input.personId,
+            dealStage: sql`coalesce(${companies.dealStage}, 'new'::deal_stage)`,
+            dealStageSince: sql`case when ${companies.dealStage} is null then now() else ${companies.dealStageSince} end`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(companies.userId, userId),
+              eq(companies.kind, "startup"),
+              isNull(companies.sourcePersonId),
+              sql`${companies.id} = (select ${people.companyId} from ${people} where ${people.id} = ${introducedPersonId} and ${people.userId} = ${userId})`,
+            ),
+          )
+          // now() is the transaction's own time, so only a clock this statement started equals it.
+          .returning({ companyId: companies.id, startedDeal: sql<boolean>`coalesce(${companies.dealStageSince} = now(), false)` })
+      : [];
+    return { id: row.id, sourced };
   });
-  revalidateApp([`/people/${input.personId}`]);
-  return { id };
+  revalidateApp([
+    `/people/${input.personId}`,
+    ...(sourced ? ["/deals", "/companies", `/companies/${sourced.companyId}`] : []),
+  ]);
+  return sourced ? { id, sourced } : { id };
 }
 
 const interactionPatch = interactionInput.omit({ personId: true, followUps: true }).partial();
@@ -53,6 +81,7 @@ export async function updateInteraction(id: string, raw: z.input<typeof interact
   const userId = await requireUserId();
   uuid.parse(id);
   const patch = interactionPatch.parse(raw);
+  if (patch.introducedPersonId) await assertOwnsPerson(userId, patch.introducedPersonId);
   const updated = await getDb()
     .update(interactions)
     .set(patch)

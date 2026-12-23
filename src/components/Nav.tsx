@@ -2,33 +2,38 @@ import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
 import type { FeatureFlags } from "@/domain/progression";
 
-/** Navigation grows with the guided ramp: Import and Settings appear once unlocked (spec 0003). */
+/** Navigation grows with the guided ramp: Deals, Companies, Import and Settings appear once unlocked (specs 0003, 0007). */
 export function Nav({ clerkEnabled, features, settingsAlways = false }: { clerkEnabled: boolean; features: FeatureFlags | null; settingsAlways?: boolean }) {
   const links = [
     { href: "/", label: "This week" },
+    ...(features?.dealFlow ? [{ href: "/deals", label: "Deals" }] : []),
     { href: "/people", label: "People" },
+    ...(features?.dealFlow ? [{ href: "/companies", label: "Companies" }] : []),
     ...(features?.import ? [{ href: "/import", label: "Import" }] : []),
     // With a phone connected, Settings stays reachable at any level, so Pause and Disconnect do too.
     ...(features?.settings || features?.agent || settingsAlways ? [{ href: "/settings", label: "Settings" }] : []),
   ];
   return (
     <header className="border-b border-border bg-card">
-      <nav className="mx-auto flex w-full max-w-5xl items-center gap-1 px-4 py-2 overflow-x-auto" aria-label="Main">
+      {/* On a phone the links get a row of their own, which scrolls if they outgrow it; from sm up it is one row. */}
+      <nav className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-x-1 px-4 py-2" aria-label="Main">
         <Link href="/" className="mr-3 shrink-0 font-semibold tracking-tight">
           Relationship OS
         </Link>
-        {links.map((l) => (
-          <Link
-            key={l.href}
-            href={l.href}
-            className="shrink-0 rounded-md px-3 py-2 text-sm text-muted hover:text-foreground hover:bg-background"
-          >
-            {l.label}
-          </Link>
-        ))}
-        <span className="ml-auto shrink-0 flex items-center">
+        <span className="ml-auto flex shrink-0 items-center sm:order-last">
           {clerkEnabled ? <UserButton /> : <span className="text-xs text-muted">dev user</span>}
         </span>
+        <div className="-mx-2 flex w-full items-center gap-1 overflow-x-auto sm:mx-0 sm:w-auto">
+          {links.map((l) => (
+            <Link
+              key={l.href}
+              href={l.href}
+              className="shrink-0 rounded-md px-2 py-2 text-sm text-muted hover:text-foreground hover:bg-background sm:px-3"
+            >
+              {l.label}
+            </Link>
+          ))}
+        </div>
       </nav>
     </header>
   );

@@ -56,6 +56,8 @@ async function main() {
       await db.delete(schema.interactions).where(inArray(schema.interactions.personId, ids));
       await db.delete(schema.reminders).where(eq(schema.reminders.userId, userId));
       await db.delete(schema.people).where(eq(schema.people.userId, userId));
+      // Adding a person with a company creates the company, so those go too.
+      await db.delete(schema.companies).where(eq(schema.companies.userId, userId));
       await db.delete(schema.tags).where(eq(schema.tags.userId, userId));
       console.log(`Removed ${ids.length} people for ${userId}.`);
     }
@@ -64,11 +66,11 @@ async function main() {
       await updateSettings({ timezone: TIME_ZONE, defaultCadences: {} });
 
       type Seed = Parameters<typeof createPerson>[0];
-      // A record edited today is not second-guessed from its history, so each one is dated to when it was added.
+      // A schedule set today is not second-guessed from older history, so each record and its schedule are dated to when it was added.
       const add = async (p: Seed, addedDaysAgo = STARTED) => {
         const { id } = await createPerson(p);
         const added = at(addedDaysAgo, 9);
-        await db.update(schema.people).set({ createdAt: added, updatedAt: added }).where(eq(schema.people.id, id));
+        await db.update(schema.people).set({ createdAt: added, updatedAt: added, cadenceSetAt: added }).where(eq(schema.people.id, id));
         return id;
       };
 

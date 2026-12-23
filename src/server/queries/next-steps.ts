@@ -8,11 +8,15 @@ import type { FeatureFlags } from "@/domain/progression";
 import { safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
 import type { Dashboard } from "./dashboard";
+import { dealsFor } from "./deal-snapshots";
 import { learnedFor, ownerCapacity } from "./history";
 import type { PersonRow } from "./people";
 
 /** The fields of a person the decision model reads (a PersonRow, or a person page's record). */
-export type NextStepBase = Pick<PersonRow, "id" | "fullName" | "preferredName" | "health" | "cadenceDays" | "lastInteractionAt" | "roles" | "lpStage" | "lpStageSince" | "dealSourceQuality" | "updatedAt">;
+export type NextStepBase = Pick<
+  PersonRow,
+  "id" | "fullName" | "preferredName" | "health" | "cadenceDays" | "cadenceSetAt" | "createdAt" | "lastInteractionAt" | "roles" | "lpStage" | "lpStageSince" | "dealSourceQuality"
+>;
 
 const HONORIFICS = new Set(["dr", "prof", "mr", "mrs", "ms", "mx", "sir", "dame", "rev"]);
 const KINSHIP = new Set(["aunt", "auntie", "uncle", "grandma", "grandpa", "granny", "nana", "cousin"]);
@@ -34,8 +38,8 @@ export function shortName(p: { fullName: string; preferredName: string | null })
 /**
  * Snapshots for the decision model (spec 0004), loaded in a few batched,
  * owner-scoped queries: open promises, reminders, waiting drafts, recent intros,
- * each person's last contact other than an intro they made, and what their
- * history has taught (spec 0005).
+ * each person's last contact other than an intro they made, what their history
+ * has taught (spec 0005), and the deals they lead or sent (spec 0007).
  */
 export async function loadSnapshots(base: NextStepBase[], now = new Date()): Promise<{ snapshots: Map<string, ContactSnapshot>; timeZone: string }> {
   const userId = await requireUserId();
@@ -47,7 +51,7 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
   // The grace is in calendar days; load two extra days so any timezone's boundary is covered.
   const touchesSince = new Date(introSince.getTime() - (INTRO_GRACE_DAYS + 2) * 86_400_000);
 
-  const [fus, rems, drafts, intros, nonIntro, [settings]] = await Promise.all([
+  const [fus, rems, drafts, intros, nonIntro, [settings], deals] = await Promise.all([
     db
       .select({ id: followUps.id, description: followUps.description, dueAt: followUps.dueAt, madeAt: interactions.occurredAt, personId: interactions.personId })
       .from(followUps)
@@ -78,6 +82,7 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
       .where(and(eq(interactions.userId, userId), ne(interactions.type, "intro"), inArray(interactions.personId, ids)))
       .groupBy(interactions.personId),
     db.select({ timezone: userSettings.timezone }).from(userSettings).where(eq(userSettings.userId, userId)),
+    dealsFor(ids),
   ]);
   const timeZone = safeTimeZone(settings?.timezone);
 
@@ -111,6 +116,7 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
 
   for (const p of base) {
     const introducedBy = intros.filter((i) => i.introducee === p.id && nameOf.has(i.introducer)).sort((a, b) => b.at.getTime() - a.at.getTime())[0];
+    const led = deals.led.get(p.id);
     out.set(p.id, {
       id: p.id,
       name: shortName(p),
@@ -133,6 +139,8 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
         .filter((i) => i.introducer === p.id && nameOf.has(i.introducee!))
         .sort((a, b) => b.at.getTime() - a.at.getTime())
         .map((i) => ({ toName: nameOf.get(i.introducee!)!, at: i.at, metAt: firstMeetingAround(i.introducee!, i.at) })),
+      deal: led ? { ...led.deal, sourceName: led.source ? shortName(led.source) : null } : null,
+      sourced: deals.sourced.get(p.id) ?? [],
     });
   }
   return { snapshots: out, timeZone };
@@ -167,8 +175,12 @@ export interface ThisWeek {
   note: string | null;
 }
 
-/** Steps that can't wait for a quieter week: something promised, set or handed to the owner, due now. */
-const MUST_DO = new Set<NextStepKind>(["keep_promise", "reminder", "send_draft", "meet_intro"]);
+/**
+ * Steps that can't wait for a quieter week once they are urgent now: something
+ * promised, set or handed to the owner. A promise due in the next few days is
+ * only urgent now when it leads the row of someone already long quiet.
+ */
+const MUST_DO = new Set<NextStepKind>(["keep_promise", "promise_soon", "reminder", "send_draft", "meet_intro"]);
 /** Before the owner's pace is known, a list with more never-contacted people than this leads with a few. */
 const FIRST_DAY = { foldAbove: 7, keep: 5 };
 

@@ -6,8 +6,8 @@ import {
   DEAL_SOURCE_QUALITIES,
   LP_STAGES,
   LP_STAGE_LABELS,
-  ROLES,
   ROLE_LABELS,
+  ROLE_ORDER,
   type DealSourceQuality,
   type LpStage,
   type Role,
@@ -125,15 +125,16 @@ export function PersonForm({
     <form onSubmit={submit} className="grid gap-4 md:grid-cols-2" aria-label={v.id ? "Edit person" : "New person"}>
       <div className="md:col-span-2">
         <label className="label" htmlFor="fullName">Full name</label>
-        <input id="fullName" className="input" required value={v.fullName} onChange={(e) => set("fullName", e.target.value)} />
+        <input id="fullName" className="input" required placeholder="Priya Shah" value={v.fullName} onChange={(e) => set("fullName", e.target.value)} />
       </div>
+      {/* Asked from level 1: for an investor a person without their company is half a record (spec 0007). */}
+      <Field id="company" label="Company" placeholder="Their startup, fund or firm, like Halcyon" value={v.company} onChange={(x) => set("company", x)} />
       {f.details && (
         <>
+          <Field id="title" label="Title" placeholder="Founder and CEO" value={v.title} onChange={(x) => set("title", x)} />
           <Field id="preferredName" label="Preferred name" value={v.preferredName} onChange={(x) => set("preferredName", x)} />
           <Field id="email" label="Email" type="email" value={v.email} onChange={(x) => set("email", x)} />
           <Field id="phone" label="Phone" value={v.phone} onChange={(x) => set("phone", x)} />
-          <Field id="company" label="Company" value={v.company} onChange={(x) => set("company", x)} />
-          <Field id="title" label="Title" value={v.title} onChange={(x) => set("title", x)} />
           <Field id="location" label="Location" value={v.location} onChange={(x) => set("location", x)} />
         </>
       )}
@@ -141,7 +142,7 @@ export function PersonForm({
       <div className="md:col-span-2">
         <span className="label">Roles</span>
         <div className="flex flex-wrap gap-2">
-          {ROLES.map((r) => (
+          {ROLE_ORDER.map((r) => (
             <label key={r} className={`btn cursor-pointer ${v.roles.includes(r) ? "btn-primary" : ""}`}>
               <input
                 type="checkbox"
@@ -155,7 +156,7 @@ export function PersonForm({
         </div>
       </div>
       )}
-      {f.details && <Field id="tags" label="Tags (comma separated)" value={v.tags} onChange={(x) => set("tags", x)} />}
+      {f.details && <Field id="tags" label="Tags (comma separated)" placeholder="fintech, seed, Berlin" value={v.tags} onChange={(x) => set("tags", x)} />}
       {f.customCadence ? (
         <div>
           <label className="label" htmlFor="cadenceDays">Cadence in days</label>
@@ -208,10 +209,16 @@ export function PersonForm({
       )}
       {f.details && (
         <>
-          <Field id="howWeMet" label="How we met" value={v.howWeMet} onChange={(x) => set("howWeMet", x)} />
+          <Field id="howWeMet" label="How we met" placeholder="A warm intro, a demo day, a cold email" value={v.howWeMet} onChange={(x) => set("howWeMet", x)} />
           <div className="md:col-span-2">
             <label className="label" htmlFor="notes">Notes</label>
-            <textarea id="notes" className="input min-h-28" value={v.notes} onChange={(e) => set("notes", e.target.value)} />
+            <textarea
+              id="notes"
+              className="input min-h-28"
+              placeholder="What they're building or investing in, what they need, what you offered."
+              value={v.notes}
+              onChange={(e) => set("notes", e.target.value)}
+            />
           </div>
         </>
       )}
@@ -226,11 +233,25 @@ export function PersonForm({
   );
 }
 
-function Field({ id, label, value, onChange, type = "text" }: { id: string; label: string; value: string; onChange: (v: string) => void; type?: string }) {
+function Field({
+  id,
+  label,
+  value,
+  onChange,
+  type = "text",
+  placeholder,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  type?: string;
+  placeholder?: string;
+}) {
   return (
     <div>
       <label className="label" htmlFor={id}>{label}</label>
-      <input id={id} className="input" type={type} value={value} onChange={(e) => onChange(e.target.value)} />
+      <input id={id} className="input" type={type} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
 }

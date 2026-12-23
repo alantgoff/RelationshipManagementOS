@@ -21,16 +21,23 @@ export function roundAndSector(c: { round: Round | null; sector: string | null }
 }
 
 /**
- * How long a deal has sat where it is: "12 days at Diligence", "Check back Mar
- * 3", "Passed yesterday". `days` are calendar days in the owner's timezone;
- * null when the clock is unknown.
+ * How long a deal has been at its stage, to follow the stage's name: "for 12
+ * days", "since today", or "12 days ago" once it is settled. `days` are calendar
+ * days in the owner's timezone.
+ */
+export function stageAge(stage: DealStage, days: number): string {
+  if (SETTLED_STAGES.includes(stage)) return ago(days);
+  return days === 0 ? "since today" : `for ${plural(days, "day")}`;
+}
+
+/**
+ * Where a deal stands, in a line of its own: "Diligence for 12 days", "Passed
+ * yesterday", and for one being tracked the day to check back. Null when the
+ * clock is unknown.
  */
 export function stageClock(stage: DealStage, days: number | null, revisitOn: string | null): string | null {
   if (stage === "tracking" && revisitOn) return `Check back ${shortDay(revisitOn)}`;
-  if (days == null) return null;
-  const label = DEAL_STAGE_LABELS[stage];
-  if (SETTLED_STAGES.includes(stage)) return `${label} ${ago(days)}`;
-  return days === 0 ? `${label} since today` : `${plural(days, "day")} at ${label}`;
+  return days == null ? null : `${DEAL_STAGE_LABELS[stage]} ${stageAge(stage, days)}`;
 }
 
 /** The step to show beside a deal. One about a schedule ("nothing needed", "decide how often") is left to the person's own page. */
@@ -41,9 +48,9 @@ export function dealNeed(step: NextStep | null): NextStep | null {
 /** Calendar days in the owner's timezone since `at`, never negative: a conversation dated ahead reads as today. */
 export const daysSince = (at: Date, now: Date, tz: string): number => Math.max(0, calendarDaysBetween(at, now, tz));
 
-/** When the owner last spoke with someone, on their own calendar: "today", "12 days ago", "never". */
+/** When the owner last spoke with someone, on their own calendar: "last spoke 12 days ago", or "nothing logged yet". */
 export function lastSpoke(at: Date | null, now: Date, tz: string): string {
-  return at ? ago(daysSince(at, now, tz)) : "never";
+  return at ? `last spoke ${ago(daysSince(at, now, tz))}` : "nothing logged yet";
 }
 
 /** The owner's calendar day a moment fell on, as "Mar 3, 2026". */

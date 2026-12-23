@@ -59,7 +59,7 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
         </p>
       ) : (
         <ul className="card p-0 divide-y divide-border overflow-hidden" data-testid="company-list">
-          {rows.map((c) => <CompanyItem key={c.id} company={c} lastSpoke={lastSpoke(c.lastContactAt, now, tz)} />)}
+          {rows.map((c) => <CompanyItem key={c.id} company={c} spoke={lastSpoke(c.lastContactAt, now, tz)} />)}
         </ul>
       )}
 
@@ -72,8 +72,10 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
   );
 }
 
-function CompanyItem({ company: c, lastSpoke: spoke }: { company: CompanyRow; lastSpoke: string }) {
-  const facts = [roundAndSector(c), `${c.peopleCount} ${c.peopleCount === 1 ? "person" : "people"}`, c.peopleCount > 0 ? `last spoke ${spoke}` : null].filter(Boolean).join(" · ");
+/** One company: what it is, where its deal stands, how many people the owner knows there and when they last spoke (`spoke`). */
+function CompanyItem({ company: c, spoke }: { company: CompanyRow; spoke: string }) {
+  const known = c.peopleCount === 0 ? "nobody added yet" : `${c.peopleCount} ${c.peopleCount === 1 ? "person" : "people"} · ${spoke}`;
+  const facts = [roundAndSector(c), known].filter(Boolean).join(" · ");
   return (
     <li className={`px-4 py-3 ${c.archivedAt ? "opacity-60" : ""}`} data-testid="company-row">
       <div className="flex flex-wrap items-center gap-2">

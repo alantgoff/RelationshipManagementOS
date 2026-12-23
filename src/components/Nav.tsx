@@ -15,22 +15,25 @@ export function Nav({ clerkEnabled, features, settingsAlways = false }: { clerkE
   ];
   return (
     <header className="border-b border-border bg-card">
-      <nav className="mx-auto flex w-full max-w-5xl items-center gap-1 px-4 py-2 overflow-x-auto" aria-label="Main">
+      {/* On a phone the links get a row of their own, which scrolls if they outgrow it; from sm up it is one row. */}
+      <nav className="mx-auto flex w-full max-w-5xl flex-wrap items-center gap-x-1 px-4 py-2" aria-label="Main">
         <Link href="/" className="mr-3 shrink-0 font-semibold tracking-tight">
           Relationship OS
         </Link>
-        {links.map((l) => (
-          <Link
-            key={l.href}
-            href={l.href}
-            className="shrink-0 rounded-md px-3 py-2 text-sm text-muted hover:text-foreground hover:bg-background"
-          >
-            {l.label}
-          </Link>
-        ))}
-        <span className="ml-auto shrink-0 flex items-center">
+        <span className="ml-auto flex shrink-0 items-center sm:order-last">
           {clerkEnabled ? <UserButton /> : <span className="text-xs text-muted">dev user</span>}
         </span>
+        <div className="-mx-2 flex w-full items-center gap-1 overflow-x-auto sm:mx-0 sm:w-auto">
+          {links.map((l) => (
+            <Link
+              key={l.href}
+              href={l.href}
+              className="shrink-0 rounded-md px-2 py-2 text-sm text-muted hover:text-foreground hover:bg-background sm:px-3"
+            >
+              {l.label}
+            </Link>
+          ))}
+        </div>
       </nav>
     </header>
   );

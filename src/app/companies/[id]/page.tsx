@@ -87,7 +87,8 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
           </ol>
         </section>
 
-        <aside className="grid content-start gap-6">
+        {/* On a phone the people come first: who you know here, then what was said. */}
+        <aside className="order-first grid content-start gap-6 md:order-none">
           <section className="card grid gap-3" aria-labelledby="people-here">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="people-here" className="text-sm font-semibold">People ({here.length})</h2>
@@ -105,7 +106,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                         <HealthBadge health={p.health} />
                       </div>
                       <p className="text-xs text-muted">
-                        {[p.title, p.archivedAt ? "archived" : null, `last spoke ${lastSpoke(p.lastInteractionAt, now, tz)}`].filter(Boolean).join(" · ")}
+                        {[p.title, p.archivedAt ? "archived" : null, lastSpoke(p.lastInteractionAt, now, tz)].filter(Boolean).join(" · ")}
                       </p>
                       {f.roles && <RoleChips roles={p.roles} />}
                     </div>

@@ -4,7 +4,7 @@ import { shortDay } from "@/domain/calendar-days";
 import { DEAL_NEXT } from "@/domain/deal-steps";
 import { DEAL_STAGE_LABELS } from "@/domain/enums";
 import type { CompanyDetail } from "@/server/queries/companies";
-import { dealNeed, stageClock, usd } from "./deal-display";
+import { dealNeed, stageAge, usd } from "./deal-display";
 import { AdvanceDealButton, ClearDealButton, DealMoves, DealSourceSelect, DealStageDetail, DealStageSelect, StartDealButton } from "./DealControls";
 import { UrgencyChip } from "./NextStepCard";
 
@@ -47,7 +47,8 @@ export function DealCard({ detail, controls, people, daysAtStage }: Props) {
   }
 
   const next = DEAL_NEXT[stage];
-  const clock = stageClock(stage, daysAtStage, c.revisitOn);
+  // Under the stage's name: the day to check back while tracking, else how long it has been there.
+  const clock = stage === "tracking" && c.revisitOn ? `Check back ${shortDay(c.revisitOn)}` : daysAtStage != null ? stageAge(stage, daysAtStage) : null;
   const need = dealNeed(step);
   const facts: ReactNode[] = [];
   if (controls) {

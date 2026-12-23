@@ -19,6 +19,8 @@ export interface PeopleFilter {
   role?: Role;
   tag?: string;
   lpStage?: LpStage;
+  /** Only people at these companies ("who do I know at …"). */
+  companyIds?: string[];
   sort?: PeopleSort;
   includeArchived?: boolean;
 }
@@ -68,11 +70,13 @@ async function lastSummaries(personIds: string[]): Promise<Map<string, string>> 
 /** Owner-scoped people list with tags, last contact, and computed health. */
 export async function listPeople(filter: PeopleFilter = {}, now = new Date()): Promise<PersonRow[]> {
   const userId = await requireUserId();
+  if (filter.companyIds?.length === 0) return [];
   const db = getDb();
   const last = lastInteractionSubquery();
 
   const where: SQL[] = [eq(people.userId, userId)];
   if (!filter.includeArchived) where.push(isNull(people.archivedAt));
+  if (filter.companyIds) where.push(inArray(people.companyId, filter.companyIds));
   if (filter.role) where.push(sql`${filter.role}::role = any(${people.roles})`);
   if (filter.lpStage) where.push(eq(people.lpStage, filter.lpStage));
   if (filter.tag) {

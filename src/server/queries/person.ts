@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "@/db/client";
-import { followUps, interactions, memoryFacts, people, personTags, reminders, tags, type FollowUp, type Interaction, type Person, type Reminder } from "@/db/schema";
-import type { Health } from "@/domain/enums";
+import { companies, followUps, interactions, memoryFacts, people, personTags, reminders, tags, type FollowUp, type Interaction, type Person, type Reminder } from "@/db/schema";
+import type { CompanyKind, DealStage, Health } from "@/domain/enums";
 import { computeHealth } from "@/domain/health";
 import { requireUserId } from "@/server/auth";
 
@@ -23,6 +23,8 @@ export interface PersonDetail extends Person {
   facts: { id: string; fact: string; sourceKind: string; createdAt: Date }[];
   introsGiven: number;
   introsReceived: number;
+  /** The company they are linked to (spec 0007). An archived company carries no deal, so its stage reads null. */
+  companyRef: { id: string; name: string; kind: CompanyKind; dealStage: DealStage | null } | null;
 }
 
 export async function getPerson(id: string, now = new Date()): Promise<PersonDetail | null> {
@@ -35,7 +37,7 @@ export async function getPerson(id: string, now = new Date()): Promise<PersonDet
   const introduced = alias(people, "introduced");
   const owner = alias(people, "owner_person");
 
-  const [tagRows, ownRows, viaRows, reminderRows, [counts]] = await Promise.all([
+  const [tagRows, ownRows, viaRows, reminderRows, [counts], [company]] = await Promise.all([
     db
       .select({ name: tags.name })
       .from(personTags)
@@ -66,6 +68,12 @@ export async function getPerson(id: string, now = new Date()): Promise<PersonDet
       })
       .from(interactions)
       .where(eq(interactions.userId, userId)),
+    person.companyId
+      ? db
+          .select({ id: companies.id, name: companies.name, kind: companies.kind, dealStage: companies.dealStage, archivedAt: companies.archivedAt })
+          .from(companies)
+          .where(and(eq(companies.id, person.companyId), eq(companies.userId, userId)))
+      : Promise.resolve([]),
   ]);
 
   const allIds = [...ownRows, ...viaRows].map((r) => r.interaction.id);
@@ -101,6 +109,7 @@ export async function getPerson(id: string, now = new Date()): Promise<PersonDet
     reminders: reminderRows,
     introsGiven: Number(counts?.given ?? 0),
     introsReceived: Number(counts?.received ?? 0),
+    companyRef: company ? { id: company.id, name: company.name, kind: company.kind, dealStage: company.archivedAt ? null : company.dealStage } : null,
     facts: await db
       .select({ id: memoryFacts.id, fact: memoryFacts.fact, sourceKind: memoryFacts.sourceKind, createdAt: memoryFacts.createdAt })
       .from(memoryFacts)

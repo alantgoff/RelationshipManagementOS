@@ -102,6 +102,8 @@ async function main() {
       const leo = await add({ fullName: "Leo Park", roles: ["co_investor", "deal_source"], company: "Tern Hill Ventures", title: "Partner", email: "leo@ternhill.example", location: "New York", tags: ["pre-seed"], dealSourceQuality: "high" });
       // Ingrid's schedule says every month; the log says every six weeks.
       const ingrid = await add({ fullName: "Ingrid Solberg", roles: ["co_investor"], company: "Kelpline Capital", title: "General Partner", location: "San Francisco", tags: ["climate"], cadenceDays: 30 });
+      // Camille runs an accelerator and sends a company now and then. The latest, Wrenfield Bio, went to another fund.
+      const camille = await add({ fullName: "Camille Laurent", roles: ["deal_source"], company: "Northgate Accelerator", title: "Program Director", email: "camille@northgate.example", location: "Boston", tags: ["accelerator"], dealSourceQuality: "medium", cadenceDays: 90, howWeMet: "Judged a demo day together" }, 150);
 
       // Deal flow: one company at every stage, each with the founder the owner is talking to.
       const petrel = await startup({ name: "Petrel Freight", round: "seed", sector: "Logistics", raisingUsd: 4_000_000, domain: "petrelfreight.example", sourcePersonId: paul });
@@ -125,6 +127,8 @@ async function main() {
       const sofia = await add({ fullName: "Sofia Lindqvist", roles: ["founder"], company: "Mossgrid", title: "CEO", tags: ["climate"] }, 68);
       const tallybook = await startup({ name: "Tallybook", round: "seed", sector: "Fintech", raisingUsd: 4_000_000, domain: "tallybook.example" });
       const marcus = await add({ fullName: "Marcus Bell", roles: ["founder"], company: "Tallybook", title: "CEO" }, 37);
+      const wrenfield = await startup({ name: "Wrenfield Bio", round: "seed", sector: "Biotech", raisingUsd: 7_000_000, domain: "wrenfieldbio.example", location: "Boston", sourcePersonId: camille });
+      const tomas = await add({ fullName: "Tomas Herrera", roles: ["founder"], company: "Wrenfield Bio", title: "CEO", email: "tomas@wrenfieldbio.example", location: "Boston", cadenceDays: 90 }, 96);
 
       // Portfolio: Larkspur closed five days ago; Okapi is a year in and raising its Series A.
       const larkspur = await startup({ name: "Larkspur Labs", round: "seed", sector: "AI", raisingUsd: 6_000_000, domain: "larkspurlabs.example", location: "New York" });
@@ -192,6 +196,12 @@ async function main() {
           [26, "call", "First call; bookkeeping for contractors"],
           [37, "email", "Cold email with the deck"],
         ]],
+        // Lost twelve days ago to a faster fund. The last conversation is older than the ten-week grid below.
+        [tomas, [
+          [72, "call", "Diligence call; another fund is moving fast"],
+          [84, "meeting", "Second meeting; lab automation for small biotechs"],
+          [92, "call", "First call after Camille's intro"],
+        ]],
         // Portfolio. Larkspur came from Leo and closed five days ago. Raj's promise is three days overdue.
         [noor, [
           [15, "call", "Final terms; signing next week"],
@@ -210,7 +220,8 @@ async function main() {
           [129, "message", "Monthly check-in; runway and burn"],
           [157, "message", "Monthly check-in; first enterprise pilot signed"],
         ]],
-        // Sources. Paul has not heard how Saltmarsh is going, and Leo has not been thanked for Larkspur.
+        // Sources. Paul has not heard how Saltmarsh is going, Leo has not been thanked for Larkspur,
+        // and Camille has not been told how Wrenfield ended.
         [paul, [
           [40, "call", "Compared notes on two seed rounds he is in"],
           [55, "intro", "Introduced Jules Moreau at Saltmarsh Energy", { introducedPersonId: jules }],
@@ -228,6 +239,11 @@ async function main() {
           [85, "meeting", "Coffee; agreed to share pipeline every other week"],
           [127, "call", "Caught up; first co-investment closed"],
           [162, "meeting", "Lunch; Tern Hill's new fund"],
+        ]],
+        [camille, [
+          [75, "call", "Caught up; who stands out in the spring cohort"],
+          [96, "intro", "Introduced Tomas Herrera at Wrenfield Bio", { introducedPersonId: tomas }],
+          [143, "meeting", "Judged Northgate's demo day"],
         ]],
         [ingrid, [
           [32, "call", "Compared notes on Saltmarsh Energy's round"],
@@ -320,6 +336,7 @@ async function main() {
       await deal(halcyon, "term_sheet", 4);
       await deal(mossgrid, "tracking", 58, { revisitOn: addDays(today, 7) });
       await deal(tallybook, "passed", 7, { passReason: "A crowded market, and no clear wedge yet" });
+      await deal(wrenfield, "lost", 12, { passReason: "They took a term sheet elsewhere" });
       await deal(larkspur, "won", 5);
       await deal(okapi, "won", 400);
 

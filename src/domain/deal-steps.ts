@@ -60,7 +60,7 @@ export const SOURCE_LOOP_DAYS = 30;
 
 /** A conversation this many days before the stage started still counts as since the deal: it is often logged first. */
 const DEAL_GRACE_DAYS = 3;
-/** Stages where a reminder or promise the owner set for today or later speaks instead (spec 0005). */
+/** Stages where the owner's own plan (`hasPlan`, spec 0005) speaks instead of the deal. */
 const PLAN_SPEAKS: DealStage[] = ["met", "diligence", "tracking"];
 /** What whoever sent a deal hears about: it moved past New, or it ended. Tracking is neither. */
 const REPORTED: DealStage[] = ["met", "diligence", "partner_meeting", "term_sheet", "won", "passed", "lost"];
@@ -73,6 +73,7 @@ const propose = (title: string, why: string, urgency: NextStep["urgency"], score
 function checkBack(deal: DealSnapshot, now: Date, tz: string): Proposal | null {
   if (!deal.revisitOn) return null;
   const away = daysUntil(deal.revisitOn, now, tz);
+  // Written this way round so a day that cannot be read proposes nothing, as a day far off does.
   if (!(away <= 7)) return null;
   const title = `Check back with ${deal.company}`;
   const planned = `You planned to check back on ${shortDay(deal.revisitOn)}`;
@@ -92,16 +93,18 @@ function proposal(deal: DealSnapshot, founder: string, now: Date, tz: string): P
   const atStage = days(started);
   // Quiet runs from the later of the stage starting and the last conversation with anyone there.
   const quiet = last ? Math.min(atStage, days(last)) : atStage;
-  const sinceDeal = (at: Date | null): at is Date => at != null && days(started, at) >= -DEAL_GRACE_DAYS;
+  /** How many days ago a conversation was, when it counts as since the deal; null when it doesn't, or there is none. */
+  const sinceDeal = (at: Date | null) => (at != null && days(started, at) >= -DEAL_GRACE_DAYS ? days(at) : null);
 
   switch (deal.stage) {
     case "new": {
-      const spoke = deal.lastMeetingAt;
+      const spoke = sinceDeal(deal.lastMeetingAt);
       // The log has outrun the stage: one tap puts it right.
-      if (sinceDeal(spoke)) return { ...propose(`Move ${co} to Met`, `You spoke ${ago(days(spoke))}, but the deal still says New.`, "soon", 64), dealStageTo: "met" };
-      if (sinceDeal(last)) {
+      if (spoke != null) return { ...propose(`Move ${co} to Met`, `You spoke ${ago(spoke)}, but the deal still says New.`, "soon", 64), dealStageTo: "met" };
+      const wrote = sinceDeal(last);
+      if (wrote != null) {
         const stalled = quiet >= 7;
-        return propose(`Book a first call with ${co}`, `You reached out ${ago(days(last))}; no call yet.`, stalled ? "soon" : "later", stalled ? 58 : 30);
+        return propose(`Book a first call with ${co}`, `You reached out ${ago(wrote)}; no call yet.`, stalled ? "soon" : "later", stalled ? 58 : 30);
       }
       // Someone vouched for this one: a slow reply costs the owner with two people.
       if (deal.sourceName) return propose(`Take ${deal.sourceName}'s intro to ${co}`, `${deal.sourceName} sent you ${co} ${ago(atStage)}.`, "now", 84);

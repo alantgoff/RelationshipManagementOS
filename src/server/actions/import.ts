@@ -10,7 +10,7 @@ import { kindForRoles, linkCompany } from "@/server/company-helpers";
 import { getCadenceOverrides } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
 import { z } from "zod";
-import { upsertTags } from "@/server/people-helpers";
+import { cadenceClock, upsertTags } from "@/server/people-helpers";
 import { ROLES } from "@/domain/enums";
 
 const importedPerson = z.object({
@@ -80,6 +80,7 @@ export async function importPeople(raw: ImportRequest): Promise<ImportResult> {
         }
         const roles = [...new Set([...existing.roles, ...fields.roles])];
         const employer = await linkCompany(tx, userId, existing.company || fields.company, kindForRoles(roles));
+        const cadenceDays = existing.cadenceDays ?? fields.cadenceDays ?? defaultCadenceForRoles(roles, overrides);
         await tx
           .update(people)
           .set({
@@ -92,7 +93,9 @@ export async function importPeople(raw: ImportRequest): Promise<ImportResult> {
             location: existing.location ?? fields.location ?? null,
             howWeMet: existing.howWeMet ?? fields.howWeMet ?? null,
             notes: existing.notes ?? fields.notes ?? null,
-            cadenceDays: existing.cadenceDays ?? fields.cadenceDays ?? defaultCadenceForRoles(roles, overrides),
+            cadenceDays,
+            // A schedule that was already set is kept, so only filling an empty one counts as setting it.
+            cadenceSetAt: cadenceClock(cadenceDays),
             updatedAt: new Date(),
           })
           .where(eq(people.id, existing.id));

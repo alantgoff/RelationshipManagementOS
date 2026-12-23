@@ -7,7 +7,7 @@ import { companies, interactions, people, personTags, reminders } from "@/db/sch
 import { LP_STAGES, type DealSourceQuality, type LpStage, type Role } from "@/domain/enums";
 import { requireUserId } from "@/server/auth";
 import { kindForRoles, linkCompany } from "@/server/company-helpers";
-import { normalizePerson, upsertTags, type Executor } from "@/server/people-helpers";
+import { cadenceClock, normalizePerson, upsertTags, type Executor } from "@/server/people-helpers";
 import { getCadenceOverrides } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
 import { personInput, uuid, type PersonInput } from "@/server/validation";
@@ -42,6 +42,7 @@ export async function createPerson(raw: PersonInput): Promise<{ id: string }> {
         company: employer?.name ?? null,
         companyId: employer?.id ?? null,
         userId,
+        cadenceSetAt: sql`now()`,
         lpStageSince: fields.lpStage ? sql`now()` : null,
       })
       .returning({ id: people.id });
@@ -66,6 +67,7 @@ export async function updatePerson(id: string, raw: PersonInput): Promise<void> 
       .set({
         ...fields,
         ...(employer !== undefined ? { company: employer?.name ?? null, companyId: employer?.id ?? null } : {}),
+        cadenceSetAt: cadenceClock(fields.cadenceDays ?? null),
         // The clock follows the stage this write stores; a form without a stage field leaves both alone.
         ...(fields.lpStage !== undefined ? { lpStageSince: stageClock(fields.lpStage) } : {}),
         updatedAt: new Date(),
@@ -236,6 +238,10 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
     // A stage travels with its clock and its commitment: all three come from the record that supplied it.
     const lp = !target.lpStage && source.lpStage ? source : target;
     const employer = await linkCompany(tx, userId, target.company || source.company, kindForRoles(roles));
+    const cadenceDays =
+      target.cadenceDays != null && source.cadenceDays != null
+        ? Math.min(target.cadenceDays, source.cadenceDays)
+        : fill("cadenceDays");
     await tx
       .update(people)
       .set({
@@ -249,10 +255,9 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
         location: fill("location"),
         howWeMet: fill("howWeMet"),
         notes: [target.notes, source.notes].filter(Boolean).join("\n\n") || null,
-        cadenceDays:
-          target.cadenceDays != null && source.cadenceDays != null
-            ? Math.min(target.cadenceDays, source.cadenceDays)
-            : fill("cadenceDays"),
+        cadenceDays,
+        // Taking the other record's schedule is a change of schedule; keeping their own is not.
+        cadenceSetAt: cadenceClock(cadenceDays),
         lpStage: lp.lpStage,
         lpStageSince: lp.lpStageSince,
         lpCommitmentUsd: lp.lpCommitmentUsd,

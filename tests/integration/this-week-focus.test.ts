@@ -109,6 +109,28 @@ describe("This week sized to the owner's week (spec 0005 §3)", () => {
     expect(w.note).toBe("You usually reach about 3 people a week. Start with these 5; 4 more can wait.");
   });
 
+  it("never folds a promise due tomorrow that leads a long-quiet person's row as urgent now", async () => {
+    await seedPace();
+    // Eight people long cold on a two-week schedule outrank everyone else and would fill a week sized for four.
+    for (let n = 1; n <= 8; n++) await talked((await createPerson({ fullName: `Cold ${n}`, roles: [], cadenceDays: 14 })).id, 100);
+    const owedTomorrow = async (fullName: string, cadenceDays: number): Promise<string> => {
+      const { id } = await createPerson({ fullName, roles: [], cadenceDays });
+      await getDb().insert(followUps).values({ userId: OWNER, interactionId: await talked(id, 100), description: "Send the deck", dueAt: ago(-1) });
+      return id;
+    };
+    // Both are owed the same thing tomorrow: Pia is long past a two-month schedule, Dee only just due by a quarterly one.
+    const pia = await owedTomorrow("Pia Promise", 60);
+    const dee = await owedTomorrow("Dee Due", 90);
+
+    const w = await week();
+    expect(w.steps.get(pia)?.[0]).toMatchObject({ kind: "promise_soon", title: "Send the deck", urgency: "now", score: 65 });
+    expect(w.steps.get(dee)?.[0]).toMatchObject({ kind: "promise_soon", title: "Send the deck", urgency: "soon", score: 65 });
+    // Pia ranks ninth and still leads; Dee's promise is not urgent now, so it can wait like any other row.
+    expect(names(w.rows)).toEqual(["Cold 1", "Cold 2", "Cold 3", "Pia Promise"]);
+    expect(names(w.later)).toEqual(["Cold 4", "Cold 5", "Cold 6", "Cold 7", "Cold 8", "Dee Due"]);
+    expect(w.laterLabel).toBe("6 more can wait");
+  });
+
   it("counts the people already reached this week against the focus", async () => {
     const regulars = await seedPace();
     await seedDue(9);

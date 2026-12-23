@@ -6,7 +6,8 @@ import { NextStepCard } from "@/components/NextStepCard";
 import { ArchiveButton, DealQualitySelect, FollowUpCheckbox, LpStageSelect, ReminderControls, ReminderForm } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { DEAL_STAGE_LABELS, INTERACTION_TYPE_LABELS, LP_STAGE_LABELS } from "@/domain/enums";
-import { daysAgo, formatDate, relativeDue } from "@/lib/format";
+import { ownerDay } from "@/components/deal-display";
+import { daysAgo, relativeDue } from "@/lib/format";
 import { listPeopleForPicker } from "@/server/queries/people";
 import { getPerson } from "@/server/queries/person";
 import { nextStepsFor } from "@/server/queries/next-steps";
@@ -49,7 +50,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <HealthBadge health={p.health} />
-              <span className="text-xs text-muted">last contact {daysAgo(p.lastInteractionAt)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : " · no cadence"}</span>
+              <span className="text-xs text-muted">last contact {daysAgo(p.lastInteractionAt, timezone)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : " · no cadence"}</span>
             </div>
             {(p.roles.length > 0 || p.tags.length > 0) && <div className="mt-2"><RoleChips roles={p.roles} tags={p.tags} /></div>}
             {!isLp && p.lpStage && <p className="mt-2 text-xs text-muted" data-testid="lp-stage-readonly">LP stage: {LP_STAGE_LABELS[p.lpStage]}</p>}
@@ -98,7 +99,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
               <li key={i.id} className="card grid gap-1" data-testid="timeline-item">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span className="text-xs font-medium uppercase tracking-wide text-muted">{INTERACTION_TYPE_LABELS[i.type]}</span>
-                  <time className="text-xs text-muted" dateTime={i.occurredAt.toISOString()}>{formatDate(i.occurredAt)}</time>
+                  <time className="text-xs text-muted" dateTime={i.occurredAt.toISOString()}>{ownerDay(i.occurredAt, timezone)}</time>
                 </div>
                 <p className="font-medium">{i.summary}</p>
                 {i.introducedPersonName && <p className="text-sm text-muted">Introduced to {i.introducedPersonName}</p>}
@@ -126,7 +127,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
               <ul className="grid gap-1 text-sm">
                 {p.facts.map((fact) => (
                   <li key={fact.id}>
-                    {fact.fact} <span className="text-xs text-muted">· {formatDate(fact.createdAt)}</span>
+                    {fact.fact} <span className="text-xs text-muted">· {ownerDay(fact.createdAt, timezone)}</span>
                   </li>
                 ))}
               </ul>

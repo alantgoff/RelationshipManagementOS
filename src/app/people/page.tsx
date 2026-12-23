@@ -6,6 +6,7 @@ import { daysAgo } from "@/lib/format";
 import type { FeatureFlags } from "@/domain/progression";
 import { listPeople, listTags, type PeopleSort } from "@/server/queries/people";
 import { getProgress } from "@/server/queries/progress";
+import { getTimezoneChoice } from "@/server/queries/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -18,9 +19,10 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
   const role = f.peopleFilters && (ROLES as readonly string[]).includes(sp.role ?? "") ? (sp.role as Role) : undefined;
   const sort = f.peopleFilters && (["health", "name", "lastContact", "dealSource"] as const).includes(sp.sort as PeopleSort) ? (sp.sort as PeopleSort) : "name";
   const view = f.lpPipeline && sp.view === "lp" ? "lp" : "list";
-  const [rows, tags] = await Promise.all([
+  const [rows, tags, { timezone }] = await Promise.all([
     listPeople({ q: f.peopleFilters ? sp.q : undefined, role, tag: f.peopleFilters ? sp.tag : undefined, sort, includeArchived: f.archive && sp.archived === "1" }),
     f.peopleFilters ? listTags() : Promise.resolve([]),
+    getTimezoneChoice(),
   ]);
 
   return (
@@ -59,7 +61,7 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
       </form>
       )}
 
-      {view === "lp" ? <LpBoard rows={rows} /> : <PeopleTable rows={rows} f={f} />}
+      {view === "lp" ? <LpBoard rows={rows} /> : <PeopleTable rows={rows} f={f} timeZone={timezone} />}
       {f.archive && (
         <p className="text-xs text-muted">
           {sp.archived === "1" ? <Link href="/people" className="hover:underline">Hide archived</Link> : <Link href="/people?archived=1" className="hover:underline">Show archived</Link>}
@@ -71,7 +73,7 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
 
 type Row = Awaited<ReturnType<typeof listPeople>>[number];
 
-function PeopleTable({ rows, f }: { rows: Row[]; f: FeatureFlags }) {
+function PeopleTable({ rows, f, timeZone }: { rows: Row[]; f: FeatureFlags; timeZone: string }) {
   if (rows.length === 0) {
     return (
       <p className="card text-sm text-muted">
@@ -108,7 +110,7 @@ function PeopleTable({ rows, f }: { rows: Row[]; f: FeatureFlags }) {
               </td>
               <td className="px-4 py-2"><HealthBadge health={p.health} /></td>
               {f.roles && <td className="px-4 py-2 hidden sm:table-cell"><RoleChips roles={p.roles} tags={f.details ? p.tags : []} /></td>}
-              <td className="px-4 py-2 hidden md:table-cell text-muted">{daysAgo(p.lastInteractionAt)}</td>
+              <td className="px-4 py-2 hidden md:table-cell text-muted">{daysAgo(p.lastInteractionAt, timeZone)}</td>
               <td className="px-4 py-2 hidden md:table-cell text-muted">{p.cadenceDays ? `${p.cadenceDays}d` : "none"}</td>
             </tr>
           ))}

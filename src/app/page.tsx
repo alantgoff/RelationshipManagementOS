@@ -34,7 +34,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const row = (p: PersonRow) => {
     const step = steps.get(p.id)?.[0];
     const stage = step?.companyId ? dealStages.get(step.companyId) : null;
-    return <AttentionRow key={p.id} person={p} step={step} features={f} deal={step?.companyId && stage ? { companyId: step.companyId, stage } : null} />;
+    return <AttentionRow key={p.id} person={p} step={step} features={f} timeZone={d.timeZone} deal={step?.companyId && stage ? { companyId: step.companyId, stage } : null} />;
   };
   // Controls follow the level; data always shows (spec 0003): promises the agent saved appear before the tools unlock.
   const showFollowUps = f.followUps || d.followUps.length > 0;
@@ -156,12 +156,14 @@ interface AttentionRowProps {
   person: PersonRow;
   step: NextStep | undefined;
   features: FeatureFlags;
+  /** The owner's timezone: days since the last conversation are counted on their calendar. */
+  timeZone: string;
   /** The deal the step is about, at the stage this page loaded; null when it is about none. */
   deal: LoadedDeal | null;
 }
 
 /** Someone who needs the owner: the same row, with its Log button, in the list and among those who can wait. */
-function AttentionRow({ person: p, step, features: f, deal }: AttentionRowProps) {
+function AttentionRow({ person: p, step, features: f, timeZone, deal }: AttentionRowProps) {
   return (
     <li className="flex flex-wrap items-center gap-3 px-4 py-3" data-testid="attention-row">
       {/* The words keep a width of their own, so on a phone two buttons go below them and one stays beside them. */}
@@ -171,7 +173,7 @@ function AttentionRow({ person: p, step, features: f, deal }: AttentionRowProps)
           <StepCompany step={step} />
           <HealthBadge health={p.health} />
           <span className="text-xs text-muted">
-            {daysAgo(p.lastInteractionAt)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : ""}
+            {daysAgo(p.lastInteractionAt, timeZone)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : ""}
           </span>
         </div>
         <NextStepLine step={step} />

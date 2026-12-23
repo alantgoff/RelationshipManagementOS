@@ -12,7 +12,7 @@ import { UserError } from "@/server/user-error";
  * who the owner is and run them inside their own transaction.
  */
 
-/** The kind a new company takes from the person it was written on: a founder first, then an LP, then an investor. */
+/** The kind a company takes from the people written on it: a founder first, then an LP, then an investor. */
 export function kindForRoles(roles: readonly Role[]): CompanyKind {
   if (roles.includes("founder")) return "startup";
   if (roles.includes("prospective_lp") || roles.includes("committed_lp")) return "lp";
@@ -24,6 +24,10 @@ export function kindForRoles(roles: readonly Role[]): CompanyKind {
  * The owner's company of this name (compared without case, trimmed), created
  * with `hintKind` when they have none. Returns null for an empty name. The
  * returned name is the company's own spelling: write it to `people.company`.
+ *
+ * A company's kind is never changed by linking a person, except from Other: a
+ * company typed before anyone there had a role is still "other", and takes
+ * `hintKind` once a person's roles say what it is.
  */
 export async function linkCompany(
   db: Executor,
@@ -34,12 +38,13 @@ export async function linkCompany(
   const trimmed = name?.trim();
   if (!trimmed) return null;
   // Insert first and let the unique index decide: two writes of a new name at once make one company,
-  // and a company that is already there keeps its kind and its spelling.
+  // and a company that is already there keeps its spelling.
   await db.insert(companies).values({ userId, name: trimmed, kind: hintKind }).onConflictDoNothing();
-  const [row] = await db
-    .select({ id: companies.id, name: companies.name })
-    .from(companies)
-    .where(and(eq(companies.userId, userId), sql`lower(${companies.name}) = lower(${trimmed})`));
+  const named = and(eq(companies.userId, userId), sql`lower(${companies.name}) = lower(${trimmed})`);
+  if (hintKind !== "other") {
+    await db.update(companies).set({ kind: hintKind, updatedAt: new Date() }).where(and(named, eq(companies.kind, "other")));
+  }
+  const [row] = await db.select({ id: companies.id, name: companies.name }).from(companies).where(named);
   return row ?? null;
 }
 

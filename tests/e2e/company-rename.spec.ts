@@ -1,10 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { seedCompany, seedPerson, uniq } from "./helpers";
+import { clearDeals, createPerson, seedCompany, seedPerson, uniq } from "./helpers";
 
 /**
- * Correcting a company's name on a person (review findings 11, 21 and 36): the
- * form asks whether the company was renamed or the person moved, and a rename
- * leaves one company with its deal and its founder.
+ * Companies as they are written on a person. Correcting a company's name
+ * there (review findings 11, 21 and 36): the form asks whether the company was
+ * renamed or the person moved, and a rename leaves one company with its deal
+ * and its founder. And a company typed before anyone there had a role
+ * (findings 10, 22 and 35) takes its kind once a role says what it is.
  */
 
 const companyBox = (page: Page) => page.getByLabel("Company", { exact: true });
@@ -133,5 +135,35 @@ test.describe("fixing a company's name on a person", () => {
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText(fixed);
     await expect(rows).toContainText("Deal: Term sheet");
+  });
+});
+
+test.describe("a company typed before anyone there had a role", () => {
+  test("becomes a startup when Founder is ticked, and the Deals empty state leads to the owner's companies", async ({ page }) => {
+    const startup = uniq("Borealis");
+    const firm = uniq("Riverbend");
+    const founderId = await createPerson(page, uniq("Bo Builder"), [], { Company: startup });
+    await page.getByTestId("person-company").click();
+    await page.waitForURL(/\/companies\/[0-9a-f-]{36}$/);
+    const startupUrl = page.url();
+    await expect(page.getByTestId("company-facts")).toHaveText("Other");
+    await createPerson(page, uniq("Paul Reyes"), [], { Company: firm });
+
+    await page.goto(`/people/${founderId}/edit`);
+    await page.getByText("Founder", { exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: "Founder" })).toBeChecked();
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await page.waitForURL(new RegExp(`/people/${founderId}$`));
+    await page.goto(startupUrl);
+    await expect(page.getByTestId("company-facts")).toHaveText("Startup");
+
+    // With no deal yet, the way in from Deals lists every company, whatever its kind: a deal can start on any of them.
+    await clearDeals();
+    await page.goto("/deals");
+    await page.getByTestId("deals-empty").getByRole("link", { name: "Or start a deal with a company you already know" }).click();
+    await page.waitForURL(/\/companies$/);
+    const rows = page.getByTestId("company-row");
+    await expect(rows.filter({ hasText: startup })).toContainText("Startup");
+    await expect(rows.filter({ hasText: firm })).toContainText("Other");
   });
 });

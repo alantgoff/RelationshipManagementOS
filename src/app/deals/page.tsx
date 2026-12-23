@@ -72,7 +72,7 @@ export default async function DealsPage({ searchParams }: { searchParams: Promis
           </ol>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <Link href="/companies/new" className="btn btn-primary">Add your first company</Link>
-            <Link href="/companies?kind=startup" className="text-sm text-muted underline hover:text-foreground">Or start a deal with a startup you already know</Link>
+            <Link href="/companies" className="text-sm text-muted underline hover:text-foreground">Or start a deal with a company you already know</Link>
           </div>
         </section>
       ) : (

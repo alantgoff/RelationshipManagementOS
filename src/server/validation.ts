@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DEAL_SOURCE_QUALITIES, INTERACTION_TYPES, LP_STAGES, ROLES } from "@/domain/enums";
+import { COMPANY_KINDS, DEAL_SOURCE_QUALITIES, DEAL_STAGES, INTERACTION_TYPES, LP_STAGES, ROLES, ROUNDS } from "@/domain/enums";
 import { isValidTimeZone } from "@/lib/time";
 
 const optionalText = z
@@ -36,6 +36,30 @@ export const personInput = z.object({
   dealSourceQuality: z.enum(DEAL_SOURCE_QUALITIES).nullable().optional(),
 });
 export type PersonInput = z.input<typeof personInput>;
+
+/** The company form (spec 0007). The deal's stage, check-back date and pass reason move through the deal actions. */
+export const companyInput = z.object({
+  name: z.string().trim().min(1, "Name is required").max(200),
+  kind: z.enum(COMPANY_KINDS).default("other"),
+  domain: optionalText,
+  sector: optionalText,
+  round: z.enum(ROUNDS).nullable().optional(),
+  location: optionalText,
+  notes: z.string().trim().max(20_000).transform((s) => (s === "" ? null : s)).nullable().optional(),
+  /** What they are raising, in whole US dollars. */
+  raisingUsd: z.number().int("Use whole dollars").min(0).nullable().optional(),
+  /** Who sent the deal: one of the owner's people. */
+  sourcePersonId: z.uuid().nullable().optional(),
+});
+export type CompanyInput = z.input<typeof companyInput>;
+
+export const dealStageInput = z.enum(DEAL_STAGES);
+
+/** What can travel with a deal's move: the day to check back (tracking) and why it ended (passed, lost). */
+export const dealStageOptions = z.object({
+  revisitOn: z.iso.date("The check back date must be a real day, written YYYY-MM-DD").nullable().optional(),
+  passReason: optionalText,
+});
 
 export const followUpInput = z.object({
   description: z.string().trim().min(1).max(500),

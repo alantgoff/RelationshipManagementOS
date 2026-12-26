@@ -1,5 +1,5 @@
 import { calendarDaysBetween, shortDay } from "@/domain/calendar-days";
-import { DEAL_STAGE_LABELS, OPEN_DEAL_STAGES, ROUND_LABELS, type DealStage, type Round } from "@/domain/enums";
+import { CANDIDATE_STATE_LABELS, DEAL_STAGE_LABELS, OPEN_DEAL_STAGES, ROUND_LABELS, type CandidateState, type DealStage, type Round } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
 import { ago, plural } from "@/domain/phrases";
 import { localDate } from "@/lib/time";
@@ -43,6 +43,11 @@ export function stageClock(stage: DealStage, days: number | null, revisitOn: str
 /** The step to show beside a deal. One about a schedule ("nothing needed", "decide how often") is left to the person's own page. */
 export function dealNeed(step: NextStep | null): NextStep | null {
   return step && step.kind !== "all_good" && step.kind !== "set_cadence" ? step : null;
+}
+
+/** Where someone on an ask stands (spec 0008): "Introduced 3 days ago". An idea and a no fit carry no clock. */
+export function candidateStanding(state: CandidateState, days: number): string {
+  return state === "idea" || state === "no_fit" ? CANDIDATE_STATE_LABELS[state] : `${CANDIDATE_STATE_LABELS[state]} ${ago(days)}`;
 }
 
 /** Calendar days in the owner's timezone since `at`, never negative: a conversation dated ahead reads as today. */

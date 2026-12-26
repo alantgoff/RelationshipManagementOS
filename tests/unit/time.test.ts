@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { quarterLabel, quarterOf } from "@/domain/calendar-days";
 import { addDays, inWindow, isValidTimeZone, localDate, localMinutes, parseHM, safeTimeZone, weekdayName, zonedTimeToUtc } from "@/lib/time";
 
 describe("time helpers", () => {
@@ -38,5 +39,14 @@ describe("time helpers", () => {
     expect(safeTimeZone(null)).toBe("UTC");
     expect(addDays("2026-09-24", 14)).toBe("2026-10-08");
     expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
+  });
+
+  it("cuts quarters on the owner's calendar, and steps back over a new year", () => {
+    const q = (iso: string, tz: string) => quarterLabel(quarterOf(new Date(iso), tz));
+    // 23:30 on September 30 in New York is already October in UTC.
+    expect(q("2026-10-01T03:30:00Z", "America/New_York")).toBe("Q3 2026");
+    expect(q("2026-10-01T03:30:00Z", "UTC")).toBe("Q4 2026");
+    expect(q("2026-10-01T04:00:00Z", "America/New_York")).toBe("Q4 2026");
+    expect(quarterLabel(quarterOf(new Date("2027-01-15T12:00:00Z"), "UTC") - 1)).toBe("Q4 2026");
   });
 });

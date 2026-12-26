@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createPerson, isoDaysFromNow, logInteraction, seedCompany, seedPerson, uniq } from "./helpers";
+import { createPerson, e2eDb, isoDaysFromNow, logInteraction, seedCompany, seedPerson, uniq } from "./helpers";
 
 /**
  * Spec 0007 sections 1, 2 and 4: a company is a record of its own, with the
@@ -166,6 +166,13 @@ test.describe("a company page", () => {
     await checkBack.fill(soon);
     await card.getByRole("button", { name: "Save" }).click();
     await expect(card.getByTestId("deal-clock")).toHaveText(`Check back ${shortDay(soon)}`);
+    // Picked just now, for a day less than a week off: the owner is not asked to check back at once.
+    await expect(card.getByTestId("deal-next")).not.toContainText("Check back with");
+    // The same day picked last week is coming up, and is asked for.
+    const sql = e2eDb();
+    await sql`update companies set revisit_set_at = now() - interval '7 days', deal_stage_since = now() - interval '7 days' where id = ${companyId}`;
+    await sql.end();
+    await page.reload();
     await expect(card.getByTestId("deal-next")).toContainText(`Check back with ${company}`);
     // Tracking is where a deal rests: nothing to move it to in one tap.
     await expect(card.getByRole("button", { name: /^Move to/ })).toHaveCount(0);

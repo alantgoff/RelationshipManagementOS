@@ -125,7 +125,8 @@ function score(ask: AskToMatch, askWords: string[], company: AskingCompany, p: P
   if (p.health === "fresh" || p.health === "warm") total += 1;
   else if (p.health === "cold" || p.health === "never") total -= 1;
 
-  if (total < MIN_SCORE) return null;
+  // Working in the same sector, and being in touch, say nothing about this ask on their own.
+  if (total < MIN_SCORE || (!role && !fund && words === 0)) return null;
 
   // Where they work is worth saying whenever it is part of why: their title, their firm, their sector, or an investor's fund.
   const at = p.title && p.company ? `${p.title} at ${p.company}` : (p.title ?? p.company);

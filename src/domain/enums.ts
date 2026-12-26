@@ -184,6 +184,15 @@ export const CANDIDATE_STATE_LABELS: Record<CandidateState, string> = {
   no_fit: "No fit",
 };
 
+/** What the one-tap move to each state says: the thing the owner has just done, or just heard. */
+export const CANDIDATE_MOVE_LABELS: Record<CandidateState, string> = {
+  idea: "Back to idea",
+  asked: "Asked them",
+  introduced: "Intro made",
+  helped: "They helped",
+  no_fit: "No fit",
+};
+
 /** Where a one-tap move takes a candidate next; null where they rest. */
 export const CANDIDATE_NEXT: Record<CandidateState, CandidateState | null> = {
   idea: "asked",

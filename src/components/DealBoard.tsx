@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { DEAL_NEXT } from "@/domain/deal-steps";
 import { DEAL_STAGE_LABELS, OPEN_DEAL_STAGES, type DealStage } from "@/domain/enums";
+import { plural } from "@/domain/phrases";
 import type { DealRow } from "@/server/queries/companies";
 import { BOARD_STAGES, SETTLED_STAGES, dealNeed, roundAndSector, stageClock, usd } from "./deal-display";
 import { AdvanceDealButton } from "./DealControls";
@@ -71,6 +72,7 @@ function DealItem({ row: r, controls }: { row: DealRow; controls: boolean }) {
             <Link href={`/companies/${r.companyId}/people/new`} className="underline hover:text-foreground">Add who you&apos;re talking to</Link>
           )}
           {clock && <> · {clock}</>}
+          {r.openAsks > 0 && <> · <Link href={`/companies/${r.companyId}#asks`} className="hover:underline" data-testid="deal-asks">{plural(r.openAsks, "ask")} open</Link></>}
           {r.source && <> · sent by <Link href={`/people/${r.source.id}`} className="hover:underline">{r.source.name}</Link></>}
         </p>
         {step && (

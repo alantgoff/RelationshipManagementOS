@@ -8,6 +8,7 @@ import type { FeatureFlags } from "@/domain/progression";
 import { safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
 import { uuid } from "@/server/validation";
+import { openAskCounts } from "./asks";
 import { companyContact, leadContacts, outsideSource, personNames } from "./deal-snapshots";
 import { nextStepsFor } from "./next-steps";
 import { listPeople } from "./people";
@@ -52,6 +53,8 @@ export interface DealRow {
   lead: { id: string; name: string } | null;
   /** The lead contact's next step, from the shared model; null when nobody is attached. */
   step: NextStep | null;
+  /** What the company has asked for and is still waiting on (spec 0008). */
+  openAsks: number;
 }
 
 export interface CompanyDetail {
@@ -59,8 +62,8 @@ export interface CompanyDetail {
   source: { id: string; name: string } | null;
   lead: { id: string; name: string } | null;
   step: NextStep | null;
-  /** Everyone linked to the company, archived people last. */
-  people: { id: string; fullName: string; title: string | null; roles: Role[]; health: Health; lastInteractionAt: Date | null; archivedAt: Date | null }[];
+  /** Everyone linked to the company, archived people last. A note is not a conversation, so it is not when they last spoke. */
+  people: { id: string; fullName: string; title: string | null; roles: Role[]; health: Health; lastSpokeAt: Date | null; archivedAt: Date | null }[];
   /** Every conversation with anyone there, newest first. */
   timeline: { id: string; personId: string; personName: string; type: InteractionType; occurredAt: Date; summary: string; notes: string | null }[];
 }
@@ -160,7 +163,7 @@ export async function getCompany(id: string, features: FeatureFlags, now = new D
     step: steps.find((s) => s.kind === "deal" && s.companyId === id) ?? steps[0] ?? null,
     // listPeople sorts by name; the sort is stable, so each group stays in that order.
     people: members
-      .map(({ id, fullName, title, roles, health, lastInteractionAt, archivedAt }) => ({ id, fullName, title, roles, health, lastInteractionAt, archivedAt }))
+      .map(({ id, fullName, title, roles, health, archivedAt }) => ({ id, fullName, title, roles, health, archivedAt, lastSpokeAt: timeline.find((t) => t.personId === id && t.type !== "note")?.occurredAt ?? null }))
       .sort((a, b) => Number(a.archivedAt != null) - Number(b.archivedAt != null)),
     timeline,
   };
@@ -189,10 +192,11 @@ async function board(features: FeatureFlags, now: Date): Promise<{ rows: DealRow
   if (deals.length === 0) return { rows: [], timeZone };
 
   const ids = deals.map((c) => c.id);
-  const [leads, sources, members] = await Promise.all([
+  const [leads, sources, members, openAsks] = await Promise.all([
     leadContacts(ids),
     personNames([...new Set(deals.flatMap((c) => (c.sourcePersonId ? [c.sourcePersonId] : [])))]),
     listPeople({ companyIds: ids }, now),
+    openAskCounts(ids),
   ]);
   // Steps come from the loader every other surface uses, asked only about the lead contacts.
   const leadIds = new Set([...leads.values()].map((l) => l.id));
@@ -216,6 +220,7 @@ async function board(features: FeatureFlags, now: Date): Promise<{ rows: DealRow
       source: source ? { id: source.id, name: source.fullName } : null,
       lead: lead ? { id: lead.id, name: lead.fullName } : null,
       step: lead ? (steps.get(lead.id)?.[0] ?? null) : null,
+      openAsks: openAsks.get(c.id) ?? 0,
     };
   });
   return { rows: rows.sort(compareDeals), timeZone };

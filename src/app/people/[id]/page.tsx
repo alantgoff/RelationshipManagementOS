@@ -6,8 +6,9 @@ import { NextStepCard } from "@/components/NextStepCard";
 import { ArchiveButton, DealQualitySelect, FollowUpCheckbox, LpStageSelect, ReminderControls, ReminderForm } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { DEAL_STAGE_LABELS, INTERACTION_TYPE_LABELS, LP_STAGE_LABELS } from "@/domain/enums";
-import { ownerDay } from "@/components/deal-display";
+import { candidateStanding, ownerDay } from "@/components/deal-display";
 import { daysAgo, relativeDue } from "@/lib/format";
+import { helpingWith } from "@/server/queries/asks";
 import { listPeopleForPicker } from "@/server/queries/people";
 import { getPerson } from "@/server/queries/person";
 import { nextStepsFor } from "@/server/queries/next-steps";
@@ -18,7 +19,7 @@ export const dynamic = "force-dynamic";
 
 export default async function PersonPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [p, picker, { features: f }, { timezone }] = await Promise.all([getPerson(id), listPeopleForPicker(), getProgress(), getTimezoneChoice()]);
+  const [p, picker, { features: f }, { timezone }, helping] = await Promise.all([getPerson(id), listPeopleForPicker(), getProgress(), getTimezoneChoice(), helpingWith(id)]);
   if (!p) notFound();
   const steps = p.archivedAt ? [] : ((await nextStepsFor([p], f)).get(p.id) ?? []);
   const isLp = f.lpPipeline && (p.roles.includes("prospective_lp") || p.roles.includes("committed_lp"));
@@ -128,6 +129,21 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
                 {p.facts.map((fact) => (
                   <li key={fact.id}>
                     {fact.fact} <span className="text-xs text-muted">· {ownerDay(fact.createdAt, timezone)}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {helping.length > 0 && (
+            <section className="card" aria-labelledby="helping">
+              <h2 id="helping" className="text-sm font-semibold mb-2">Helping with</h2>
+              <ul className="grid gap-2 text-sm" data-testid="helping-with">
+                {helping.map((h) => (
+                  <li key={h.candidateId}>
+                    <Link href={`/companies/${h.companyId}#asks`} className="hover:underline">{h.title}</Link> <span className="text-muted">for {h.company}</span>
+                    <p className="text-xs text-muted">
+                      {candidateStanding(h.state, h.daysAtState)}{h.status !== "open" && ` · ask ${h.status === "done" ? "done" : "no longer needed"}`}
+                    </p>
                   </li>
                 ))}
               </ul>

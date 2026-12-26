@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { AsksSection } from "@/components/AsksSection";
 import { DealCard } from "@/components/DealCard";
 import { CompanyArchiveButton } from "@/components/DealControls";
 import { daysSince, lastSpoke, ownerDay, roundAndSector } from "@/components/deal-display";
@@ -8,6 +9,7 @@ import { LogInteractionDialog } from "@/components/LogInteractionDialog";
 import { RoleChips } from "@/components/RoleChips";
 import { COMPANY_KIND_LABELS, INTERACTION_TYPE_LABELS } from "@/domain/enums";
 import { safeTimeZone } from "@/lib/time";
+import { companyAsks } from "@/server/queries/asks";
 import { getCompany } from "@/server/queries/companies";
 import { listPeopleForPicker } from "@/server/queries/people";
 import { getProgress } from "@/server/queries/progress";
@@ -22,7 +24,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const { features: f } = await getProgress();
   const now = new Date();
-  const [detail, picker, settings] = await Promise.all([getCompany(id, f, now), listPeopleForPicker(), getSettings()]);
+  const [detail, asks, picker, settings] = await Promise.all([getCompany(id, f, now), companyAsks(id, now), listPeopleForPicker(), getSettings()]);
   if (!detail) notFound();
   const { company: c, people, timeline } = detail;
   // Whoever sent a deal is never someone at the company itself (spec 0007 section 2), so they are not offered.
@@ -34,6 +36,31 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
   const controls = f.dealFlow && !archived;
   const facts = [COMPANY_KIND_LABELS[c.kind], roundAndSector(c), c.location].filter(Boolean).join(" · ");
   const here = people.filter((p) => p.archivedAt == null);
+
+  // Once a deal is behind the owner, what the company needs comes first. Not on the day it closes, nor while a new
+  // round is worked: the deal is the matter at hand, and its card stays where it is under the picker that moved it.
+  const daysAtStage = c.dealStageSince ? daysSince(c.dealStageSince, now, tz) : null;
+  const asksFirst = c.kind === "portfolio" && (c.dealStage == null || (c.dealStage === "won" && daysAtStage !== 0));
+  const dealCard = (
+    <DealCard
+      key="deal"
+      detail={detail}
+      controls={controls}
+      people={outsiders}
+      daysAtStage={daysAtStage}
+    />
+  );
+  const asksSection = (
+    <AsksSection
+      key="asks"
+      company={c}
+      open={asks.open}
+      closed={asks.closed}
+      controls={f.portfolio && !archived && (c.kind === "startup" || c.kind === "portfolio")}
+      people={outsiders}
+      timeZone={tz}
+    />
+  );
 
   return (
     <div className="grid gap-6">
@@ -57,12 +84,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
         {c.notes && <p className="whitespace-pre-wrap text-sm border-t border-border pt-3">{c.notes}</p>}
       </header>
 
-      <DealCard
-        detail={detail}
-        controls={controls}
-        people={outsiders}
-        daysAtStage={c.dealStageSince ? daysSince(c.dealStageSince, now, tz) : null}
-      />
+      {asksFirst ? [asksSection, dealCard] : [dealCard, asksSection]}
 
       <div className="grid gap-6 md:grid-cols-[2fr_1fr]">
         <section aria-labelledby="timeline" className="grid content-start gap-3">
@@ -109,7 +131,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                         <HealthBadge health={p.health} />
                       </div>
                       <p className="text-xs text-muted">
-                        {[p.title, p.archivedAt ? "archived" : null, lastSpoke(p.lastInteractionAt, now, tz)].filter(Boolean).join(" · ")}
+                        {[p.title, p.archivedAt ? "archived" : null, lastSpoke(p.lastSpokeAt, now, tz)].filter(Boolean).join(" · ")}
                       </p>
                       {f.roles && <RoleChips roles={p.roles} />}
                     </div>

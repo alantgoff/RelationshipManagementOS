@@ -6,7 +6,7 @@ import { thisWeek, type ThisWeek } from "@/server/queries/next-steps";
 import type { PersonRow } from "@/server/queries/people";
 import { ownerFeatures } from "@/server/queries/progress";
 import type { ChatRequest, ChatResult } from "./llm";
-import { isDealStep } from "./read-tools";
+import { isCompanyStep } from "./read-tools";
 import type { AgentPrefs } from "./store";
 import { stripReasoning } from "./text";
 import { shortId } from "./tools";
@@ -135,7 +135,7 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
       facts: facts.filter((f) => f.personId === p.id).slice(0, 2).map((f) => f.fact),
       nextStep: nextFor(p.id),
       // A deal's reason names the company and quotes its clock, so nobody has to guess why now from health.
-      why: isDealStep(top(p.id)) ? top(p.id)?.why : top(p.id)?.learnedNote,
+      why: isCompanyStep(top(p.id)) ? top(p.id)?.why : top(p.id)?.learnedNote,
     })),
     dueToday: [
       // Undated follow-ups aren't "due today"; they surface through the dashboard instead.

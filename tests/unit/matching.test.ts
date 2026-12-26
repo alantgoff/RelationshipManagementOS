@@ -98,6 +98,13 @@ describe("words", () => {
 });
 
 describe("sector and warmth", () => {
+  it("are not a reason by themselves: a founder you just met in the same sector is not suggested for a sales hire", () => {
+    const ravi = person("ravi", { roles: ["founder"], title: "CEO", company: "Fennel", companySector: "Logistics", health: "fresh" });
+    expect(one(hire, ravi)).toBeNull();
+    // One word that fits is enough to make them worth asking, and the sector then counts.
+    expect(one(hire, { ...ravi, notes: "Knows every good VP in freight" })).toMatchObject({ score: 4, reason: "CEO at Fennel · also in Logistics · your notes mention vp" });
+  });
+
   it("the same sector as the asking company is worth 2, whatever the case", () => {
     expect(one(hire, person("p", { roles: ["operator"], title: "COO", company: "Hollin", companyId: "h", companySector: "logistics" }))).toEqual({
       personId: "p",

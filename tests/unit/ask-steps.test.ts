@@ -36,7 +36,7 @@ const lead = (a: Partial<OpenAsk>, over: Partial<ContactSnapshot> = {}) => askSt
 const helper = (k: Partial<Candidacy>, over: Partial<ContactSnapshot> = {}) => askSteps(contact({ name: "Ines", roles: ["operator"], candidacies: [cand(k)], ...over }), NOW, "UTC", all);
 
 describe("an open ask nobody has been suggested for, on the company's lead contact", () => {
-  const find = (why: string, urgency: NextStep["urgency"], score: number) => [{ ...ABOUT, title: "Find someone for Okapi: VP Sales", why, urgency, score }];
+  const find = (why: string, urgency: NextStep["urgency"], score: number) => [{ ...ABOUT, title: "Find someone for Okapi: VP Sales", why, urgency, score, findSomeone: true }];
 
   it("waits three days, is soon until the fourteenth, then now", () => {
     expect(lead({ openedAt: daysAgo(2) })).toEqual([]);

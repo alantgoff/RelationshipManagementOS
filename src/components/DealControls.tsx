@@ -9,18 +9,20 @@ import { act } from "@/lib/act";
 
 /** Says what a one-tap move did when it moved nothing. */
 const MoveNotice = createContext<(text: string | null) => void>(() => {});
+/** For a one-tap move of anything else that sits inside a DealMoves (someone on an ask). */
+export const useMoveNotice = () => useContext(MoveNotice);
 
 /**
- * Wrap whatever offers a one-tap deal move. A tap on a stale page moves
+ * Wrap whatever offers a one-tap move, of a deal or of someone on an ask. A tap on a stale page moves
  * nothing, and the row it sat on may be elsewhere once the page refreshes, so
  * what happened is said here, above the content, where it stays.
  */
-export function DealMoves({ children }: { children: ReactNode }) {
+export function DealMoves({ children, testId = "deal-move-notice" }: { children: ReactNode; testId?: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   return (
     <MoveNotice.Provider value={setNotice}>
       {/* Always in the page, so a screen reader announces the sentence when it arrives. */}
-      <p role="status" data-testid="deal-move-notice" className={notice ? "rounded-md border border-border bg-card px-4 py-3 text-sm" : "sr-only"}>
+      <p role="status" data-testid={testId} className={notice ? "rounded-md border border-border bg-card px-4 py-3 text-sm" : "sr-only"}>
         {notice}
       </p>
       {children}

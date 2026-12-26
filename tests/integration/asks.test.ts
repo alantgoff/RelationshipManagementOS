@@ -268,6 +268,7 @@ describe("PS-2: the steps asks give, through the loader", () => {
       why: "You took this on 5 days ago; nobody suggested yet.",
       urgency: "soon",
       score: 57,
+      findSomeone: true,
     });
 
     const ines = await person("Ines Duarte", "Northwind", ["operator"]);

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { companies, people, userSettings } from "@/db/schema";
 import { DEAL_STAGES } from "@/domain/enums";
+import { companyAsks, portfolioBoard } from "@/server/queries/asks";
 import { listPeople } from "@/server/queries/people";
 import { nextStepsFor } from "@/server/queries/next-steps";
 import { ownerFeatures } from "@/server/queries/progress";
@@ -63,6 +64,25 @@ describe("the demo book", () => {
     const now = new Date();
     const steps = await nextStepsFor((await listPeople({}, now)).filter((p) => p.id === source!.id), await ownerFeatures(OWNER), now);
     expect(steps.get(source!.id)?.[0]).toMatchObject({ kind: "source_loop", companyId: lost[0].id, company: lost[0].name });
+  });
+
+  it("shows the portfolio at work: asks open, someone to ask, someone to find, and help already given", async () => {
+    const board = await portfolioBoard();
+    expect(board.companies.map((c) => [c.name, c.asks.map((a) => a.title)])).toEqual([
+      ["Larkspur Labs", ["Two design partners running AI in production"]],
+      ["Okapi Systems", ["VP Sales", "A lead for the Series A"]],
+    ]);
+    expect(board.help.current.intros + board.help.previous.intros).toBeGreaterThan(0);
+    const okapi = board.companies[1];
+    const { open } = await companyAsks(okapi.id);
+    // The round has nobody yet, and the investors in the book are who might help.
+    expect(open[1].helpers.map((h) => h.name)).toEqual(expect.arrayContaining(["Leo Park", "Ingrid Solberg"]));
+    const now = new Date();
+    const steps = await nextStepsFor(await listPeople({}, now), await ownerFeatures(OWNER), now);
+    const titles = [...steps.values()].flat().map((s) => s.title);
+    expect(titles).toContain("Ask Dana if they're open to meeting Okapi Systems");
+    // Noor has a reminder a few days out, so nothing is asked of that company yet; the Series A is.
+    expect(titles).toContain("Find someone for Okapi Systems: A lead for the Series A");
   });
 
   it("is left alone without --reset, and with it is replaced, not added to, at level 1 when none is given", async () => {

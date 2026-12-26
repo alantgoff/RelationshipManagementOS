@@ -24,7 +24,6 @@ import { FakeLine, inbound, makeDeps, say, scriptedModel, text, toolCall, toolRe
 
 const OWNER = "owner-recovery";
 const NY = "America/New_York";
-const COULD_NOT_REACH = "I couldn't reach my model just now, so nothing was saved. Text me again in a minute.";
 const BRIEF_WHY =
   "My last message was your brief: it comes straight from your records (follow-ups and reminders due, and who's going cold) and didn't change anything.";
 
@@ -110,18 +109,18 @@ describe("a failed model call is retried once as the final answer", () => {
     expect(await row(r.messageId)).toEqual({ processed: true, error: null });
   });
 
-  it("falls back to 'couldn't reach my model' when the retry throws too, recording both errors", async () => {
+  it("answers from the records by rule when the retry throws too, recording both errors", async () => {
     const { line, model, deps } = await setup([new Error("503 from primary"), new Error("fallback timed out")]);
     const r = accepted(await text(deps, "who's going cold?"));
 
     expect(model.requests.map((q) => q.toolChoice)).toEqual(["auto", "none"]);
     expect(isFinalNote(model.requests[1].messages.at(-1))).toBe(true);
-    expect(line.texts()).toEqual([COULD_NOT_REACH]);
+    expect(line.texts()).toEqual([expect.stringContaining("Priya Patel")]);
     const [turn] = await turns();
     expect(turn.error).toContain("503 from primary");
     expect(turn.error).toContain("fallback timed out");
     expect(turn.error).toBe("503 from primary; then fallback timed out");
-    expect(turn).toMatchObject({ steps: 0, model: null });
+    expect(turn).toMatchObject({ steps: 0, model: "rules" });
     expect(await getDb().select().from(agentActions)).toHaveLength(0);
     expect(await row(r.messageId)).toEqual({ processed: true, error: null });
   });

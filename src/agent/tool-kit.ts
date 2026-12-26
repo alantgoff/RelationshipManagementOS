@@ -1,8 +1,8 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
-import { followUps, people, pendingActions, reminders } from "@/db/schema";
-import { HEALTH_LABELS, LP_STAGE_LABELS, ROLE_LABELS, type CandidateState, type CompanyKind, type LpStage, type Role } from "@/domain/enums";
+import { followUps, people, pendingActions, reminders, type Company } from "@/db/schema";
+import { HEALTH_LABELS, LP_STAGE_LABELS, ROLE_LABELS, type CandidateState, type CompanyKind, type DealStage, type LpStage, type Role } from "@/domain/enums";
 import { localDate, zonedTimeToUtc } from "@/lib/time";
 import type { PersonRow } from "@/server/queries/people";
 import type { PersonInput } from "@/server/validation";
@@ -13,13 +13,30 @@ import type { ToolName, toolSchemas } from "./tool-specs";
 export interface ToolContext {
   userId: string;
   turnId: string;
-  /** The inbound message that caused this turn, for provenance. */
-  sourceMessageId: string;
+  /** The inbound message that caused this turn, for provenance; null for something typed on the web. */
+  sourceMessageId: string | null;
+  /** Where the owner's words came from (spec 0006 section 2); a message unless said. */
+  sourceKind?: "message" | "web";
   now: Date;
   tz: string;
 }
 
 export type PersonFields = Partial<PersonInput>;
+
+/** A company's own fields, as the company tools write them. */
+export type CompanyFields = Partial<Pick<Company, "kind" | "round" | "sector" | "raisingUsd">>;
+/** Everything a deal's move writes, its clocks included, with times as ISO text. */
+export interface DealState {
+  kind: CompanyKind;
+  dealStage: DealStage | null;
+  dealStageSince: string | null;
+  revisitOn: string | null;
+  revisitSetAt: string | null;
+  kindBeforeWon: CompanyKind | null;
+  passReason: string | null;
+  passToldAt: string | null;
+  sourcePersonId: string | null;
+}
 
 /** A company the write turned from Other into `kind`, because of the roles it gave someone there. */
 export interface RaisedKind {
@@ -59,6 +76,11 @@ export type UndoOp =
       /** State the tool left behind; undo is skipped if it changed since. */
       after?: { stage: LpStage | null; commitmentUsd: number | null };
     }
+  /** A company the tool added: deleted while nothing hangs off it and it is as the tool left it. */
+  | { kind: "delete_company"; id: string; after: CompanyFields }
+  /** Put back what a tool changed on a company, where it still holds what the tool wrote. */
+  | { kind: "restore_company"; id: string; before: CompanyFields; after: CompanyFields }
+  | { kind: "restore_deal"; id: string; before: DealState; after: DealState }
   | { kind: "invalidate_fact"; id: string }
   | { kind: "discard_draft"; id: string }
   /** Undo "I sent it": remove the logged interaction and put the draft back to pending. */

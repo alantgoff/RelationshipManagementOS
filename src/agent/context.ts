@@ -46,7 +46,7 @@ const MAX_PEOPLE_IN_PLAY = 8;
 const MAX_FACTS_PER_PERSON = 3;
 const MAX_DRAFTS_LISTED = 8;
 /** Rough size of the tool schemas sent with every call. */
-export const TOOL_SCHEMA_TOKENS = 2_800;
+export const TOOL_SCHEMA_TOKENS = 3_000;
 
 /** Rough token estimate (≈4 characters per token for English). */
 export function estimateTokens(text: string): number {

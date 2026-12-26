@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { agentActions, agentTurns, askCandidates, channelMessages, companies, interactions, memoryFacts, pendingActions, people, reminders } from "@/db/schema";
 import { clearDeal, setDealSource } from "@/server/actions/companies";
@@ -9,6 +9,7 @@ import { backToOther } from "@/server/company-helpers";
 import { getPerson } from "@/server/queries/person";
 import { revalidateApp } from "@/server/revalidate";
 import type { PersonInput } from "@/server/validation";
+import { undoCompany } from "./company-undo";
 import type { UndoOp } from "./tool-kit";
 import { toPersonInput } from "./tools";
 
@@ -143,6 +144,10 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
       revalidateApp([`/people/${op.id}`]);
       return null;
     }
+    case "delete_company":
+    case "restore_company":
+    case "restore_deal":
+      return undoCompany(op, userId);
     case "invalidate_fact":
       await db.update(memoryFacts).set({ validTo: new Date() }).where(and(eq(memoryFacts.id, op.id), eq(memoryFacts.userId, userId)));
       return null;
@@ -170,25 +175,48 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
   }
 }
 
+/** A turn that is a sentence typed on the web (spec 0006): its own Undo link reverses it, a texted `undo` never does. */
+export const WEB_PROVIDER = "web";
+const texted = or(isNull(agentTurns.provider), ne(agentTurns.provider, WEB_PROVIDER));
+
+const stillDone = (userId: string) => and(eq(agentActions.userId, userId), eq(agentActions.ok, true), isNull(agentActions.undoneAt), isNotNull(agentActions.undo));
+
 /** Reverse the latest turn's changes. Returns a reply for the owner. */
 export async function undoLastTurn(userId: string, now = new Date()): Promise<string> {
   const db = getDb();
-  const pending = and(eq(agentActions.userId, userId), eq(agentActions.ok, true), isNull(agentActions.undoneAt), isNotNull(agentActions.undo));
   const [latest] = await db
     .select({ turnId: agentActions.turnId, createdAt: agentActions.createdAt })
     .from(agentActions)
-    .where(pending)
+    .innerJoin(agentTurns, eq(agentTurns.id, agentActions.turnId))
+    .where(and(stillDone(userId), texted))
     .orderBy(desc(agentActions.createdAt))
     .limit(1);
   if (!latest) return "There's nothing to undo.";
   if (latest.createdAt.getTime() < now.getTime() - UNDO_WINDOW_MS) {
     return "My last change was more than a day ago, so I won't undo it by text. You can edit it in the app.";
   }
+  const { reverted, notes, failed } = await undoTurn(userId, latest.turnId, now);
+  const lines: string[] = [];
+  if (reverted.length) lines.push(`Undid: ${reverted.join("; ")}.`);
+  if (notes.length) lines.push(`Note: ${notes.join("; ")}.`);
+  if (failed.length) lines.push(`Couldn't undo: ${failed.join("; ")}. Text "undo" again to retry.`);
+  return lines.join(" ");
+}
 
+export interface UndoneTurn {
+  /** What was put back, newest first, in the audit's words. */
+  reverted: string[];
+  notes: string[];
+  failed: string[];
+}
+
+/** Reverse one turn's changes, newest first. Steps already undone, or older than the window, are left out. */
+export async function undoTurn(userId: string, turnId: string, now = new Date()): Promise<UndoneTurn> {
+  const db = getDb();
   const undoable = await db
     .select()
     .from(agentActions)
-    .where(and(pending, eq(agentActions.turnId, latest.turnId), gte(agentActions.createdAt, new Date(now.getTime() - UNDO_WINDOW_MS))))
+    .where(and(stillDone(userId), eq(agentActions.turnId, turnId), gte(agentActions.createdAt, new Date(now.getTime() - UNDO_WINDOW_MS))))
     .orderBy(desc(agentActions.createdAt));
 
   const reverted: string[] = [];
@@ -208,18 +236,14 @@ export async function undoLastTurn(userId: string, now = new Date()): Promise<st
   }
   // Only what was actually reverted is marked; a failed step stays undoable and is retried next time.
   if (revertedIds.length) await db.update(agentActions).set({ undoneAt: now }).where(inArray(agentActions.id, revertedIds));
-  const lines: string[] = [];
-  if (reverted.length) lines.push(`Undid: ${reverted.join("; ")}.`);
-  if (notes.length) lines.push(`Note: ${notes.join("; ")}.`);
-  if (failed.length) lines.push(`Couldn't undo: ${failed.join("; ")}. Text "undo" again to retry.`);
-  return lines.join(" ");
+  return { reverted, notes, failed };
 }
 
 /** Explain the most recent turn: the tools it used and what each returned. */
 export async function explainLastTurn(userId: string): Promise<string> {
   const db = getDb();
   const [[turn], [lastOut]] = await Promise.all([
-    db.select({ id: agentTurns.id, createdAt: agentTurns.createdAt }).from(agentTurns).where(eq(agentTurns.userId, userId)).orderBy(desc(agentTurns.createdAt)).limit(1),
+    db.select({ id: agentTurns.id, createdAt: agentTurns.createdAt }).from(agentTurns).where(and(eq(agentTurns.userId, userId), texted)).orderBy(desc(agentTurns.createdAt)).limit(1),
     db
       .select({ kind: channelMessages.kind })
       .from(channelMessages)

@@ -152,3 +152,11 @@ export async function setRamp(state: { level: number; showAll: boolean }): Promi
 /** True when the page scrolls sideways: something is wider than the screen. */
 export const scrollsSideways = (page: Page): Promise<boolean> =>
   page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+
+/** This week's row for a person, wherever the list put them: under "can wait" when the week is full. */
+export async function thisWeekRow(page: Page, name: string) {
+  await page.goto("/");
+  const canWait = page.getByTestId("can-wait");
+  if (await canWait.count()) await canWait.locator("summary").click();
+  return page.getByTestId("attention-row").filter({ hasText: name });
+}

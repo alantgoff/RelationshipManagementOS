@@ -9,7 +9,7 @@ import { listPeople, type PersonRow } from "@/server/queries/people";
 import { ownerFeatures } from "@/server/queries/progress";
 import type { ChatMessage } from "./llm";
 import { AGENT_SYSTEM_PROMPT } from "./prompt";
-import { isDealStep } from "./read-tools";
+import { isCompanyStep } from "./read-tools";
 import type { StoredMessage } from "./store";
 import { personLine, shortId } from "./tools";
 
@@ -198,7 +198,7 @@ export async function buildWorkingSet(input: WorkingSetInput): Promise<{ text: s
     const top = rows.slice(0, 5).map((p) => {
       const step = steps.get(p.id)?.[0];
       // Health alone misreads someone who is here for a deal: its step names the company and what is being asked.
-      const about = step && isDealStep(step) ? `next: ${step.title}` : step?.learnedNote;
+      const about = step && isCompanyStep(step) ? `next: ${step.title}` : step?.learnedNote;
       return `${p.fullName} [${shortId(p.id)}] (${p.health}${about ? `; ${about}` : ""})`;
     });
     // Counted in the context's own words: the web's label for the folded rows is a heading, and reads here as a

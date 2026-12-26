@@ -41,7 +41,12 @@ to)` (stale-safe: moves only while the state is still `from`),
 
 **An intro logged is an intro made.** Logging an intro between a candidate
 and anyone at the ask's company (either direction) moves that candidate to
-`introduced`.
+`introduced`. The assistant says so when it logs one, and its undo puts them
+back where they stood.
+
+**Merging two people** keeps who was put forward: when both were on the same
+ask, the state furthest along stands. **Export**: the JSON carries `asks`, each
+with its candidates.
 
 ## 2. Who might help (`src/domain/matching.ts`, pure)
 
@@ -91,16 +96,27 @@ A portfolio founder's ordinary reach-out is worded for the job: "Ask what
 ## 4. Pages
 
 - **Portfolio** (`/portfolio`): every portfolio company as a card: founders
-  with their health and last conversation, open asks with their candidates
-  and states, "+ Ask". Above the cards, two lines the owner can act on:
-  "Founders you haven't spoken to in 45 days" (names, linked), and **Help
-  given** for this quarter and last: intros made (candidates that reached
-  `introduced`), asks closed as done, and people who helped. The last is the
-  record an investor is asked for and never has.
+  with their health and last conversation (with no founder on file, the lead
+  contact), open asks with their candidates and states, "+ Ask". Above the
+  cards, two lines the owner can act on: "Founders you haven't spoken to in 45
+  days" (names, linked, longest first, those never spoken to leading; a note
+  is not a conversation), and **Help given** for this quarter and last. The
+  last is the record an investor is asked for and never has.
+- **Help given** counts on the owner's calendar: *intros made*, by the day an
+  intro was made, whatever came of it; *asks answered*, by the day they were
+  closed as done; *people helped*, those marked Helped, once each. Every
+  company counts, a startup not yet backed or one since archived included.
 - **Company page**: an Asks section on startups and portfolio companies. Each
-  ask shows its candidates with a one-tap move to the next state, and "People
-  who might help" with "Add" beside each. Closed asks collapse.
-- **Person page**: "Helping with": the asks they are a candidate for.
+  ask shows its candidates with a one-tap move to the next state ("Asked
+  them", "Intro made", "They helped"), "No fit", and one step back for a tap
+  by mistake; "People who might help" with "Add" beside each; and a picker for
+  anyone else the owner knows. Closed asks collapse. On one closed as done,
+  whose intro did it can still be marked.
+- **Person page**: "Helping with": the asks they are on, open ones first. A
+  step to ask someone is one tap ("Asked them"); a step to find someone opens
+  the company's asks. A stale tap moves nothing and says where they are.
+- **This week**: a row about an ask names the company: "at Okapi" for its
+  founder, "for Okapi" for someone who might help.
 - **Deals**: a deal row shows how many asks are open for the company.
 
 ## 5. The ramp
@@ -113,8 +129,9 @@ source, log an intro or take on an ask" (an ask counts toward `fundSignals`).
 
 ## 6. The assistant
 
-Read side only: a company's asks and candidates appear in the dossier of its
-people; ask steps flow through `whats_due`, the brief and the context with
+Read side only: a company's open asks, with who is on each or who might help,
+appear in the dossier of its people, and a person's dossier says what they are
+helping with; ask steps flow through `whats_due`, the brief and the context with
 the rest. Taking on an ask by text arrives with the sentence reader (pass 3).
 
 ## 7. Acceptance

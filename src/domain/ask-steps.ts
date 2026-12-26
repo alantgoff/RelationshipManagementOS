@@ -79,6 +79,7 @@ export function askSteps(c: ContactSnapshot, now: Date, timeZone: string, featur
           why: late ? `You took this on ${ago(age)} and haven't suggested anyone.` : `You took this on ${ago(age)}; nobody suggested yet.`,
           urgency: late ? "now" : "soon",
           score: late ? 67 : 57,
+          findSomeone: true,
         },
       });
     }

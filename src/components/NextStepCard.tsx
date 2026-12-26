@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { DealStage, LpStage } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
+import { MoveCandidateButton } from "./AskControls";
 import { AdvanceDealButton, DealMoves } from "./DealControls";
 import { LogInteractionDialog } from "./LogInteractionDialog";
 import { AdvanceLpButton, FollowUpDoneButton, PassToldButton, ReminderControls, UseCadenceButton } from "./QuickControls";
@@ -79,7 +80,7 @@ export function NextStepCard({ personId, personName, steps, features, people, cu
                   <span className="text-muted">Also: </span>
                   {s.title} <span className="text-xs text-muted">· {s.why}</span>
                 </span>
-                {cadenceOffer(s, personId, currentCadence) ?? dealMoveOffer(s, features, deal)}
+                {cadenceOffer(s, personId, currentCadence) ?? dealMoveOffer(s, features, deal) ?? askMoveOffer(s, features, personName)}
               </li>
             ))}
           </ul>
@@ -110,6 +111,12 @@ function cadenceOffer(step: NextStep, personId: string, currentCadence: number |
 export function dealMoveOffer(step: NextStep, features: Pick<FeatureFlags, "dealFlow">, deal: LoadedDeal | null | undefined) {
   if (!features.dealFlow || !step.dealStageTo || !step.company || !deal || deal.companyId !== step.companyId) return null;
   return <AdvanceDealButton companyId={deal.companyId} company={step.company} from={deal.stage} to={step.dealStageTo} named />;
+}
+
+/** "Asked them" for a step about someone put forward for an ask (spec 0008); null when the step offers no move. */
+export function askMoveOffer(step: NextStep, features: Pick<FeatureFlags, "portfolio">, name: string) {
+  if (!features.portfolio || !step.candidate) return null;
+  return <MoveCandidateButton candidateId={step.candidate.id} name={name} from={step.candidate.from} to={step.candidate.to} />;
 }
 
 function StepAction({ step, personId, personName, features, people, currentStage, currentCadence, deal }: { step: NextStep } & Omit<Props, "steps">) {
@@ -149,6 +156,21 @@ function StepAction({ step, personId, personName, features, people, currentStage
             <PassToldButton companyId={step.companyId} />
           )}
           {log}
+        </span>
+      );
+    }
+    case "ask": {
+      // Finding someone happens on the company's page. The rest is a word with this person: one tap once they are asked, or log it.
+      const asks = step.companyId && (
+        <Link href={`/companies/${step.companyId}#asks`} className="btn" data-testid={`open-ask-${step.askId}`}>{step.findSomeone ? "See who might help" : "Open the ask"}</Link>
+      );
+      if (step.findSomeone) return asks;
+      return (
+        <span className="flex flex-wrap gap-2">
+          {askMoveOffer(step, features, personName) ?? (
+            <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Done? Log it" className="btn" testId={logTestId} />
+          )}
+          {asks}
         </span>
       );
     }

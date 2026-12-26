@@ -2,11 +2,12 @@ import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
 import type { FeatureFlags } from "@/domain/progression";
 
-/** Navigation grows with the guided ramp: Deals, Companies, Import and Settings appear once unlocked (specs 0003, 0007). */
+/** Navigation grows with the guided ramp: Deals, Portfolio, Companies, Import and Settings appear once unlocked (specs 0003, 0007, 0008). */
 export function Nav({ clerkEnabled, features, settingsAlways = false }: { clerkEnabled: boolean; features: FeatureFlags | null; settingsAlways?: boolean }) {
   const links = [
     { href: "/", label: "This week" },
     ...(features?.dealFlow ? [{ href: "/deals", label: "Deals" }] : []),
+    ...(features?.portfolio ? [{ href: "/portfolio", label: "Portfolio" }] : []),
     { href: "/people", label: "People" },
     ...(features?.dealFlow ? [{ href: "/companies", label: "Companies" }] : []),
     ...(features?.import ? [{ href: "/import", label: "Import" }] : []),

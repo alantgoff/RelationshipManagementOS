@@ -1,9 +1,11 @@
 import { and, desc, eq, ilike, isNull, or, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { memoryFacts, people } from "@/db/schema";
-import { COMPANY_KIND_LABELS, DEAL_STAGE_LABELS } from "@/domain/enums";
+import { CANDIDATE_STATE_LABELS, COMPANY_KIND_LABELS, DEAL_STAGE_LABELS } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
+import { ago } from "@/domain/phrases";
 import { localDate } from "@/lib/time";
+import { companyAsks, helpingWith } from "@/server/queries/asks";
 import { getDashboard } from "@/server/queries/dashboard";
 import { dealsFor } from "@/server/queries/deal-snapshots";
 import { listPeople, type PersonRow } from "@/server/queries/people";
@@ -20,8 +22,11 @@ const MAX_LATER_NAMES = 3;
 /** Someone who sends many deals has the latest to move listed; the rest are counted. */
 const MAX_DEALS_SENT = 6;
 
-/** A step that comes from a deal (spec 0007): what it asks of its lead contact, or the word owed to whoever sent it. */
-export const isDealStep = (s: NextStep | undefined): boolean => s?.kind === "deal" || s?.kind === "source_loop";
+/** An ask lists who is on it this far; the rest are counted. */
+const MAX_ON_ASK = 5;
+
+/** A step that comes from a company: what its deal asks (spec 0007), the word owed to whoever sent it, or what it needs (spec 0008). */
+export const isCompanyStep = (s: NextStep | undefined): boolean => s?.kind === "deal" || s?.kind === "source_loop" || s?.kind === "ask";
 
 /** Words of a search text: letters and digits, so "priya@acme.com" yields priya, acme, com. */
 const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -68,6 +73,25 @@ export async function findPeople(a: Args<"find_people">, ctx: ToolContext): Prom
 /** A step as the person's page words it. A suggested schedule adds the days its one-tap button sets ("every 6 weeks" is 45). */
 const stepText = (s: NextStep) => `${s.title} (${s.why})${s.suggestedCadence ? ` · cadence_days ${s.suggestedCadence.days}` : ""}`;
 
+/** What their company needs and who is on it, and what they are helping others with (spec 0008 section 6). */
+async function askLines(personId: string, companyId: string | null, now: Date): Promise<string[]> {
+  const [asks, helping] = await Promise.all([companyId ? companyAsks(companyId, now) : null, helpingWith(personId, now)]);
+  const lines: string[] = [];
+  if (asks?.open.length) {
+    lines.push("What their company needs:");
+    for (const a of asks.open) {
+      const on = a.candidates.slice(0, MAX_ON_ASK).map((c) => `${c.name} (${CANDIDATE_STATE_LABELS[c.state].toLowerCase()})`);
+      if (a.candidates.length > on.length) on.push(`and ${a.candidates.length - on.length} more`);
+      const might = a.helpers.slice(0, 3).map((h) => `${h.name} (${h.reason})`);
+      const who = on.length ? `on it: ${on.join(", ")}` : might.length ? `nobody on it yet; might help: ${might.join(", ")}` : "nobody on it yet";
+      lines.push(`- ${a.title}, taken on ${ago(a.daysOpen)}; ${who}`);
+    }
+  }
+  const live = helping.filter((h) => h.status === "open");
+  if (live.length) lines.push(`Helping with: ${live.map((h) => `${h.title} for ${h.company} (${CANDIDATE_STATE_LABELS[h.state].toLowerCase()})`).join(", ")}`);
+  return lines;
+}
+
 export async function personDossier(id: string, ctx: ToolContext): Promise<string> {
   const p = await getPerson(id, ctx.now);
   if (!p) throw new ToolUserError("Person not found.");
@@ -98,6 +122,7 @@ export async function personDossier(id: string, ctx: ToolContext): Promise<strin
     if (sent.length > named.length) named.push(`and ${sent.length - named.length} more`);
     lines.push(`Deals they sent you, latest move first: ${named.join(", ")}`);
   }
+  lines.push(...(await askLines(p.id, p.companyRef?.id ?? null, ctx.now)));
   if (p.email || p.phone) lines.push([p.email, p.phone].filter(Boolean).join(" · "));
   if (p.tags.length) lines.push(`Tags: ${p.tags.join(", ")}`);
   if (p.howWeMet) lines.push(`How we met: ${p.howWeMet}`);

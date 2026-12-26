@@ -121,6 +121,8 @@ export interface NextStep {
   dealOffer?: "told" | "open";
   /** ask: the ask the step is about (its company is `companyId`). */
   askId?: string;
+  /** ask: nobody is suggested yet, so the step is done on the company's page, among the people who might help. */
+  findSomeone?: true;
   /** ask: the one-tap move the step offers ("Asked"), from the state the page showed. */
   candidate?: { id: string; from: CandidateState; to: CandidateState };
 }

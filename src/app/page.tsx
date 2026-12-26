@@ -2,7 +2,7 @@ import Link from "next/link";
 import { DealMoves } from "@/components/DealControls";
 import { HealthBadge } from "@/components/HealthBadge";
 import { LogInteractionDialog } from "@/components/LogInteractionDialog";
-import { dealMoveOffer, type LoadedDeal } from "@/components/NextStepCard";
+import { askMoveOffer, dealMoveOffer, type LoadedDeal } from "@/components/NextStepCard";
 import { ProgressCard } from "@/components/ProgressCard";
 import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
@@ -170,7 +170,7 @@ function AttentionRow({ person: p, step, features: f, timeZone, deal }: Attentio
       <div className="min-w-0 flex-1 basis-44">
         <div className="flex flex-wrap items-center gap-2">
           <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
-          <StepCompany step={step} />
+          <StepCompany step={step} worksAt={p.companyId} />
           <HealthBadge health={p.health} />
           <span className="text-xs text-muted">
             {daysAgo(p.lastInteractionAt, timeZone)}{p.cadenceDays ? ` · every ${p.cadenceDays}d` : ""}
@@ -185,7 +185,7 @@ function AttentionRow({ person: p, step, features: f, timeZone, deal }: Attentio
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        {step && dealMoveOffer(step, f, deal)}
+        {step && (dealMoveOffer(step, f, deal) ?? askMoveOffer(step, f, p.fullName))}
         <LogInteractionDialog personId={p.id} personName={p.fullName} features={f} label="Log" className="btn btn-primary" />
       </div>
     </li>
@@ -194,14 +194,15 @@ function AttentionRow({ person: p, step, features: f, timeZone, deal }: Attentio
 
 /**
  * The company a row's step is about (spec 0007), beside the person: where a
- * founder works, or the deal someone sent. Nothing for a step about no company.
+ * founder works, the deal someone sent, or the company they might help. Nothing
+ * for a step about no company.
  */
-function StepCompany({ step }: { step: NextStep | undefined }) {
+function StepCompany({ step, worksAt }: { step: NextStep | undefined; worksAt: string | null }) {
   if (!step?.companyId || !step.company) return null;
   return (
     <span className="text-sm text-muted" data-testid="row-company">
-      {step.kind === "source_loop" ? "sent you " : "at "}
-      <Link href={`/companies/${step.companyId}`} className="text-foreground hover:underline">{step.company}</Link>
+      {step.kind === "source_loop" ? "sent you " : step.companyId === worksAt ? "at " : "for "}
+      <Link href={`/companies/${step.companyId}${step.kind === "ask" ? "#asks" : ""}`} className="text-foreground hover:underline">{step.company}</Link>
     </span>
   );
 }

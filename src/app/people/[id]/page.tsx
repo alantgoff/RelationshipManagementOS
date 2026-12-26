@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { CaptureBox } from "@/components/CaptureBox";
 import { HealthBadge } from "@/components/HealthBadge";
 import { LogInteractionDialog } from "@/components/LogInteractionDialog";
 import { NextStepCard } from "@/components/NextStepCard";
 import { ArchiveButton, DealQualitySelect, FollowUpCheckbox, LpStageSelect, ReminderControls, ReminderForm } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { DEAL_STAGE_LABELS, INTERACTION_TYPE_LABELS, LP_STAGE_LABELS } from "@/domain/enums";
+import { captureHint } from "@/domain/language/hints";
 import { candidateStanding, ownerDay } from "@/components/deal-display";
 import { daysAgo, relativeDue } from "@/lib/format";
 import { helpingWith } from "@/server/queries/asks";
@@ -79,6 +81,8 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
         )}
         {p.notes && <p className="whitespace-pre-wrap text-sm border-t border-border pt-3">{p.notes}</p>}
       </header>
+
+      {!p.archivedAt && <CaptureBox label={`What happened with ${p.fullName}?`} hint={captureHint(f, true)} subjectId={p.id} />}
 
       <NextStepCard
         personId={p.id}

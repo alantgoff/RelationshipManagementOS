@@ -1,4 +1,4 @@
-import type { InteractionType } from "@/domain/enums";
+import type { CompanyKind, DealStage, InteractionType, Role, Round } from "@/domain/enums";
 
 /**
  * The contract between the reader, the surfaces that show its reading and the
@@ -6,10 +6,11 @@ import type { InteractionType } from "@/domain/enums";
  *
  * The modules beside this file export:
  *   capture.ts    parseCapture(text, input): CapturePlan
- *                 resolvePlan(plan, choices): ConfirmedPlan | { missing: string[] }
- *                 describePlan(plan, today): PreviewLine[]
+ *   resolve.ts    resolvePlan(plan, choices): ConfirmedPlan | { missing: string[] }
+ *   describe.ts   describePlan(plan, today): PreviewLine[]
  *   when.ts       whenHappened(clause, today): WhenHit | null
- *   names.ts      findPeople(text, people, subjectId?): PersonRef[]
+ *   names.ts      findPeople(text, input): PersonRef[]
+ *   companies.ts  findCompanies(text, companies, choices?): CompanyRef[]
  *   questions.ts  readQuestion(text, people): Question | null
  */
 
@@ -19,7 +20,23 @@ export interface KnownPerson {
   fullName: string;
   preferredName: string | null;
   company: string | null;
+  companyId: string | null;
   lastInteractionAt: Date | null;
+}
+
+/** One of the owner's companies, with its deal (spec 0007), as the reader needs them. */
+export interface KnownCompany {
+  id: string;
+  name: string;
+  kind: CompanyKind;
+  round: Round | null;
+  sector: string | null;
+  raisingUsd: number | null;
+  dealStage: DealStage | null;
+  revisitOn: string | null;
+  /** Who sent the deal. */
+  source: { id: string; name: string } | null;
+  archived: boolean;
 }
 
 /** An open promise or reminder the owner could be ticking off. */
@@ -54,7 +71,38 @@ export interface PersonRef {
   /** ambiguous: who it could be, most recent contact first. maybe: the near match. Labels are "Full name" or "Full name (Company)". */
   candidates: { id: string; label: string }[];
   /** new, maybe: who would be added. */
-  newPerson?: { fullName: string; company?: string };
+  newPerson?: NewPerson;
+}
+
+export interface NewPerson {
+  fullName: string;
+  company?: string;
+  /** As written: "CEO". */
+  title?: string;
+  /** Only roles the words name: "founder", "investor at", or CEO and CTO beside a deal. */
+  roles?: Role[];
+}
+
+export interface CompanyRef {
+  /** "c1", "c2", … in order of first mention. */
+  key: string;
+  mention: string;
+  span: Span;
+  /** maybe: one edit away from a company the owner has. */
+  status: "known" | "maybe" | "new";
+  companyId?: string;
+  /** The company's own spelling, or the name as written for a new one. */
+  label: string;
+  /** maybe: the near match. */
+  candidate?: { id: string; label: string };
+}
+
+/** What the words say a company is. Only what they name is set. */
+export interface CompanyFacts {
+  kind?: CompanyKind;
+  round?: Round;
+  sector?: string;
+  raisingUsd?: number;
 }
 
 export interface PlanFollowUp {
@@ -93,23 +141,54 @@ export type PlanItem =
       datePhrase?: string;
       /** No day was named; a week from today was used. */
       assumedDate?: boolean;
+      /** promise: made to one of several people talked to, so it joins that conversation, date or none, once the owner says whose it is. */
+      joins?: boolean;
       /** Written like a conversation, on a day that has not come. */
       planNotPast?: boolean;
       span: Span;
     }
   | { kind: "complete"; who: string; target: OpenItem; span: Span }
-  | { kind: "fact"; who: string; fact: string; span: Span };
+  | { kind: "fact"; who: string; fact: string; span: Span }
+  /** `was`: what each replaced field held. A company that is new is written even with nothing else said of it. */
+  | { kind: "company"; company: string; set: CompanyFacts; was: CompanyFacts; span: Span }
+  /** Someone already in the app, with no company on file, works at this one. */
+  | { kind: "employer"; who: string; company: string; span: Span }
+  | {
+      kind: "deal";
+      company: string;
+      /** Where the deal goes; the same as `from` when only who sent it is new. */
+      stage: DealStage;
+      /** The stage on file when this was read; null starts a deal. */
+      from: DealStage | null;
+      /** tracking: YYYY-MM-DD. */
+      revisitOn?: string;
+      /** No day was named; 90 days was used. */
+      assumedDate?: boolean;
+      passReason?: string;
+      /** Who sent it, by ref key. */
+      source?: string;
+      /** The sender is recorded by the intro in this plan, as logging one does. */
+      byIntro?: boolean;
+      span: Span;
+    };
+
+/** A clause nothing was read from, as written, and why when there is something to say. */
+export interface Leftover {
+  text: string;
+  why?: string;
+}
 
 export interface PlanWarning {
-  code: "assumed_type" | "assumed_date" | "plan_not_past" | "typo";
+  /** left_alone: the words differ from what is on file, and the file stands. */
+  code: "assumed_type" | "assumed_date" | "plan_not_past" | "typo" | "left_alone";
   text: string;
 }
 
 export interface CapturePlan {
   people: PersonRef[];
+  companies: CompanyRef[];
   items: PlanItem[];
-  /** Clauses nothing was read from, as written. */
-  leftover: string[];
+  leftover: Leftover[];
   warnings: PlanWarning[];
   /** Safe to save without asking: something was read, everyone is known (or new with a full name), nothing assumed, nothing left over. */
   confident: boolean;
@@ -119,27 +198,38 @@ export interface CaptureInput {
   /** YYYY-MM-DD in the owner's zone. */
   today: string;
   people: KnownPerson[];
+  companies?: KnownCompany[];
   open: OpenItem[];
   /** The person whose page the box is on; sentences there need no name. */
   subjectId?: string;
+  /** The owner's answer for a company that was a near match, by its name as written: that company's id, or "new". */
+  companyChoices?: Record<string, string>;
 }
 
-/** The owner's answer for a ref that needed one: one of their people, or someone new by this name. */
-export type PlanChoice = { personId: string } | { create: { fullName: string; company?: string } };
+/** The owner's answer for a ref that needed one: one of their people, someone else in the sentence, or someone new by this name. */
+export type PlanChoice = { personId: string } | { ref: string } | { create: { fullName: string } };
 export type PlanChoices = Record<string, PlanChoice>;
 
 export interface ConfirmedPerson {
   key: string;
   /** Exactly one of these is set. */
   personId?: string;
-  create?: { fullName: string; company?: string };
+  create?: NewPerson;
   /** The name to show. */
+  label: string;
+}
+
+export interface ConfirmedCompany {
+  key: string;
+  /** Unset for a company to add by the name in `label`. */
+  companyId?: string;
   label: string;
 }
 
 /** A plan with every person settled: what gets saved, exactly. */
 export interface ConfirmedPlan {
   people: ConfirmedPerson[];
+  companies: ConfirmedCompany[];
   items: PlanItem[];
 }
 
@@ -149,7 +239,7 @@ export interface PreviewLine {
   /** The owner's words it was read from. */
   from?: string;
   /** A question the owner must answer before saving. */
-  ask?: { key: string; kind: "which" | "did_you_mean" | "new_name"; options: { id: string; label: string }[] };
+  ask?: { key: string; kind: "which" | "did_you_mean" | "new_name" | "company"; options: { id: string; label: string }[]; /** The name to offer for someone new. */ name?: string };
   /** unread: a clause nothing was read from. */
   tone?: "plain" | "unread";
 }

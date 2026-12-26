@@ -139,6 +139,8 @@ returns the lines every surface shows, in this wording:
 | maybe | "Did you mean {Full name}?" with that person and "Someone new" |
 | leftover | "Didn't read: '{clause}'" |
 | assumed | "(no date given: I'll use {date})", "(I read this as a meeting)" appended to the line |
+| two or more talked to, and a pronoun | "Who do you mean by '{them}'?" with both; the promise joins the conversation with the one picked |
+| more about a conversation | its line gains ". Notes: {words}" |
 | plan, not past | "That hasn't happened yet, so it's a reminder" appended |
 
 **Questions** (`questions.ts`, `readQuestion(text, people)`). A sentence that
@@ -153,17 +155,18 @@ known person). Anything else is `unknown`.
 
 A confirmed plan is saved through the assistant's own tools, so validation,
 owner scoping, the audit trail and undo are the ones that already exist.
-`compilePlan(confirmed, { customCadence })` returns tool calls in this order:
+`compilePlan(confirmed, today)` returns tool calls in this order:
 `create_person` per new person (then `update_person { cadence_days: 30 }` for
-one with no role, as the level-1 form does); `log_interaction` per interaction
+one with no role, as the level-1 form does); `update_person { company }` for
+someone on file with no company; `log_interaction` per interaction
 (with its follow-ups, and `introduced_person_id` only for type `intro`);
 `add_follow_up` for a promise with no interaction; `set_reminder` for
 reminders and waiting-on; `complete_follow_up` for tick-offs; `remember` for
 facts. A new person is referred to as `$p2` until their `create_person`
-returns an id. `executePlan(calls, { userId, source, turnId?, now, tz })` runs
+returns an id. `executePlan(confirmed, { userId, source, turnId?, now, tz })` runs
 them through `executeToolCall`; a `web` source first inserts an `agent_turns`
 row (provider `web`, model `capture`). It stops at the first call that fails
-and returns `{ turnId, done, failed }`. What the owner confirmed is what is
+and returns `{ turnId, done, total, failed }`. What the owner confirmed is what is
 saved: the text is never read again at save time.
 
 `undoTurn(userId, turnId)` is extracted from `undoLastTurn`. The texted `undo`
@@ -177,13 +180,13 @@ exactly its own turn. `ToolContext.sourceMessageId` becomes nullable and gains
 person's page ("What happened with {name}?", no name needed). One text field;
 Enter reads it. Server actions in `src/server/actions/capture.ts`:
 
-- `previewCapture(text, subjectId?)`: owner-scoped; loads `captureIndex()`
+- `previewCapture(text, subjectId?, answers?)`: owner-scoped; loads `captureIndex()`
   (`src/server/queries/capture.ts`); a question returns `{ kind: "answer",
   lines }` (the same text the assistant would give, ids removed); otherwise
   `{ kind: "plan", plan, lines }`.
 - `commitCapture(confirmed)`: validates shape and sizes (ids are uuids, dates
   real, at most 20 items, summary 300, description 500, reason 300, fact 500),
-  compiles and executes. Returns `{ turnId, saved, failed }`.
+  compiles and executes. Returns `{ turnId, saved, total, failed }`.
 - `undoCapture(turnId)`.
 
 The preview lists the lines, each beside the words it came from, with Save and
@@ -203,8 +206,8 @@ agent-saved data already does.
 
 ## 4. The assistant without a model (`src/agent/plain.ts`)
 
-In `runTurn`, when the model produced no reply, no tool ran and the turn did
-not time out, `answerWithoutModel(text, toolCtx)` runs before the apology.
+In `runTurn`, when the model could not be reached, no tool ran and the turn did
+not time out (a model that answered with nothing usable keeps today's reply), `answerWithoutModel(text, toolCtx)` runs before the apology.
 It returns null (keeping today's reply) for a message with an attachment or
 over 1,500 characters. A question: *this week* runs `whats_due`, *about a
 person* runs `get_person`, and the reply is that text with bracketed ids
@@ -306,7 +309,7 @@ being done:
 | `partner_meeting` | "taking {Co} to partner meeting \| the partners \| IC" |
 | `term_sheet` | "sent {Co} a term sheet", "term sheet out to {Co}" |
 | `won` | "we \| I invested in {Co}", "{Co} signed our term sheet" |
-| `passed` | "passed on {Co}", "passing on {Co}", "we're passing on"; the reason follows "because", "since", ":" or a dash |
+| `passed` | "passed on {Co}", "passing on {Co}", "we're passing on"; the reason follows "because", "since", ":", a comma or a dash |
 | `lost` | "lost {Co} to {X}", "{Co} went with {X}"; the reason is those words |
 | `tracking` | "too early for {Co}", "tracking {Co}", "parking {Co}", or a check-back as below |
 
@@ -315,6 +318,10 @@ Nothing is read when the phrase is negated, a question, conditional or unsure
 a promise), about someone else ("Sequoia passed on"), or "pass {Co} on to". An
 existing deal at New is not moved by a logged meeting: the next step offers that
 (0007 section 2). A stage the deal already has is not saved again.
+Several companies in one phrase ("passed on {Co} and {Co}") move together, and
+"move {Co} to {stage}" reads like "moving". A phrase that names no company ("too
+early") means the one being talked about, never the introducer's own, and never
+one already invested in.
 
 **Check back.** "Check back", "circle back" or "look again" with a day 30 or more
 days out puts a deal at Tracking with that `revisit_on`, when the deal is new in
@@ -341,6 +348,9 @@ alone.
 
 | Item | Line |
 |------|------|
+| someone at a company | "Who at {Co}?" with everyone there |
+| near match | "Did you mean {Co}?" with that company and "No, {name} is new"; the answer reads the sentence again |
+| left alone | "{P} is at {Co} on file; I left that alone." |
 | new company | "New company: {Co}. {Kind}[, {round}][, {sector}][, raising {amount}]" |
 | changed company | "{Co}: {Series A} (was {Seed})" |
 | deal, started | "{Co}: in your deal flow at {Stage}" |

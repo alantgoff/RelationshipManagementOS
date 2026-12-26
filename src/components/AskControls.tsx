@@ -201,7 +201,7 @@ export function AddSomeoneElse({ askId, title, people }: { askId: string; title:
         if (picked) run(() => act(addCandidate, askId, picked));
       }}
     >
-      <select className="input w-auto max-w-full" aria-label={`Someone else for ${title}`} value={picked} onChange={(e) => setPersonId(e.target.value)}>
+      <select className="input sm:w-auto sm:max-w-full" aria-label={`Someone else for ${title}`} value={picked} onChange={(e) => setPersonId(e.target.value)}>
         <option value="">Someone else you know</option>
         {people.map((p) => <option key={p.id} value={p.id}>{p.fullName}</option>)}
       </select>

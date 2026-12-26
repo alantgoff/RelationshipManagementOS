@@ -97,7 +97,11 @@ test.describe("what a portfolio company needs", () => {
   test("an ask is edited in place, and one no longer needed is dropped", async ({ page }) => {
     const { companyId } = await okapi();
     await seedAsk(companyId, "VP Sales", 4);
+    // A long name among the people to pick from must not make the page wider than a phone.
+    await seedPerson({ name: uniq("Maximiliana Featherstonehaugh-Cholmondeley of Wolverhampton") });
     await page.goto(`/companies/${companyId}`);
+    await expect(asks(page)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
     const ask = asks(page).getByTestId("open-ask");
     await expect(ask).toContainText("A hire · taken on 4 days ago");
     await ask.getByRole("button", { name: "Edit" }).click();

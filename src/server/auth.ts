@@ -38,7 +38,8 @@ export function currentAgentRun(): AgentRunContext | undefined {
  * 2. The Clerk session.
  * 3. Without Clerk keys in non-production, DEV_USER_ID so local development
  *    and tests run without an account. Production builds require Clerk
- *    unless ALLOW_DEV_AUTH=1 is set explicitly (used by the e2e suite).
+ *    unless ALLOW_DEV_AUTH=1 is set explicitly (the e2e suite, and the app
+ *    installed on the owner's Mac by scripts/mac-app.sh, on 127.0.0.1 only).
  */
 export async function requireUserId(): Promise<string> {
   const run = agentContext.getStore();

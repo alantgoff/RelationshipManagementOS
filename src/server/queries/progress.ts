@@ -1,6 +1,6 @@
 import { and, count, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { channelBindings, companies, followUps, interactions, people, personTags, reminders, userSettings } from "@/db/schema";
+import { asks, channelBindings, companies, followUps, interactions, people, personTags, reminders, userSettings } from "@/db/schema";
 import { clampLevel, featuresAt, levelInfo, MAX_LEVEL, nextLevel, type FeatureFlags, type Level, type NextLevel, type ProgressStats } from "@/domain/progression";
 import type { ProgressCardProps } from "@/components/ProgressCard";
 import { requireUserId } from "@/server/auth";
@@ -31,7 +31,7 @@ export async function progressStats(userId: string): Promise<ProgressStats> {
   const n = (rows: { n: number }[]) => Number(rows[0]?.n ?? 0);
   const [tzRow] = await db.select({ tz: userSettings.timezone }).from(userSettings).where(eq(userSettings.userId, userId));
   const tz = tzRow?.tz || "UTC";
-  const [all, withCadence, contacted, withRoles, withDetails, logged, days, fu, fuDone, rem, remDone, fund, deals] = await Promise.all([
+  const [all, withCadence, contacted, withRoles, withDetails, logged, days, fu, fuDone, rem, remDone, fund, deals, taken] = await Promise.all([
     db.select({ n: count() }).from(people).where(live),
     db.select({ n: count() }).from(people).where(and(live, isNotNull(people.cadenceDays))),
     db.select({ n: count() }).from(people).where(and(live, sql`exists (select 1 from ${interactions} i where i.person_id = ${people.id})`)),
@@ -81,6 +81,8 @@ export async function progressStats(userId: string): Promise<ProgressStats> {
       .select({ n: count() })
       .from(companies)
       .where(and(eq(companies.userId, userId), isNull(companies.archivedAt), isNotNull(companies.dealStage))),
+    // Something a company asked for, taken on (spec 0008): a fund signal like an LP stage or an intro.
+    db.select({ n: count() }).from(asks).where(eq(asks.userId, userId)),
   ]);
   return {
     people: n(all),
@@ -92,7 +94,7 @@ export async function progressStats(userId: string): Promise<ProgressStats> {
     activeDays: n(days),
     promises: n(fu) + n(rem),
     promisesKept: n(fuDone) + n(remDone),
-    fundSignals: n(fund),
+    fundSignals: n(fund) + n(taken),
     deals: n(deals),
   };
 }

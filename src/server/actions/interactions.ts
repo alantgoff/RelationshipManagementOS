@@ -1,8 +1,8 @@
 "use server";
 
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { companies, followUps, interactions, people } from "@/db/schema";
+import { askCandidates, asks, companies, followUps, interactions, people } from "@/db/schema";
 import { requireUserId } from "@/server/auth";
 import { revalidateApp } from "@/server/revalidate";
 import { followUpInput, interactionInput, uuid, type InteractionInput } from "@/server/validation";
@@ -24,7 +24,14 @@ export interface SourcedByIntro {
   startedDeal: boolean;
 }
 
-export async function logInteraction(raw: InteractionInput): Promise<{ id: string; sourced?: SourcedByIntro }> {
+/** A candidate an intro moved to introduced (spec 0008 section 1), and the state they were at. */
+export interface IntroducedByIntro {
+  candidateId: string;
+  companyId: string;
+  from: "idea" | "asked";
+}
+
+export async function logInteraction(raw: InteractionInput): Promise<{ id: string; sourced?: SourcedByIntro; introduced?: IntroducedByIntro[] }> {
   const userId = await requireUserId();
   const input = interactionInput.parse(raw);
   await assertOwnsPerson(userId, input.personId);
@@ -35,7 +42,7 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
   const db = getDb();
   const { followUps: fus, ...fields } = input;
   const introducedPersonId = fields.type === "intro" ? fields.introducedPersonId ?? null : null;
-  const { id, sourced } = await db.transaction(async (tx) => {
+  const { id, sourced, introduced } = await db.transaction(async (tx) => {
     const [row] = await tx
       .insert(interactions)
       .values({ ...fields, userId, occurredAt: fields.occurredAt ?? new Date(), introducedPersonId })
@@ -45,10 +52,37 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
         fus.map((f) => ({ userId, interactionId: row.id, description: f.description, dueAt: f.dueAt ?? null })),
       );
     }
+    const occurredAt = fields.occurredAt ?? new Date();
+    // An intro logged is an intro made (spec 0008 section 1): between someone put forward for an open ask and
+    // anyone at the asking company, in either direction, it moves them to introduced, dated when it happened.
+    const made = introducedPersonId
+      ? await tx
+          .select({ candidateId: askCandidates.id, companyId: asks.companyId, from: askCandidates.state })
+          .from(askCandidates)
+          .innerJoin(asks, and(eq(asks.id, askCandidates.askId), eq(asks.userId, userId), eq(asks.status, "open")))
+          .where(
+            and(
+              eq(askCandidates.userId, userId),
+              inArray(askCandidates.state, ["idea", "asked"]),
+              sql`(
+                (${askCandidates.personId} = ${input.personId} and ${asks.companyId} = (select ${people.companyId} from ${people} where ${people.id} = ${introducedPersonId} and ${people.userId} = ${userId}))
+                or (${askCandidates.personId} = ${introducedPersonId} and ${asks.companyId} = (select ${people.companyId} from ${people} where ${people.id} = ${input.personId} and ${people.userId} = ${userId}))
+              )`,
+            ),
+          )
+          .for("update", { of: askCandidates })
+      : [];
+    if (made.length) {
+      const at = sql`least(${occurredAt.toISOString()}::timestamptz, now())`;
+      await tx
+        .update(askCandidates)
+        .set({ state: "introduced", stateSince: at, introducedAt: sql`coalesce(${askCandidates.introducedAt}, ${at})`, updatedAt: new Date() })
+        .where(and(eq(askCandidates.userId, userId), inArray(askCandidates.id, made.map((m) => m.candidateId))));
+    }
+    const introduced = made as IntroducedByIntro[];
     // An intro to someone at a startup nobody is credited with: the introducer sent it, and it
     // enters the deal flow at New if it was not there (spec 0007 section 2). The row is locked
     // first, so a source or a deal that is already there is never replaced.
-    const occurredAt = fields.occurredAt ?? new Date();
     const [target] = introducedPersonId
       ? await tx
           .select({ id: companies.id, name: companies.name, dealStage: companies.dealStage })
@@ -65,7 +99,7 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
           )
           .for("update")
       : [];
-    if (!target) return { id: row.id, sourced: undefined };
+    if (!target) return { id: row.id, sourced: undefined, introduced };
     const startedDeal = target.dealStage == null;
     await tx
       .update(companies)
@@ -73,13 +107,15 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
       .set({ sourcePersonId: input.personId, ...(startedDeal ? { dealStage: "new" as const, dealStageSince: occurredAt } : {}), updatedAt: new Date() })
       .where(eq(companies.id, target.id));
     const sourced: SourcedByIntro = { companyId: target.id, companyName: target.name, startedDeal };
-    return { id: row.id, sourced };
+    return { id: row.id, sourced, introduced };
   });
   revalidateApp([
     `/people/${input.personId}`,
+    ...(introducedPersonId ? [`/people/${introducedPersonId}`] : []),
     ...(sourced ? ["/deals", "/companies", `/companies/${sourced.companyId}`] : []),
+    ...(introduced.length ? ["/portfolio", ...new Set(introduced.map((i) => `/companies/${i.companyId}`))] : []),
   ]);
-  return sourced ? { id, sourced } : { id };
+  return { id, ...(sourced ? { sourced } : {}), ...(introduced.length ? { introduced } : {}) };
 }
 
 const interactionPatch = interactionInput.omit({ personId: true, followUps: true }).partial();

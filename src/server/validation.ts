@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { COMPANY_KINDS, DEAL_SOURCE_QUALITIES, DEAL_STAGES, INTERACTION_TYPES, LP_STAGES, ROLES, ROUNDS } from "@/domain/enums";
+import { ASK_KINDS, CANDIDATE_STATES, COMPANY_KINDS, DEAL_SOURCE_QUALITIES, DEAL_STAGES, INTERACTION_TYPES, LP_STAGES, ROLES, ROUNDS } from "@/domain/enums";
 import { isValidTimeZone } from "@/lib/time";
 
 const optionalText = z
@@ -67,6 +67,19 @@ export const dealStageOptions = z.object({
   revisitOn: z.iso.date("The check back date must be a real day, written YYYY-MM-DD").nullable().optional(),
   passReason: optionalText,
 });
+
+/** What a company needs (spec 0008): the title is the ask in a few words ("VP Sales"). */
+export const askFields = z.object({
+  kind: z.enum(ASK_KINDS),
+  title: z.string().trim().min(1, "Say what they need, in a few words").max(200),
+  detail: optionalText,
+});
+export const askInput = askFields.extend({ companyId: z.uuid() });
+export type AskInput = z.input<typeof askInput>;
+export type AskFields = z.input<typeof askFields>;
+
+export const candidateStateInput = z.enum(CANDIDATE_STATES);
+export const candidateNote = z.string().trim().max(500).transform((s) => (s === "" ? null : s)).nullable().optional();
 
 export const followUpInput = z.object({
   description: z.string().trim().min(1).max(500),

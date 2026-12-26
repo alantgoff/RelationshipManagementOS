@@ -7,6 +7,7 @@ import { calendarDaysBetween, INTRO_GRACE_DAYS, INTRO_LOOKBACK_DAYS, isSlipping,
 import type { FeatureFlags } from "@/domain/progression";
 import { safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
+import { asksFor } from "./ask-snapshots";
 import type { Dashboard } from "./dashboard";
 import { dealsFor } from "./deal-snapshots";
 import { learnedFor, ownerCapacity } from "./history";
@@ -39,7 +40,8 @@ export function shortName(p: { fullName: string; preferredName: string | null })
  * Snapshots for the decision model (spec 0004), loaded in a few batched,
  * owner-scoped queries: open promises, reminders, waiting drafts, recent intros,
  * each person's last contact other than an intro they made, what their history
- * has taught (spec 0005), and the deals they lead or sent (spec 0007).
+ * has taught (spec 0005), the deals they lead or sent (spec 0007), and the asks
+ * they carry or might help with (spec 0008).
  */
 export async function loadSnapshots(base: NextStepBase[], now = new Date()): Promise<{ snapshots: Map<string, ContactSnapshot>; timeZone: string }> {
   const userId = await requireUserId();
@@ -51,7 +53,7 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
   // The grace is in calendar days; load two extra days so any timezone's boundary is covered.
   const touchesSince = new Date(introSince.getTime() - (INTRO_GRACE_DAYS + 2) * 86_400_000);
 
-  const [fus, rems, drafts, intros, nonIntro, [settings], deals] = await Promise.all([
+  const [fus, rems, drafts, intros, nonIntro, [settings], deals, asked] = await Promise.all([
     db
       .select({ id: followUps.id, description: followUps.description, dueAt: followUps.dueAt, madeAt: interactions.occurredAt, personId: interactions.personId })
       .from(followUps)
@@ -84,6 +86,7 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
       .groupBy(interactions.personId),
     db.select({ timezone: userSettings.timezone }).from(userSettings).where(eq(userSettings.userId, userId)),
     dealsFor(ids),
+    asksFor(ids, shortName),
   ]);
   const timeZone = safeTimeZone(settings?.timezone);
 
@@ -142,6 +145,9 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
         .map((i) => ({ toName: nameOf.get(i.introducee!)!, at: i.at, metAt: firstMeetingAround(i.introducee!, i.at) })),
       deal: led ? { ...led.deal, sourceName: led.source ? shortName(led.source) : null } : null,
       sourced: deals.sourced.get(p.id) ?? [],
+      asks: asked.led.get(p.id) ?? [],
+      candidacies: asked.candidacies.get(p.id) ?? [],
+      portfolioCompany: asked.portfolio.get(p.id) ?? null,
     });
   }
   return { snapshots: out, timeZone };

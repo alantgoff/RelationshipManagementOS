@@ -1,4 +1,4 @@
-import { localDate } from "@/lib/time";
+import { localDate, zonedParts } from "@/lib/time";
 
 /**
  * Calendar days in the owner's timezone, shared by the decision model and the
@@ -30,3 +30,12 @@ export function dayAfter(d: Date, n: number, tz: string): string {
 export function shortDay(day: string): string {
   return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
+
+/** The calendar quarter a moment falls in, in `tz`, as a count of quarters: the one before is one less. */
+export function quarterOf(at: Date, tz: string): number {
+  const { year, month } = zonedParts(at, tz);
+  return year * 4 + Math.floor((month - 1) / 3);
+}
+
+/** A quarter as an investor writes it: "Q4 2026". */
+export const quarterLabel = (quarter: number): string => `Q${(quarter % 4) + 1} ${Math.floor(quarter / 4)}`;

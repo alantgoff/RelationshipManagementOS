@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { clearDeals, e2eDb, isoDaysFromNow, scrollsSideways, seedCompany, seedPerson, setRamp, uniq } from "./helpers";
+import { clearDeals, e2eDb, isoDaysFromNow, scrollsSideways, seedCompany, seedPerson, setRamp, thisWeekRow, uniq } from "./helpers";
 
 /**
  * Spec 0007: companies are records of their own, a startup's deal moves
@@ -11,14 +11,6 @@ const stageSection = (page: Page, stage: string) => page.getByTestId(`deals-${st
 const dealRow = (page: Page, company: string) => page.getByTestId("deal-row").filter({ hasText: company });
 /** A YYYY-MM-DD day as the app writes it: "Mar 3". */
 const shortDay = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-
-/** This week's row for a person, wherever the list put them: under "can wait" when the week is full. */
-async function thisWeekRow(page: Page, name: string) {
-  await page.goto("/");
-  const canWait = page.getByTestId("can-wait");
-  if (await canWait.count()) await canWait.locator("summary").click();
-  return page.getByTestId("attention-row").filter({ hasText: name });
-}
 
 test.describe("the Deals page", () => {
   test("VC-6: every open deal sits under its stage, and the Monday notes name exactly what came in and what moved", async ({ page, context }) => {
@@ -486,7 +478,7 @@ test.describe("deal flow on a phone", () => {
       await page.setViewportSize({ width, height: 800 });
       await page.goto("/");
       const links = nav.getByRole("link");
-      await expect(links).toHaveText(["Relationship OS", "This week", "Deals", "People", "Companies", "Import", "Settings"]);
+      await expect(links).toHaveText(["Relationship OS", "This week", "Deals", "Portfolio", "People", "Companies", "Import", "Settings"]);
       // Nothing is off the edge of the menu or cut by it: each entry is whole on the screen as the page opens.
       for (const link of await links.all()) await expect(link, `${await link.textContent()} at ${width}px`).toBeInViewport({ ratio: 1 });
       expect(await scrollsSideways(page), `the page scrolls sideways at ${width}px`).toBe(false);

@@ -214,6 +214,7 @@ describe("getCompany (VC-7)", () => {
     await talk(gail, "meeting", ago(40), "First pitch");
     await talk(priya, "call", ago(20), "Caught up on the round");
     await talk(omar, "email", ago(6), "Sent the data room");
+    await talk(zoe, "note", ago(4), "Joined from a competitor");
     await talk(priya, "meeting", ago(3), "Customer references");
     await talk(lou, "meeting", ago(1), "Not Acme");
     await talk(paul, "call", ago(2), "Paul on what he is seeing");
@@ -222,17 +223,18 @@ describe("getCompany (VC-7)", () => {
     expect(detail.company).toMatchObject({ id: acme, name: "Acme Robotics", kind: "startup", round: "seed", domain: "acme.io", dealStage: "diligence" });
     expect(detail.timeline.map((t) => [t.personName, t.type, t.summary])).toEqual([
       ["Priya Shah", "meeting", "Customer references"],
+      ["Zoe New", "note", "Joined from a competitor"],
       ["Omar Ops", "email", "Sent the data room"],
       ["Priya Shah", "call", "Caught up on the round"],
       ["Gail Gone", "meeting", "First pitch"],
     ]);
     expect(detail.timeline[0]).toMatchObject({ personId: priya, occurredAt: ago(3), notes: null });
-    // People who are not archived come first, by name; the archived founder is still listed.
+    // People who are not archived come first, by name; the archived founder is still listed. When they last spoke is a conversation, never a note.
     expect(detail.people).toEqual([
-      { id: omar, fullName: "Omar Ops", title: "COO", roles: ["operator"], health: "fresh", lastInteractionAt: ago(6), archivedAt: null },
-      { id: priya, fullName: "Priya Shah", title: "CEO", roles: ["founder"], health: "fresh", lastInteractionAt: ago(3), archivedAt: null },
-      { id: zoe, fullName: "Zoe New", title: null, roles: [], health: "no_cadence", lastInteractionAt: null, archivedAt: null },
-      { id: gail, fullName: "Gail Gone", title: null, roles: ["founder"], health: "no_cadence", lastInteractionAt: ago(40), archivedAt: ago(5) },
+      { id: omar, fullName: "Omar Ops", title: "COO", roles: ["operator"], health: "fresh", lastSpokeAt: ago(6), archivedAt: null },
+      { id: priya, fullName: "Priya Shah", title: "CEO", roles: ["founder"], health: "fresh", lastSpokeAt: ago(3), archivedAt: null },
+      { id: zoe, fullName: "Zoe New", title: null, roles: [], health: "no_cadence", lastSpokeAt: null, archivedAt: null },
+      { id: gail, fullName: "Gail Gone", title: null, roles: ["founder"], health: "no_cadence", lastSpokeAt: ago(40), archivedAt: ago(5) },
     ]);
     expect(detail.source).toEqual({ id: paul, name: "Paul Chen" });
     expect(detail.lead).toEqual({ id: priya, name: "Priya Shah" });

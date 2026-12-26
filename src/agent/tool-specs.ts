@@ -33,7 +33,7 @@ export const toolSchemas = {
   },
   get_person: {
     description:
-      "Get one person's dossier: profile, relationship health, next step, their company and its deal stage, deals they sent, recent timeline, open follow-ups, and known facts.",
+      "Get one person's dossier: profile, relationship health, next step, their company, its deal stage and what it needs, asks they are helping with, deals they sent, recent timeline, open follow-ups, and known facts.",
     input: z.object({ person_id: personId }),
   },
   create_person: {

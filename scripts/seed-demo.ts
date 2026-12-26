@@ -1,6 +1,7 @@
 /**
  * Seed a venture investor's book for local exploration (spec 0007): about six
- * months into the app, with a deal at every stage, two portfolio companies, the
+ * months into the app, with a deal at every stage, two portfolio companies and
+ * what they have asked for (spec 0008), the
  * people who send deals, a raise in motion, and enough logged for the app to
  * have learned from it (spec 0005). Every person and company here is invented.
  *
@@ -14,7 +15,7 @@
  */
 import { config } from "dotenv";
 import { eq, sql } from "drizzle-orm";
-import type { DealStage, InteractionType, LpStage } from "../src/domain/enums";
+import type { AskKind, CandidateState, DealStage, InteractionType, LpStage } from "../src/domain/enums";
 import { MAX_LEVEL } from "../src/domain/progression";
 import { addDays, localDate, zonedTimeToUtc } from "../src/lib/time";
 
@@ -54,6 +55,7 @@ async function main() {
   const { getDb, closeDb } = await import("../src/db/client");
   const schema = await import("../src/db/schema");
   const { runAsOwner } = await import("../src/server/auth");
+  const { addCandidate, closeAsk, createAsk } = await import("../src/server/actions/asks");
   const { createCompany, setDealStage } = await import("../src/server/actions/companies");
   const { createPerson, setLpStage } = await import("../src/server/actions/people");
   const { logInteraction } = await import("../src/server/actions/interactions");
@@ -339,6 +341,24 @@ async function main() {
       await deal(wrenfield, "lost", 12, { passReason: "They took a term sheet elsewhere" });
       await deal(larkspur, "won", 5);
       await deal(okapi, "won", 400);
+
+      // What the portfolio has asked for. Okapi is hiring and raising: nobody has asked Dana yet, and nobody is found for
+      // the round. A pilot customer came through Kenji, and a reference through Dana the quarter before.
+      type On = [personId: string, state: CandidateState, daysAgo: number, introducedDaysAgo?: number];
+      const ask = async (companyId: string, kind: AskKind, title: string, daysAgo: number, on: On[], { detail, doneDaysAgo }: { detail?: string; doneDaysAgo?: number } = {}) => {
+        const { id } = await createAsk({ companyId, kind, title, detail });
+        for (const [personId, state, since, introduced] of on) {
+          const { id: candidateId } = await addCandidate(id, personId);
+          await db.update(schema.askCandidates).set({ state, stateSince: at(since, 15), introducedAt: introduced == null ? null : at(introduced, 15) }).where(eq(schema.askCandidates.id, candidateId));
+        }
+        if (doneDaysAgo != null) await closeAsk(id, "done");
+        await db.update(schema.asks).set({ openedAt: at(daysAgo, 15), ...(doneDaysAgo == null ? {} : { closedAt: at(doneDaysAgo, 15) }) }).where(eq(schema.asks.id, id));
+      };
+      await ask(okapi, "hire", "VP Sales", 17, [[dana, "idea", 3], [nina, "asked", 2]], { detail: "Has built a first enterprise team, and sold to warehouses or factories." });
+      await ask(okapi, "investor", "A lead for the Series A", 4, []);
+      await ask(okapi, "customer", "A large manufacturer for the second pilot", 73, [[kenji, "helped", 45, 69]], { doneDaysAgo: 45 });
+      await ask(okapi, "advice", "A reference call on a head of sales", 125, [[dana, "helped", 118, 120]], { doneDaysAgo: 118 });
+      await ask(larkspur, "customer", "Two design partners running AI in production", 5, []);
 
       // LP pipeline. The stage clock, and the record's last edit, start the day each stage was set.
       const stage = async (id: string, lpStage: LpStage, daysAgo: number, commitmentUsd?: number) => {

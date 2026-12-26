@@ -7,7 +7,8 @@
 #
 # The installed copy lives apart from this checkout, so working on the code
 # never disturbs it. It listens on 127.0.0.1 only: nothing else on the network
-# can open it. Needs Homebrew and Node 22 or newer; installs Postgres 16.
+# can open it. Needs Homebrew and Node 22 or newer (the default, or
+# Homebrew's node@24 beside an older default); installs Postgres 16.
 set -euo pipefail
 
 HOME_DIR="${HOME:?}/Library/Application Support/RelationshipOS"
@@ -25,6 +26,8 @@ KEEP_BACKUPS=30
 
 say() { printf '\n== %s\n' "$*"; }
 die() { printf '\nStopped: %s\n' "$*" >&2; exit 1; }
+
+node_ok() { [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge 22 ]; }
 
 pg_bin() { echo "$(brew --prefix postgresql@16)/bin"; }
 
@@ -139,8 +142,12 @@ install() {
   local source node pg
   source="$(cd "$(dirname "$0")/.." && pwd)"
   command -v brew >/dev/null || die "Homebrew is missing. Install it from https://brew.sh, then run this again."
-  node="$(command -v node)" || die "Node is missing. Run: brew install node"
-  [ "$("$node" -p 'process.versions.node.split(".")[0]')" -ge 22 ] || die "Node 22 or newer is needed; this is $("$node" -v)."
+  # Homebrew's node@24 sits beside an older default Node without replacing it: use it when the default is too old.
+  if ! node_ok; then
+    PATH="$(brew --prefix)/opt/node@24/bin:$PATH"
+    node_ok || die "Node 22 or newer is needed. Run: brew install node@24 (your default Node stays as it is)."
+  fi
+  node="$(command -v node)"
   if ! launchctl print "gui/$(id -u)/$SERVER" >/dev/null 2>&1 && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
     die "something else is using port $PORT. Choose another: RMOS_PORT=3778 npm run mac:install"
   fi

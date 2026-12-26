@@ -39,10 +39,15 @@ export const personInput = z.object({
    * everyone there; "move" (or nothing) links them to the company of the new name. Never stored.
    */
   companyChange: z.enum(["rename", "move"]).optional(),
+  /**
+   * On an edit: the company name the form opened with. A form whose company was not touched leaves the
+   * link alone, whatever has happened to it since; a rename applies only to the company it named. Never stored.
+   */
+  companyWas: optionalText,
 });
 export type PersonInput = z.input<typeof personInput>;
-/** A new person has no company to rename, so `companyChange` is dropped. */
-export const newPersonInput = personInput.omit({ companyChange: true });
+/** A new person has no company to rename, so what an edit says about one is dropped. */
+export const newPersonInput = personInput.omit({ companyChange: true, companyWas: true });
 
 /** The company form (spec 0007). The deal's stage, check-back date and pass reason move through the deal actions. */
 export const companyInput = z.object({

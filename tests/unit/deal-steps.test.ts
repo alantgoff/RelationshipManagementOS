@@ -68,10 +68,13 @@ describe("steps from a deal, for its lead contact (spec 0007 section 3, VC-3)", 
       const spoke = (ago: string) => step("Move Halcyon to Met", `You spoke ${ago}, but the deal still says New.`, "soon", 64, { dealStageTo: "met" });
       // The call was on Monday and the company went into the deal flow on Friday.
       expect(of({ stageSince: daysAgo(0), lastMeetingAt: daysAgo(4), lastContactAt: daysAgo(4) })).toStrictEqual(spoke("4 days ago"));
-      expect(of({ stageSince: daysAgo(5), lastMeetingAt: daysAgo(14), lastContactAt: daysAgo(14) })).toStrictEqual(spoke("14 days ago"));
+      // Two weeks are counted back from the day the deal was started, so the same call keeps counting as days pass.
+      expect(of({ stageSince: daysAgo(0), lastMeetingAt: daysAgo(12), lastContactAt: daysAgo(12) })).toStrictEqual(spoke("12 days ago"));
+      expect(of({ stageSince: daysAgo(3), lastMeetingAt: daysAgo(15), lastContactAt: daysAgo(15) })).toStrictEqual(spoke("15 days ago"));
+      expect(of({ stageSince: daysAgo(5), lastMeetingAt: daysAgo(19), lastContactAt: daysAgo(19) })).toStrictEqual(spoke("19 days ago"));
       // Older than that, it is someone the owner knew before: reach out, and say when they last spoke.
-      expect(of({ stageSince: daysAgo(5), lastMeetingAt: daysAgo(15), lastContactAt: daysAgo(15) })).toStrictEqual(
-        step("Reach out to Halcyon", "New in your deal flow 5 days ago; you were last in touch 15 days ago.", "soon", 58),
+      expect(of({ stageSince: daysAgo(5), lastMeetingAt: daysAgo(20), lastContactAt: daysAgo(20) })).toStrictEqual(
+        step("Reach out to Halcyon", "New in your deal flow 5 days ago; you were last in touch 20 days ago.", "soon", 58),
       );
       expect(of({ stageSince: daysAgo(7), lastMeetingAt: daysAgo(300), lastContactAt: daysAgo(300) })).toStrictEqual(
         step("Reach out to Halcyon", "New in your deal flow 7 days ago; you were last in touch 300 days ago.", "now", 66),
@@ -220,6 +223,23 @@ describe("steps from a deal, for its lead contact (spec 0007 section 3, VC-3)", 
       expect(tracking("2026-10-01", { lastContactAt: daysAgo(1) })).toStrictEqual(check("You planned to check back on Oct 1.", "soon", 62));
       expect(tracking("2026-09-19", { lastContactAt: daysAgo(13) })).toStrictEqual(check("You planned to check back on Sep 19; that was 5 days ago.", "now", 72));
       expect(tracking("2026-09-19", { lastContactAt: daysAgo(12) })).toStrictEqual(decide("12 days ago"));
+    });
+
+    it("picking a new day answers the decision: the call that led to it is not the next check-back", () => {
+      const decide = (ago: string) => step("Decide on Halcyon: back in the pipeline, a new day, or a pass", `You checked back ${ago}.`, "soon", 62, { dealOffer: "open" });
+      // Checked back yesterday, a day late, and picked a new day today: within a week of the call, or not.
+      const picked = (revisitOn: string, over: Partial<DealSnapshot> = {}) => tracking(revisitOn, { lastContactAt: daysAgo(1), revisitSetAt: daysAgo(0), ...over });
+      for (const day of ["2026-09-26", "2026-09-29", "2026-09-30", "2026-10-02", "2026-10-24"]) expect(picked(day)).toStrictEqual([]);
+      // Parked today after a call today, to look again in five days.
+      expect(tracking("2026-09-29", { stageSince: daysAgo(0), lastContactAt: daysAgo(0) })).toStrictEqual([]);
+      // A day picked that close is reminded of the day before, on the day, and after it.
+      const later = (daysSince: number, revisitOn = "2026-09-24") => tracking(revisitOn, { lastContactAt: daysAgo(daysSince), revisitSetAt: daysAgo(daysSince) });
+      expect(later(3, "2026-09-26")).toStrictEqual([]);
+      expect(later(4, "2026-09-25")).toStrictEqual(check("You planned to check back on Sep 25.", "soon", 62));
+      expect(later(5)).toStrictEqual(check("You planned to check back on Sep 24.", "now", 72));
+      expect(later(6, "2026-09-23")).toStrictEqual(check("You planned to check back on Sep 23; that was yesterday.", "now", 72));
+      // A conversation on a day after the day was picked is the check-back, however close the day is.
+      expect(tracking("2026-09-28", { lastContactAt: daysAgo(0), revisitSetAt: daysAgo(1) })).toStrictEqual(decide("today"));
     });
 
     it("goes by the day alone: no day, no step; no stage clock, still a step", () => {

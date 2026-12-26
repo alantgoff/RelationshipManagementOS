@@ -1,7 +1,7 @@
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { companies, people } from "@/db/schema";
-import type { CompanyKind, Role } from "@/domain/enums";
+import type { CompanyKind, DealStage, Role } from "@/domain/enums";
 import { requireUserId } from "@/server/auth";
 import type { Executor } from "@/server/people-helpers";
 import { UserError } from "@/server/user-error";
@@ -104,6 +104,68 @@ export async function renameLinkedCompany(db: Executor, userId: string, personId
     .update(people)
     .set({ company: trimmed })
     .where(and(eq(people.companyId, person.companyId), eq(people.userId, userId)));
+}
+
+/** A deal still being worked: the ones a founder's move would strand. */
+const WORKED: DealStage[] = ["new", "met", "diligence", "partner_meeting", "term_sheet", "tracking"];
+
+/**
+ * The deal that would be left with nobody attached if this person moved to
+ * another company: they are the only one there who is not archived. Null when
+ * there is no such deal. The form and the assistant both say so before or as
+ * it happens, since a deal with nobody attached has no next step.
+ */
+export async function dealLeftBehind(personId: string): Promise<{ company: string; stage: DealStage } | null> {
+  const userId = await requireUserId();
+  const [row] = await getDb()
+    .select({ company: companies.name, stage: companies.dealStage })
+    .from(people)
+    .innerJoin(companies, and(eq(companies.id, people.companyId), eq(companies.userId, userId), isNull(companies.archivedAt), inArray(companies.dealStage, WORKED)))
+    .where(
+      and(
+        eq(people.id, personId),
+        eq(people.userId, userId),
+        isNull(people.archivedAt),
+        sql`not exists (select 1 from people other where other.company_id = ${companies.id} and other.user_id = ${userId} and other.id <> ${personId} and other.archived_at is null)`,
+      ),
+    );
+  return row?.stage ? { company: row.company, stage: row.stage } : null;
+}
+
+/**
+ * The owner's company this person is at, or would be at under `name`, when its
+ * kind is still Other: the one a write of their roles may turn into something
+ * else. Read before the write, so an undo knows what to put back.
+ */
+export async function companyAtOther(personId: string, name?: string | null): Promise<string | null> {
+  const userId = await requireUserId();
+  const which = name?.trim()
+    ? sql`lower(${companies.name}) = lower(${name.trim()})`
+    : sql`${companies.id} = (select ${people.companyId} from ${people} where ${people.id} = ${personId} and ${people.userId} = ${userId})`;
+  const [row] = await getDb()
+    .select({ id: companies.id })
+    .from(companies)
+    .where(and(eq(companies.userId, userId), eq(companies.kind, "other"), which));
+  return row?.id ?? null;
+}
+
+/** The kind a company has now, or null when it is not the owner's. */
+export async function companyKind(id: string): Promise<CompanyKind | null> {
+  const userId = await requireUserId();
+  const [row] = await getDb().select({ kind: companies.kind }).from(companies).where(and(eq(companies.id, id), eq(companies.userId, userId)));
+  return row?.kind ?? null;
+}
+
+/**
+ * Put a company back to Other after the roles that said otherwise were taken
+ * back, only while it is still the kind they gave it and no deal has started.
+ */
+export async function backToOther(id: string, from: CompanyKind): Promise<void> {
+  const userId = await requireUserId();
+  await getDb()
+    .update(companies)
+    .set({ kind: "other", updatedAt: new Date() })
+    .where(and(eq(companies.id, id), eq(companies.userId, userId), eq(companies.kind, from), isNull(companies.dealStage)));
 }
 
 /**

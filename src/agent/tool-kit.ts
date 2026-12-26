@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
 import { followUps, people, pendingActions, reminders } from "@/db/schema";
-import { HEALTH_LABELS, LP_STAGE_LABELS, ROLE_LABELS, type LpStage, type Role } from "@/domain/enums";
+import { HEALTH_LABELS, LP_STAGE_LABELS, ROLE_LABELS, type CandidateState, type CompanyKind, type LpStage, type Role } from "@/domain/enums";
 import { localDate, zonedTimeToUtc } from "@/lib/time";
 import type { PersonRow } from "@/server/queries/people";
 import type { PersonInput } from "@/server/validation";
@@ -21,9 +21,21 @@ export interface ToolContext {
 
 export type PersonFields = Partial<PersonInput>;
 
+/** A company the write turned from Other into `kind`, because of the roles it gave someone there. */
+export interface RaisedKind {
+  companyId: string;
+  kind: CompanyKind;
+}
+
 export type UndoOp =
   /** `sourced`: the company an intro credited to its introducer (`personId`), and whether the intro started its deal. */
-  | { kind: "delete_interaction"; id: string; sourced?: { companyId: string; personId: string; startedDeal: boolean } }
+  | {
+      kind: "delete_interaction";
+      id: string;
+      sourced?: { companyId: string; personId: string; startedDeal: boolean };
+      /** Candidates the intro moved to introduced, with the state and the day they were at. */
+      introduced?: { candidateId: string; from: CandidateState; since: string }[];
+    }
   | { kind: "delete_person"; id: string }
   | { kind: "delete_reminder"; id: string }
   | { kind: "reopen_follow_up"; id: string }
@@ -31,13 +43,16 @@ export type UndoOp =
   /** Legacy rows only: a full profile snapshot. New rows use restore_person_fields. */
   | { kind: "restore_person"; id: string; input: PersonInput }
   /** Put back only the fields the tool changed, and only where nobody has changed them since. */
-  | { kind: "restore_person_fields"; id: string; before: PersonFields; after: PersonFields }
+  | { kind: "restore_person_fields"; id: string; before: PersonFields; after: PersonFields; raised?: RaisedKind }
   | {
       kind: "restore_lp";
       id: string;
       stage: LpStage | null;
       /** Roles the tool added; undo removes only these. */
       rolesAdded?: Role[];
+      /** Roles the tool took off (leaving Committed); undo puts them back. */
+      rolesRemoved?: Role[];
+      raised?: RaisedKind;
       /** Legacy rows only: the full pre-turn role list. */
       roles?: Role[];
       commitmentUsd: number | null;

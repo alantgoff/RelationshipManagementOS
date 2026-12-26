@@ -4,7 +4,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import { DEAL_STAGE_LABELS, type DealStage } from "@/domain/enums";
 import { advanceDealStage, archiveCompany, clearDeal, restoreCompany, setDealSource, setDealStage } from "@/server/actions/companies";
 import { BOARD_STAGES } from "./deal-display";
-import { HeldHint, useAction, useHeldChoice } from "./QuickControls";
+import { HeldHint, useAction, useHeldChoice, usePressed } from "./QuickControls";
 import { act } from "@/lib/act";
 
 /** Says what a one-tap move did when it moved nothing. */
@@ -47,18 +47,22 @@ interface AdvanceProps {
 export function AdvanceDealButton({ companyId, company, from, to, named = false, className = "btn" }: AdvanceProps) {
   const { pending, run } = useAction();
   const say = useContext(MoveNotice);
+  const { onPointerDown, taken } = usePressed({ from, to });
   return (
     <button
       type="button"
       className={className}
       disabled={pending}
-      onClick={() =>
+      onPointerDown={onPointerDown}
+      onClick={(e) => {
+        const move = taken(e);
         run(async () => {
-          const { moved, stage } = await act(advanceDealStage, companyId, from, to);
-          if (moved) say(null);
+          const { moved, stage } = await act(advanceDealStage, companyId, move.from, move.to);
+          // Already where the button would have put it (the picker beside it got there first): nothing to explain.
+          if (moved || stage === move.to) say(null);
           else say(stage ? `${company} had already moved to ${DEAL_STAGE_LABELS[stage]}. Nothing changed.` : `${company} is no longer in your deal flow. Nothing changed.`);
-        })
-      }
+        });
+      }}
     >
       {named ? `Move ${company} to ${DEAL_STAGE_LABELS[to]}` : <>Move to {DEAL_STAGE_LABELS[to]}<span className="sr-only"> for {company}</span></>}
     </button>

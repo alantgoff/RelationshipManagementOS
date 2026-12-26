@@ -109,6 +109,7 @@ export async function dealsFor(personIds: string[]): Promise<{ led: Map<string, 
       stage: companies.dealStage,
       stageSince: companies.dealStageSince,
       revisitOn: companies.revisitOn,
+      revisitSetAt: companies.revisitSetAt,
       sourcePersonId: companies.sourcePersonId,
       toldAt: companies.passToldAt,
     })
@@ -138,7 +139,7 @@ export async function dealsFor(personIds: string[]): Promise<{ led: Map<string, 
     const source = outsideSource(d.sourcePersonId ? sources.get(d.sourcePersonId) : null, d.id);
     if (lead && asked.has(lead.id)) {
       led.set(lead.id, {
-        deal: { companyId: d.id, company: d.name, stage, stageSince: d.stageSince, revisitOn: d.revisitOn, toldAt: d.toldAt, lastContactAt: null, lastMeetingAt: null, ...contact.get(d.id) },
+        deal: { companyId: d.id, company: d.name, stage, stageSince: d.stageSince, revisitOn: d.revisitOn, revisitSetAt: d.revisitSetAt, toldAt: d.toldAt, lastContactAt: null, lastMeetingAt: null, ...contact.get(d.id) },
         source,
       });
     }

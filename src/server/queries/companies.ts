@@ -120,7 +120,9 @@ export async function listCompaniesForPicker(): Promise<{ id: string; name: stri
 
 /**
  * One company with the people there and one timeline across all of them. The
- * step is the lead contact's next step, the same one their own page shows.
+ * step is what its deal asks of the lead contact, even when something else
+ * about them comes first on their own page; with nothing asked, it is their
+ * next step.
  */
 export async function getCompany(id: string, features: FeatureFlags, now = new Date()): Promise<CompanyDetail | null> {
   const userId = await requireUserId();
@@ -150,11 +152,12 @@ export async function getCompany(id: string, features: FeatureFlags, now = new D
   ]);
   const lead = members.find((p) => p.id === leads.get(id)?.id) ?? null;
   const source = outsideSource(company.sourcePersonId ? sources.get(company.sourcePersonId) : null, id);
+  const steps = lead ? ((await nextStepsFor([lead], features, now)).get(lead.id) ?? []) : [];
   return {
     company,
     source: source ? { id: source.id, name: source.fullName } : null,
     lead: lead && { id: lead.id, name: lead.fullName },
-    step: lead ? ((await nextStepsFor([lead], features, now)).get(lead.id)?.[0] ?? null) : null,
+    step: steps.find((s) => s.kind === "deal" && s.companyId === id) ?? steps[0] ?? null,
     // listPeople sorts by name; the sort is stable, so each group stays in that order.
     people: members
       .map(({ id, fullName, title, roles, health, lastInteractionAt, archivedAt }) => ({ id, fullName, title, roles, health, lastInteractionAt, archivedAt }))

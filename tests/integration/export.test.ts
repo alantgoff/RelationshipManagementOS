@@ -3,6 +3,7 @@ import Papa from "papaparse";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { GET } from "@/app/api/export/route";
 import { getDb } from "@/db/client";
+import { mapRows, suggestMapping } from "@/domain/csv";
 import { companies } from "@/db/schema";
 import { archiveCompany, createCompany, setDealStage } from "@/server/actions/companies";
 import { createPerson } from "@/server/actions/people";
@@ -164,5 +165,15 @@ describe("the people CSV", () => {
     expect(parsed.errors).toEqual([]);
     expect(parsed.data).toHaveLength(1);
     expect(parsed.data[0]).toMatchObject({ fullName: "Priya Shah", company: "Halcyon", roles: "founder", notes: "Line one\rLine two" });
+  });
+
+  it("no cell runs as a formula in a spreadsheet, and the file imports back as it was typed", async () => {
+    const typed = { fullName: '=HYPERLINK("http://x.example","Paul")', phone: "+1 (305) 555-0142", company: "@home", location: "+AI campus", notes: "- raising $8M", howWeMet: "It's a 'quoted' line" };
+    await createPerson({ ...typed, roles: ["deal_source"] });
+    const rows = Papa.parse<Record<string, string>>(await (await get("csv")).text(), { header: true, newline: "\n" }).data;
+    expect(rows[0]).toMatchObject({ fullName: `'${typed.fullName}`, phone: typed.phone, company: "'@home", location: "'+AI campus", notes: "'- raising $8M", howWeMet: typed.howWeMet });
+    expect(mapRows(rows, suggestMapping(Object.keys(rows[0]))).people[0]).toMatchObject(typed);
+    const cos = Papa.parse<Record<string, string>>(await (await get("companies-csv")).text(), { header: true, newline: "\n" }).data;
+    expect(cos.map((c) => c.name)).toEqual(["'@home"]);
   });
 });

@@ -29,6 +29,25 @@ async function startupAtTermSheet(base: string) {
 }
 
 test.describe("fixing a company's name on a person", () => {
+  test("moving the only person there says the deal stays behind with nobody attached", async ({ page }) => {
+    const company = uniq("Halcyno");
+    const other = uniq("Halcyon");
+    const companyId = await seedCompany({ name: company, stage: "term_sheet", stageDaysAgo: 4 });
+    await seedCompany({ name: other });
+    const id = await seedPerson({ name: uniq("Priya Shah"), roles: ["founder"], cadenceDays: 30, company: { id: companyId, name: company } });
+    await page.goto(`/people/${id}/edit`);
+    await companyBox(page).fill(other);
+    await expect(companyChange(page)).toHaveText(`Moves Priya to ${other}.`);
+    await expect(page.getByTestId("deal-left-behind")).toHaveText(`${company}'s deal (Term sheet) stays there, with nobody attached.`);
+    // A new name asks first; only a move leaves the deal.
+    await companyBox(page).fill(uniq("Northwind"));
+    await expect(page.getByTestId("deal-left-behind")).toHaveCount(0);
+    await page.getByRole("radio", { name: /^Priya moved to/ }).check();
+    await expect(page.getByTestId("deal-left-behind")).toBeVisible();
+    await page.getByRole("radio", { name: /^Rename/ }).check();
+    await expect(page.getByTestId("deal-left-behind")).toHaveCount(0);
+  });
+
   test("rename: one company, under its new name, with its deal and its founder", async ({ page }) => {
     const { company, token, founder, companyId, founderId } = await startupAtTermSheet("Halcyno");
     const fixed = company.replace("Halcyno", "Halcyon");

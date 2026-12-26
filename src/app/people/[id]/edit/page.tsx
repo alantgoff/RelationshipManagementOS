@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { PersonForm } from "@/components/PersonForm";
 import { StopTrackingLink } from "@/components/QuickControls";
-import { listCompanyNames } from "@/server/company-helpers";
+import { dealLeftBehind, listCompanyNames } from "@/server/company-helpers";
 import { getPerson } from "@/server/queries/person";
 import { getProgress } from "@/server/queries/progress";
 import { getCadenceOverrides } from "@/server/queries/settings";
@@ -12,6 +12,7 @@ export default async function EditPersonPage({ params }: { params: Promise<{ id:
   const { id } = await params;
   const [p, overrides, { features }, companies] = await Promise.all([getPerson(id), getCadenceOverrides(), getProgress(), listCompanyNames()]);
   if (!p) notFound();
+  const leaves = features.dealFlow ? await dealLeftBehind(p.id) : null;
   return (
     <div className="grid gap-4">
       <h1 className="text-xl font-semibold">Edit {p.fullName}</h1>
@@ -20,6 +21,7 @@ export default async function EditPersonPage({ params }: { params: Promise<{ id:
           features={features}
           cadenceOverrides={overrides}
           companies={companies}
+          leaves={leaves}
           initial={{
             id: p.id,
             fullName: p.fullName,

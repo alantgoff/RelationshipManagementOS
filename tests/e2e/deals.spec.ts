@@ -338,6 +338,38 @@ test.describe("the stage picker and the keyboard", () => {
     }
   });
 
+  test("a button does what it said when it was pressed, though the picker beside it saved in between", async ({ page }) => {
+    const company = uniq("Pressed");
+    const id = await seedCompany({ name: company, stage: "partner_meeting", stageDaysAgo: 3 });
+    await page.goto(`/companies/${id}`);
+    await page.getByLabel("Deal stage").focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByTestId("deal-stage-hint")).toHaveText("Press Enter to save");
+    const button = page.getByTestId("deal-card").getByRole("button", { name: /^Move to/ });
+    await expect(button).toContainText("Move to Term sheet");
+    // Pressing leaves the picker, which saves Term sheet; the button has moved on to Invested before the finger lifts.
+    const at = (await button.boundingBox())!;
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await expect(button).toContainText("Move to Invested");
+    await page.mouse.up();
+    const sql = e2eDb();
+    try {
+      // The click's own request has gone out and come back once the button takes taps again.
+      await page.waitForLoadState("networkidle");
+      await expect(button).toBeEnabled();
+      const [row] = await sql`select deal_stage, kind from companies where id = ${id}`;
+      expect(row).toEqual({ deal_stage: "term_sheet", kind: "startup" });
+    } finally {
+      await sql.end();
+    }
+    await expect(page.getByTestId("deal-stage")).toHaveText("Term sheet");
+    await expect(page.getByTestId("deal-move-notice")).toBeEmpty();
+    // Tapped again, now that it says so, it moves the deal on.
+    await button.click();
+    await expect(page.getByTestId("deal-stage")).toHaveText("Invested");
+  });
+
   test("a stage picked without the keyboard is saved at once", async ({ page }) => {
     const company = uniq("Tessera");
     const companyId = await seedCompany({ name: company, stage: "met", stageDaysAgo: 2 });

@@ -125,6 +125,9 @@ function normalizeRole(raw: string): Role | null {
   return (ROLES as readonly string[]).includes(candidate) ? (candidate as Role) : null;
 }
 
+/** A cell as it was typed: an export leads text a spreadsheet would run as a formula with an apostrophe. */
+const plainCell = (raw: string): string => raw.trim().replace(/^'(?=[=+\-@])/, "");
+
 /** Apply a column mapping to parsed rows. Rows without a name are reported, not imported. */
 export function mapRows(
   rows: Record<string, string>[],
@@ -136,7 +139,7 @@ export function mapRows(
     const p: ImportedPerson = { fullName: "", roles: [], tags: [] };
     for (const [header, target] of Object.entries(mapping)) {
       if (!target) continue;
-      const raw = (row[header] ?? "").trim();
+      const raw = plainCell(row[header] ?? "");
       if (!raw) continue;
       switch (target) {
         case "roles":

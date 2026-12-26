@@ -8,7 +8,7 @@ import { addCandidate, closeAsk, createAsk, removeCandidate, reopenAsk, setCandi
 import { attempt } from "@/server/actions/attempt";
 import { archiveCompany, setDealStage } from "@/server/actions/companies";
 import { logInteraction } from "@/server/actions/interactions";
-import { archivePerson, createPerson } from "@/server/actions/people";
+import { archivePerson, createPerson, mergePeople } from "@/server/actions/people";
 import { setShowAllFeatures } from "@/server/actions/progress";
 import { updateSettings } from "@/server/actions/settings";
 import { getDashboard } from "@/server/queries/dashboard";
@@ -183,6 +183,21 @@ describe("who is put forward", () => {
   });
 });
 
+describe("merging two records of one person", () => {
+  it("keeps who was put forward, and the record that got further when both were", async () => {
+    const { askId, companyId } = await okapi();
+    const { id: second } = await createAsk({ companyId, kind: "customer", title: "A pilot customer" });
+    const ines = await person("Ines Duarte", "Northwind", ["operator"]);
+    const twin = await person("I. Duarte", "Northwind", ["operator"]);
+    await forward(askId, ines.id, "idea");
+    const further = await forward(askId, twin.id, "introduced");
+    const only = await forward(second, twin.id, "asked");
+    await mergePeople(ines.id, twin.id);
+    const rows = await getDb().select().from(askCandidates).orderBy(askCandidates.id);
+    expect(rows.map((r) => [r.id, r.personId, r.state]).sort()).toEqual([[further, ines.id, "introduced"], [only, ines.id, "asked"]].sort());
+  });
+});
+
 describe("PS-5: an intro logged is an intro made", () => {
   it("between a candidate and anyone at the company, in either direction, dated when it happened", async () => {
     const { raj, askId, companyId } = await okapi();
@@ -196,7 +211,7 @@ describe("PS-5: an intro logged is an intro made", () => {
 
     // Logged on the candidate, naming the founder.
     const first = await logInteraction({ personId: ines.id, type: "intro", summary: "Introduced Ines to Raj", introducedPersonId: raj.id, occurredAt: ago(2) });
-    expect(first.introduced).toEqual([{ candidateId: inesId, companyId, from: "asked" }]);
+    expect(first.introduced).toMatchObject([{ candidateId: inesId, companyId, from: "asked", name: "Ines Duarte", company: "Okapi", title: "VP Sales" }]);
     const moved = await candRow(inesId);
     expect(moved.state).toBe("introduced");
     expect(Math.round((now.getTime() - moved.stateSince.getTime()) / DAY_MS)).toBe(2);
@@ -204,7 +219,7 @@ describe("PS-5: an intro logged is an intro made", () => {
 
     // Logged on a colleague of the founder, naming the candidate.
     const second = await logInteraction({ personId: cfo.id, type: "intro", summary: "Introduced Kim to Kenji", introducedPersonId: kenji.id });
-    expect(second.introduced).toEqual([{ candidateId: kenjiId, companyId, from: "idea" }]);
+    expect(second.introduced).toMatchObject([{ candidateId: kenjiId, companyId, from: "idea" }]);
     expect((await candRow(kenjiId)).state).toBe("introduced");
 
     // Anything else moves nobody: a call, or an intro between two outsiders.

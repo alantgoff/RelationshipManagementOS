@@ -103,6 +103,10 @@ export const companies = pgTable(
     dealStageSince: timestamp("deal_stage_since", { withTimezone: true }),
     /** tracking: the calendar day to check back, YYYY-MM-DD in the owner's timezone. */
     revisitOn: date("revisit_on"),
+    /** tracking: when that day was last picked. Only a conversation on a later day answers it. */
+    revisitSetAt: timestamp("revisit_set_at", { withTimezone: true }),
+    /** won: what the company was before, so a mistaken tap on Invested can be put right. */
+    kindBeforeWon: companyKindEnum("kind_before_won"),
     /** Who sent the deal. */
     sourcePersonId: uuid("source_person_id").references((): AnyPgColumn => people.id, { onDelete: "set null" }),
     /** What they are raising, in whole US dollars. */

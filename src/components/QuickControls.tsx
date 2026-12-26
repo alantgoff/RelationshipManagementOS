@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition, type ChangeEvent, type KeyboardEvent } from "react";
+import { useRef, useState, useTransition, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { DEAL_SOURCE_QUALITIES, LP_STAGES, LP_STAGE_LABELS, type DealSourceQuality, type LpStage } from "@/domain/enums";
 import { toDateInput } from "@/lib/format";
 import { setCadence } from "@/server/actions/cadence";
@@ -27,6 +27,23 @@ export function useAction() {
       router.refresh();
     });
   return { pending, run };
+}
+
+/**
+ * What a one-tap button does is what it said when it was pressed. Leaving a
+ * picker saves the choice held there, and the page can catch up between the
+ * press and the click, so the button under the pointer may already name the
+ * stage after. Spread `onPointerDown` on the button and act on `taken(e)`.
+ * (A click from the keyboard has no press, and acts on what is shown.)
+ */
+export function usePressed<T>(shown: T) {
+  const pressed = useRef<T | null>(null);
+  return {
+    onPointerDown: () => {
+      pressed.current = shown;
+    },
+    taken: (e: MouseEvent): T => (e.detail > 0 && pressed.current ? pressed.current : shown),
+  };
 }
 
 /** A key that moves a closed select to another option, firing a change at each one it lands on. */
@@ -279,8 +296,18 @@ export function PassToldButton({ companyId }: { companyId: string }) {
  */
 export function AdvanceLpButton({ personId, from, to }: { personId: string; from: LpStage; to: LpStage }) {
   const { pending, run } = useAction();
+  const { onPointerDown, taken } = usePressed({ from, to });
   return (
-    <button type="button" className="btn" disabled={pending} onClick={() => run(() => act(advanceLpStage, personId, from, to))}>
+    <button
+      type="button"
+      className="btn"
+      disabled={pending}
+      onPointerDown={onPointerDown}
+      onClick={(e) => {
+        const move = taken(e);
+        run(() => act(advanceLpStage, personId, move.from, move.to));
+      }}
+    >
       Move to {LP_STAGE_LABELS[to]}
     </button>
   );

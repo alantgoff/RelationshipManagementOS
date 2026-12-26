@@ -70,6 +70,15 @@ describe("people", () => {
     expect((await getPerson(id))?.roles).toEqual(["prospective_lp", "founder", "committed_lp"]);
   });
 
+  it("leaving Committed never takes the only LP role someone has: the owner gave it, and the LP board lists by it", async () => {
+    const { id } = await createPerson({ fullName: "Hiro Tanaka", roles: ["committed_lp"], lpStage: "committed" });
+    await setLpStage(id, null);
+    expect(await getPerson(id)).toMatchObject({ roles: ["committed_lp"], lpStage: null });
+    await setLpStage(id, "committed");
+    await setLpStage(id, "passed");
+    expect(await getPerson(id)).toMatchObject({ roles: ["committed_lp"], lpStage: "passed" });
+  });
+
   it("archive hides from lists; restore brings back", async () => {
     const { id } = await createPerson({ fullName: "Old Friend", roles: ["friend"] });
     await archivePerson(id);

@@ -3,8 +3,8 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
-import { companies, interactions, people, personTags, reminders } from "@/db/schema";
-import { LP_STAGES, type DealSourceQuality, type LpStage, type Role } from "@/domain/enums";
+import { askCandidates, companies, interactions, people, personTags, reminders } from "@/db/schema";
+import { LP_STAGES, type CandidateState, type DealSourceQuality, type LpStage, type Role } from "@/domain/enums";
 import { requireUserId } from "@/server/auth";
 import { kindForRoles, kindFromRoles, linkCompany, renameLinkedCompany } from "@/server/company-helpers";
 import { cadenceClock, normalizePerson, upsertTags, type Executor } from "@/server/people-helpers";
@@ -12,6 +12,7 @@ import { getCadenceOverrides } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
 import { newPersonInput, personInput, uuid, type PersonInput } from "@/server/validation";
 import { UserError } from "@/server/user-error";
+import { companyKey } from "@/lib/company-name";
 
 async function setPersonTags(db: Executor, userId: string, personId: string, names: string[]): Promise<void> {
   const ids = await upsertTags(db, userId, names);
@@ -59,14 +60,22 @@ export async function createPerson(raw: PersonInput): Promise<{ id: string }> {
  * that name, creating it when the owner has none: a move. Only with
  * `companyChange: "rename"` is the company they are linked to renamed instead,
  * for everyone there, so a corrected spelling keeps the deal where it is.
+ *
+ * `companyWas` is the name the form opened with. Someone may have been moved,
+ * or their company renamed, in another tab or by text since: a form that did
+ * not touch the company leaves it as it now is, and a rename meant for one
+ * company is refused rather than given to another.
  */
 export async function updatePerson(id: string, raw: PersonInput): Promise<void> {
   const userId = await requireUserId();
   uuid.parse(id);
   const parsed = normalizePerson(personInput.parse(raw), await getCadenceOverrides());
-  const { tags: tagNames, companyChange, ...fields } = parsed;
+  const { tags: tagNames, companyChange, companyWas, ...given } = parsed;
+  const untouched = companyWas !== undefined && !companyChange && (given.company ?? "") === (companyWas ?? "");
+  const fields = untouched ? { ...given, company: undefined } : given;
   const rename = companyChange === "rename" && fields.company != null;
   await getDb().transaction(async (tx) => {
+    if (rename && companyWas) await assertStillAt(tx, userId, id, companyWas);
     // Renamed first, so the link below finds the same company under its new name.
     if (rename) await renameLinkedCompany(tx, userId, id, fields.company!);
     // A form without a company field leaves the name and its link alone; a cleared name clears both.
@@ -86,17 +95,34 @@ export async function updatePerson(id: string, raw: PersonInput): Promise<void> 
       .returning({ id: people.id });
     // Thrown inside the transaction, so a company linked for someone else's record is not kept.
     if (updated.length === 0) throw new UserError("Person not found");
+    // Roles given on a form that left the company alone still say what an Other company is.
+    if (employer === undefined) await kindFromRoles(tx, userId, id, fields.roles);
     await setPersonTags(tx, userId, id, tagNames);
   });
   revalidateApp(rename ? [`/people/${id}`, "/deals", "/companies"] : [`/people/${id}`]);
 }
 
+/** The person is still at the company the form named; otherwise what the owner asked for was about another one. */
+async function assertStillAt(db: Executor, userId: string, personId: string, name: string): Promise<void> {
+  const [row] = await db
+    .select({ fullName: people.fullName, company: people.company })
+    .from(people)
+    .where(and(eq(people.id, personId), eq(people.userId, userId)));
+  if (!row) throw new UserError("Person not found");
+  if (companyKey(row.company ?? "") !== companyKey(name)) {
+    throw new UserError(`${row.fullName}'s company has changed since you opened this page. Reload it to see where they are.`);
+  }
+}
+
 /**
  * Any LP stage makes someone a prospective LP (unless already an LP); committed adds committed_lp.
- * Leaving Committed (`from`: a mistaken choice put right) takes that role back off.
+ * Leaving Committed (`from`: a mistaken choice put right) takes that role back off someone who is a
+ * prospective LP too. On its own it stays: it may be the role the owner gave them, and without an LP
+ * role they would leave the LP board, and the picker that did it would leave their page.
  */
 function withLpRoles(current: Role[], stage: LpStage | null, from?: LpStage | null): Role[] {
-  const roles = from === "committed" && stage !== "committed" ? current.filter((r) => r !== "committed_lp") : [...current];
+  const undone = from === "committed" && stage !== "committed" && current.includes("prospective_lp");
+  const roles = undone ? current.filter((r) => r !== "committed_lp") : [...current];
   if (stage && !roles.includes("prospective_lp") && !roles.includes("committed_lp")) roles.push("prospective_lp");
   if (stage === "committed" && !roles.includes("committed_lp")) roles.push("committed_lp");
   return roles;
@@ -234,6 +260,15 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
       .set({ introducedPersonId: targetId })
       .where(eq(interactions.introducedPersonId, sourceId));
     await tx.update(reminders).set({ personId: targetId }).where(eq(reminders.personId, sourceId));
+    // Put forward for the same ask as both records, they are one candidate now: the record that got further stands.
+    const reached = (s: CandidateState) => ["idea", "no_fit", "asked", "introduced", "helped"].indexOf(s);
+    const candidates = await tx.select().from(askCandidates).where(inArray(askCandidates.personId, [targetId, sourceId]));
+    for (const c of candidates.filter((x) => x.personId === sourceId)) {
+      const own = candidates.find((x) => x.personId === targetId && x.askId === c.askId);
+      if (own && reached(c.state) <= reached(own.state)) continue;
+      if (own) await tx.delete(askCandidates).where(eq(askCandidates.id, own.id));
+      await tx.update(askCandidates).set({ personId: targetId }).where(eq(askCandidates.id, c.id));
+    }
     // Deals sent by the person being merged away were sent by the one who stays.
     await tx
       .update(companies)

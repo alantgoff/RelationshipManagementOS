@@ -4,8 +4,9 @@ import { createBindingCode } from "@/agent/store";
 import { executeToolCall, shortId, toPersonInput, type ToolContext } from "@/agent/tools";
 import { UNDO_WINDOW_MS } from "@/agent/undo";
 import { getDb } from "@/db/client";
-import { agentActions, agentTurns, companies, interactions, pendingActions, people, reminders } from "@/db/schema";
+import { agentActions, agentTurns, askCandidates, companies, interactions, pendingActions, people, reminders } from "@/db/schema";
 import { advanceDealStage, setDealSource, setDealStage } from "@/server/actions/companies";
+import { addCandidate, createAsk } from "@/server/actions/asks";
 import { logInteraction } from "@/server/actions/interactions";
 import { createPerson, setLpStage, updatePerson } from "@/server/actions/people";
 import { updateSettings } from "@/server/actions/settings";
@@ -186,6 +187,56 @@ describe("undo of set_lp_stage (finding 9)", () => {
       expect(await send("undo")).toEqual(["Undid: Priya Patel: LP stage Soft commit → Soft commit at $250,000."]);
       expect(await personRow(id)).toMatchObject({ lpStage: "soft_commit", lpCommitmentUsd: 100000, lpStageSince: AGED });
     });
+  });
+});
+
+describe("undo puts back what a write did on the side", () => {
+  it("the Committed LP role that leaving Committed took off", async () => {
+    const { id } = await createPerson({ fullName: "Lee LP", roles: ["prospective_lp", "committed_lp"], lpStage: "committed" });
+    const { send } = await connect();
+    await tool("set_lp_stage", { person_id: shortId(id), stage: "soft_commit" });
+    expect((await personRow(id)).roles).toEqual(["prospective_lp"]);
+    await send("undo");
+    expect(await personRow(id)).toMatchObject({ lpStage: "committed", roles: ["prospective_lp", "committed_lp"] });
+  });
+
+  it("a company's kind, when the role that gave it is taken back; not once a deal has started there", async () => {
+    const { id } = await createPerson({ fullName: "Paul Reyes", company: "Riverbend Angels" });
+    const kind = async () => (await getDb().select({ kind: companies.kind }).from(companies))[0].kind;
+    const { send } = await connect();
+    await tool("update_person", { person_id: shortId(id), roles: ["founder"] });
+    expect(await kind()).toBe("startup");
+    await send("undo");
+    expect((await personRow(id)).roles).toEqual([]);
+    expect(await kind()).toBe("other");
+
+    await tool("set_lp_stage", { person_id: shortId(id), stage: "first_meeting" });
+    expect(await kind()).toBe("lp");
+    await send("undo");
+    expect(await kind()).toBe("other");
+
+    await tool("update_person", { person_id: shortId(id), roles: ["founder"] });
+    await setDealStage((await personRow(id)).companyId!, "new");
+    await send("undo");
+    expect(await kind()).toBe("startup");
+  });
+
+  it("where someone put forward for an ask stood before the intro was logged", async () => {
+    const raj = await createPerson({ fullName: "Raj Mehta", company: "Okapi", roles: ["founder"] });
+    const ines = await createPerson({ fullName: "Ines Duarte", company: "Northwind", roles: ["operator"] });
+    const companyId = (await personRow(raj.id)).companyId!;
+    const { id: askId } = await createAsk({ companyId, kind: "hire", title: "VP Sales" });
+    const { id: candidateId } = await addCandidate(askId, ines.id);
+    const since = daysAgo(6);
+    await getDb().update(askCandidates).set({ state: "asked", stateSince: since }).where(eq(askCandidates.id, candidateId));
+    const candidate = async () => (await getDb().select().from(askCandidates))[0];
+
+    const { send } = await connect();
+    const out = await tool("log_interaction", { person_id: shortId(ines.id), type: "intro", summary: "Introduced Ines to Raj", introduced_person_id: shortId(raj.id) });
+    expect(out.text).toContain('Ines Duarte now shows as introduced to Okapi for "VP Sales".');
+    expect(await candidate()).toMatchObject({ state: "introduced" });
+    await send("undo");
+    expect(await candidate()).toMatchObject({ state: "asked", stateSince: since, introducedAt: null });
   });
 });
 

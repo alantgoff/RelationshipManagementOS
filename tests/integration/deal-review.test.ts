@@ -204,3 +204,66 @@ describe("a note is not a conversation", () => {
     ]);
   });
 });
+
+describe("what the second look at the deal rules found", () => {
+  it("a new check-back day within a week of the call settles the step, and comes round again", async () => {
+    const quinn = await founder("Quinn Adeyemi", "Quillon");
+    await atStage(quinn.companyId, "tracking", 90);
+    const on = (days: number) => new Date(now.getTime() + days * DAY_MS).toISOString().slice(0, 10);
+    await getDb().update(companies).set({ revisitOn: on(-1), revisitSetAt: ago(90) }).where(eq(companies.id, quinn.companyId));
+    await talk(quinn.id, "call", 0);
+    expect(deal(await stepsOf(quinn.id))).toMatchObject([{ title: "Decide on Quillon: back in the pipeline, a new day, or a pass" }]);
+
+    await setDealStage(quinn.companyId, "tracking", { revisitOn: on(6) });
+    expect((await companyRow(quinn.companyId)).revisitSetAt).toBeInstanceOf(Date);
+    expect(deal(await stepsOf(quinn.id))).toEqual([]);
+    // Saving the form again with the same day is not picking a new one.
+    await getDb().update(companies).set({ revisitSetAt: ago(6), revisitOn: on(0) }).where(eq(companies.id, quinn.companyId));
+    await setDealStage(quinn.companyId, "tracking", { revisitOn: on(0) });
+    expect((await companyRow(quinn.companyId)).revisitSetAt).toEqual(ago(6));
+    await setDealStage(quinn.companyId, "met");
+    expect(await companyRow(quinn.companyId)).toMatchObject({ revisitOn: null, revisitSetAt: null });
+  });
+
+  it("a new round in a company already held stays in the portfolio, whatever becomes of it", async () => {
+    const { companyId } = await founder("Priya Shah", "Halcyon");
+    const kind = async () => (await companyRow(companyId)).kind;
+    await atStage(companyId, "won", 200);
+    expect(await kind()).toBe("portfolio");
+    await setDealStage(companyId, "diligence");
+    expect(await kind()).toBe("portfolio");
+    // A mistaken tap on Invested during that round, put right at once.
+    await setDealStage(companyId, "won");
+    await setDealStage(companyId, "term_sheet");
+    expect(await kind()).toBe("portfolio");
+    await setDealStage(companyId, "passed");
+    expect(await kind()).toBe("portfolio");
+    // On a startup the same mistake goes back to a startup.
+    const petrel = await founder("Mateo Rivera", "Petrel");
+    await setDealStage(petrel.companyId, "won");
+    await setDealStage(petrel.companyId, "term_sheet");
+    expect(await companyRow(petrel.companyId)).toMatchObject({ kind: "startup", kindBeforeWon: null });
+  });
+
+  it("the company's own card shows what the deal needs when the founder's page leads with something else", async () => {
+    const dana = await founder("Dana Okoro", "Driftwood");
+    await updatePerson(dana.id, { fullName: "Dana Okoro", company: "Driftwood", roles: ["founder"], cadenceDays: 30 });
+    await talk(dana.id, "meeting", 90);
+    await atStage(dana.companyId, "passed", 1);
+    expect((await stepsOf(dana.id))[0].kind).toBe("reach_out");
+    const detail = await getCompany(dana.companyId, await ownerFeatures(OWNER), now);
+    expect(detail?.step).toMatchObject({ kind: "deal", title: "Tell Dana it's a pass, and why", dealOffer: "told" });
+  });
+
+  it("the company form saves when whoever sent the deal has since joined the company", async () => {
+    const { companyId } = await founder("Priya Shah", "Halcyon");
+    const paul = await person("Paul Reyes", "Riverbend", ["deal_source"]);
+    await setDealSource(companyId, paul.id);
+    await updatePerson(paul.id, { fullName: "Paul Reyes", company: "Halcyon", roles: ["deal_source"] });
+    await updateCompany(companyId, { name: "Halcyon", kind: "startup", sector: "Fintech", sourcePersonId: paul.id });
+    expect(await companyRow(companyId)).toMatchObject({ sector: "Fintech", sourcePersonId: paul.id });
+    // Recording someone who works there is still refused.
+    await setDealSource(companyId, null);
+    await expect(updateCompany(companyId, { name: "Halcyon", kind: "startup", sourcePersonId: paul.id })).rejects.toThrow("Paul Reyes works at Halcyon.");
+  });
+});

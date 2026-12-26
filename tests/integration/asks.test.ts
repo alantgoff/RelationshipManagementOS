@@ -6,13 +6,14 @@ import type { CandidateState, Role } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
 import { addCandidate, closeAsk, createAsk, removeCandidate, reopenAsk, setCandidateState, updateAsk } from "@/server/actions/asks";
 import { attempt } from "@/server/actions/attempt";
-import { archiveCompany, setDealStage } from "@/server/actions/companies";
+import { archiveCompany, markPassTold, setDealStage } from "@/server/actions/companies";
 import { logInteraction } from "@/server/actions/interactions";
 import { archivePerson, createPerson, mergePeople } from "@/server/actions/people";
 import { setShowAllFeatures } from "@/server/actions/progress";
 import { updateSettings } from "@/server/actions/settings";
 import { getDashboard } from "@/server/queries/dashboard";
 import { thisWeek } from "@/server/queries/next-steps";
+import { getPerson } from "@/server/queries/person";
 import { ownerFeatures, progressStats } from "@/server/queries/progress";
 import { actAs, resetDb, teardownDb } from "./helpers";
 
@@ -116,7 +117,7 @@ describe("PS-1: an ask is taken on, edited, closed and reopened", () => {
     expect(await refused(() => reopenAsk(askId))).toBe("Ask not found");
     expect(await refused(() => addCandidate(askId, theirs.id))).toBe("Ask not found");
     expect(await setCandidateState(candidateId, "idea", "asked")).toEqual({ moved: false, state: null });
-    await removeCandidate(candidateId);
+    expect(await removeCandidate(candidateId)).toEqual({ removed: false, state: null });
 
     actAs(OWNER);
     expect(await askRow(askId)).toMatchObject({ title: "VP Sales", status: "open" });
@@ -160,8 +161,12 @@ describe("who is put forward", () => {
     expect(await setCandidateState(id, "idea", "asked")).toEqual({ moved: false, state: "asked" });
     expect(await setCandidateState(id, "idea", "no_fit")).toEqual({ moved: false, state: "asked" });
     expect((await candRow(id)).stateSince).toEqual(since);
-    await removeCandidate(id);
-    expect(await setCandidateState(id, "asked", "introduced")).toEqual({ moved: false, state: null });
+    // "Remove" was on that page too: they have been asked, so they stay.
+    expect(await removeCandidate(id)).toEqual({ removed: false, state: "asked" });
+    expect((await candRow(id)).state).toBe("asked");
+    await setCandidateState(id, "asked", "idea");
+    expect(await removeCandidate(id)).toEqual({ removed: true, state: null });
+    expect(await setCandidateState(id, "idea", "asked")).toEqual({ moved: false, state: null });
   });
 
   it("the day the intro was made is set once, kept as they move on, and cleared by a step back", async () => {
@@ -256,7 +261,65 @@ describe("PS-5: an intro logged is an intro made", () => {
   });
 });
 
+describe("PS-5: the owner's own intro introduced nobody to the owner", () => {
+  const titles = async (id: string) => ((await week()).steps.get(id) ?? []).map((s) => s.title);
+  const counts = async (id: string) => {
+    const p = await getPerson(id);
+    return [p!.introsGiven, p!.introsReceived];
+  };
+
+  it("in either direction, and whether or not it was tapped as made first: no intro to follow up, nobody to thank", async () => {
+    const { raj, askId } = await okapi(30);
+    await logInteraction({ personId: raj.id, type: "call", summary: "Board prep", occurredAt: ago(25) });
+    const ines = await person("Ines Duarte", "Northwind", ["operator"]);
+    const kenji = await person("Kenji Watanabe", "Hollin", ["corporate"]);
+    await forward(askId, ines.id, "asked", 20);
+    await forward(askId, kenji.id, "introduced", 15);
+    await logInteraction({ personId: ines.id, type: "intro", summary: "Introduced Ines to Raj", introducedPersonId: raj.id, occurredAt: ago(15) });
+    await logInteraction({ personId: raj.id, type: "intro", summary: "Introduced Raj to Kenji", introducedPersonId: kenji.id, occurredAt: ago(15) });
+    for (const p of [raj, ines, kenji]) {
+      expect((await titles(p.id)).filter((t) => /intro|Thank/.test(t))).toEqual([]);
+      expect(await counts(p.id)).toEqual([0, 0]);
+    }
+    expect((await titles(raj.id))[0]).toMatch(/^Ask Raj how it went with /);
+  });
+
+  it("sends nobody a deal: a startup you are helping keeps its stage and has no source", async () => {
+    const lou = await person("Lou Lane", "Loom Labs", ["founder"]);
+    const { id: askId } = await createAsk({ companyId: lou.companyId, kind: "hire", title: "VP Sales" });
+    const ines = await person("Ines Duarte", "Northwind", ["operator"]);
+    await forward(askId, ines.id, "asked", 1);
+    const before = (await getDb().select().from(companies).where(eq(companies.id, lou.companyId)))[0];
+    const logged = await logInteraction({ personId: ines.id, type: "intro", summary: "Introduced Ines to Lou", introducedPersonId: lou.id });
+    expect(logged.sourced).toBeUndefined();
+    expect(logged.introduced).toHaveLength(1);
+    const after = (await getDb().select().from(companies).where(eq(companies.id, lou.companyId)))[0];
+    expect([after.sourcePersonId, after.dealStage]).toEqual([null, before.dealStage]);
+  });
+
+  it("someone on no ask who introduces you to a founder still did", async () => {
+    const { raj } = await okapi();
+    const paul = await person("Paul Okafor", "Elsewhere", ["deal_source"]);
+    await logInteraction({ personId: paul.id, type: "intro", summary: "Paul introduced Raj", introducedPersonId: raj.id, occurredAt: ago(2) });
+    expect(await titles(raj.id)).toContain("Follow up on Paul's intro");
+    expect([await counts(paul.id), await counts(raj.id)]).toEqual([[1, 0], [0, 1]]);
+  });
+});
+
 describe("PS-2: the steps asks give, through the loader", () => {
+  it("a founder who hasn't heard it's a pass hears that first; then the ask speaks again", async () => {
+    const amara = await person("Amara Obi", "Marlow Bio", ["founder"]);
+    const { id: askId } = await createAsk({ companyId: amara.companyId, kind: "customer", title: "A health system" });
+    await getDb().update(asks).set({ openedAt: ago(20) }).where(eq(asks.id, askId));
+    await setDealStage(amara.companyId, "passed");
+    await getDb().update(companies).set({ dealStageSince: ago(4) }).where(eq(companies.id, amara.companyId));
+    const steps = (await week()).steps.get(amara.id)!;
+    expect(steps[0].title).toBe("Tell Amara it's a pass, and why");
+    expect(steps.some((s) => s.kind === "ask")).toBe(false);
+    await markPassTold(amara.companyId);
+    expect(await askStep(amara.id)).toMatchObject({ title: "Find someone for Marlow Bio: A health system" });
+  });
+
   it("the lead contact is told to find someone; each person thought of is asked, then chased", async () => {
     const { raj, askId, companyId } = await okapi(5);
     expect(await askStep(raj.id)).toEqual({

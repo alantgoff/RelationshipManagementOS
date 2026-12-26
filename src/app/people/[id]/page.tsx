@@ -103,8 +103,8 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
                   <time className="text-xs text-muted" dateTime={i.occurredAt.toISOString()}>{ownerDay(i.occurredAt, timezone)}</time>
                 </div>
                 <p className="font-medium">{i.summary}</p>
-                {i.introducedPersonName && <p className="text-sm text-muted">Introduced to {i.introducedPersonName}</p>}
-                {i.viaPersonName && <p className="text-sm text-muted">Introduced by {i.viaPersonName}</p>}
+                {i.introducedPersonName && <p className="text-sm text-muted">{i.byOwner ? "You introduced them to" : "Introduced to"} {i.introducedPersonName}</p>}
+                {i.viaPersonName && <p className="text-sm text-muted">{i.byOwner ? "You introduced them to" : "Introduced by"} {i.viaPersonName}</p>}
                 {i.notes && <p className="whitespace-pre-wrap text-sm">{i.notes}</p>}
                 {i.followUps.length > 0 && (
                   <ul className="mt-1 grid gap-1 border-t border-border pt-2">

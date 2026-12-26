@@ -210,6 +210,8 @@ export const interactions = pgTable(
     introducedPersonId: uuid("introduced_person_id").references(() => people.id, {
       onDelete: "set null",
     }),
+    /** The owner made this intro, for an ask (spec 0008 section 1): neither person introduced the other to the owner. */
+    byOwner: boolean("by_owner").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

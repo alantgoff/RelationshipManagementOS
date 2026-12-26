@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { e2eDb, seedCompany, seedPerson, setRamp, thisWeekRow, uniq } from "./helpers";
 import { E2E_USER } from "./global-setup";
 
@@ -74,6 +74,9 @@ test.describe("what a portfolio company needs", () => {
     await row.getByRole("button", { name: "Back to idea" }).click();
     await expect(row).toContainText("Idea");
     await row.getByRole("button", { name: "Asked them" }).click();
+    await expect(row).toContainText("Asked today");
+    // On a phone the next button is under the same finger: a tap this soon would be the same tap.
+    await page.waitForTimeout(700);
     await row.getByRole("button", { name: "Intro made" }).click();
     await expect(row).toContainText("Introduced today");
 
@@ -92,6 +95,35 @@ test.describe("what a portfolio company needs", () => {
     await expect(closed).toContainText("Helped today");
     await closed.getByRole("button", { name: "Reopen" }).click();
     await expect(ask).toHaveCount(1);
+  });
+
+  test("a double tap is one tap: nothing slides under the finger and moves too", async ({ page }) => {
+    const { companyId, helper, helperId } = await okapi();
+    const first = await seedAsk(companyId, "VP Sales", 4);
+    await seedAsk(companyId, "Head of Finance", 3);
+    await seedCandidate(first, helperId, "idea", 1);
+    await page.goto(`/companies/${companyId}#asks`);
+    const row = asks(page).getByTestId("candidate").filter({ hasText: helper });
+    /** Tap where a button is, then again on the same spot as soon as the page has changed. */
+    const twice = async (button: Locator, changed: () => Promise<void>) => {
+      const box = (await button.boundingBox())!;
+      const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+      await page.mouse.click(x, y);
+      await changed();
+      await page.mouse.click(x, y);
+    };
+    await twice(row.getByRole("button", { name: "Asked them" }), () => expect(row).toContainText("Asked today"));
+    await page.waitForTimeout(700);
+    await page.reload();
+    await expect(row).toContainText("Asked today");
+
+    const open = asks(page).getByTestId("open-ask");
+    await expect(open).toHaveCount(2);
+    await twice(open.first().getByRole("button", { name: "Done" }), () => expect(open).toHaveCount(1));
+    await page.waitForTimeout(700);
+    await page.reload();
+    await expect(open).toHaveCount(1);
+    await expect(open).toContainText("Head of Finance");
   });
 
   test("an ask is edited in place, and one no longer needed is dropped", async ({ page }) => {

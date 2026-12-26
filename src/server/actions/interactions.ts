@@ -62,7 +62,8 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
     const occurredAt = fields.occurredAt ?? new Date();
     // An intro logged is an intro made (spec 0008 section 1): between someone put forward for an open ask and
     // anyone at the asking company, in either direction, it moves them to introduced, dated when it happened.
-    const made = introducedPersonId
+    // Being on an ask at all, at any state, says whose intro it was: the owner's, even when it was tapped as made first.
+    const between = introducedPersonId
       ? await tx
           .select({
             candidateId: askCandidates.id,
@@ -70,17 +71,17 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
             companyId: asks.companyId,
             company: companies.name,
             title: asks.title,
+            status: asks.status,
             from: askCandidates.state,
             since: askCandidates.stateSince,
           })
           .from(askCandidates)
           .innerJoin(people, and(eq(people.id, askCandidates.personId), eq(people.userId, userId)))
-          .innerJoin(asks, and(eq(asks.id, askCandidates.askId), eq(asks.userId, userId), eq(asks.status, "open")))
+          .innerJoin(asks, and(eq(asks.id, askCandidates.askId), eq(asks.userId, userId)))
           .innerJoin(companies, and(eq(companies.id, asks.companyId), eq(companies.userId, userId)))
           .where(
             and(
               eq(askCandidates.userId, userId),
-              inArray(askCandidates.state, ["idea", "asked"]),
               sql`(
                 (${askCandidates.personId} = ${input.personId} and ${asks.companyId} = (select p.company_id from people p where p.id = ${introducedPersonId} and p.user_id = ${userId}))
                 or (${askCandidates.personId} = ${introducedPersonId} and ${asks.companyId} = (select p.company_id from people p where p.id = ${input.personId} and p.user_id = ${userId}))
@@ -89,6 +90,8 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
           )
           .for("update", { of: askCandidates })
       : [];
+    if (between.length) await tx.update(interactions).set({ byOwner: true }).where(eq(interactions.id, row.id));
+    const made = between.filter((m) => m.status === "open" && (m.from === "idea" || m.from === "asked"));
     if (made.length) {
       const at = sql`least(${occurredAt.toISOString()}::timestamptz, now())`;
       await tx
@@ -96,11 +99,11 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
         .set({ state: "introduced", stateSince: at, introducedAt: sql`coalesce(${askCandidates.introducedAt}, ${at})`, updatedAt: new Date() })
         .where(and(eq(askCandidates.userId, userId), inArray(askCandidates.id, made.map((m) => m.candidateId))));
     }
-    const introduced: IntroducedByIntro[] = made;
+    const introduced: IntroducedByIntro[] = made.map(({ candidateId, name, companyId, company, title, from, since }) => ({ candidateId, name, companyId, company, title, from, since }));
     // An intro to someone at a startup nobody is credited with: the introducer sent it, and it
     // enters the deal flow at New if it was not there (spec 0007 section 2). The row is locked
-    // first, so a source or a deal that is already there is never replaced.
-    const [target] = introducedPersonId
+    // first, so a source or a deal that is already there is never replaced. The owner's own intro sent them nothing.
+    const [target] = introducedPersonId && between.length === 0
       ? await tx
           .select({ id: companies.id, name: companies.name, dealStage: companies.dealStage })
           .from(companies)

@@ -12,6 +12,7 @@ reachable, which is how every dev, demo and fresh install runs.
 | BOX | One field, "What happened?", on This week and on each person's page; a preview; Save; Undo | level 1 |
 | READ | The reader: who, when, what kind of contact, what was promised and by when, who introduced whom, reminders, tick-offs | n/a (no surface of its own) |
 | PLAIN | The assistant saves and answers by rule when no model answers | any level, with a phone connected |
+| DEAL | The same sentence records the company, its deal, who sent it and when to check back (section 6) | any level; the hint from level 3 |
 | ZONE | The owner's timezone taken from their browser until they choose one | level 1 |
 
 Two rules hold everywhere. **Nothing is invented:** every name, date and word
@@ -236,7 +237,132 @@ already typed over it. Saving Settings is still what marks the zone as
 chosen. An empty timezone is refused with "Enter a timezone, like
 America/New_York".
 
-## 6. Acceptance
+## 6. Companies and deals
+
+Pass 3 of spec 0007. The same field, reader and Undo also take the company, its
+deal and who sent it. The rules of 0007 sections 1 and 2 decide what a deal may
+do; this section only says which words mean which of them.
+
+**The examples this pass is built to.** Today is Saturday, December 26, 2026.
+Paul Osei is known. Halcyon, Petrel Freight (at Met), Quillbase, Corvid Security
+and Marlow Health (seed, raising $5,000,000) are startups with open deals.
+
+| # | The owner writes | What is saved |
+|---|------------------|---------------|
+| 1 | "Met Jane Kim, CEO of Acme, seed fintech, intro from Paul; check back in March" | New person Jane Kim, CEO, founder. New company Acme: startup, seed, fintech. Paul Osei introduced Jane and sent Acme. Meeting with Jane today. Acme at Tracking, check back Mon Mar 1 |
+| 2 | "Call with Ravi Menon, founder of Tidewell, raising $3M seed. Send him the memo Friday" | New person Ravi Menon, founder. New company Tidewell: startup, seed, raising $3,000,000. Call today, with the promise "Send him the memo", due Fri Jan 1. Tidewell at Met |
+| 3 | "Passed on Halcyon because the market is too small" | Halcyon at Passed; reason "the market is too small" |
+| 4 | "Moving Petrel Freight to diligence" | Petrel Freight from Met to Diligence |
+| 5 | "Too early for Quillbase, check back in 3 months" | Quillbase at Tracking, check back Fri Mar 26 |
+| 6 | "We invested in Corvid Security" | Corvid Security at Invested, now a portfolio company |
+| 7 | "Marlow Health is raising a $12M Series A" | Marlow Health: Series A (was Seed), raising $12,000,000 (was $5,000,000) |
+| 8 | "Lunch with Maya Lind from Benchmark" | New person Maya Lind. New company Benchmark, kind Other, no deal. Lunch today |
+| 9 | "Might pass on Halcyon", "Sequoia passed on Halcyon" | Nothing: shown under "Didn't read" |
+
+**Which company** (`companies.ts`). The owner's companies match on name without
+case or spacing. One edit away on a word of five letters or more is `maybe`,
+never taken silently. A company whose name is an everyday word (Ramp, Front)
+counts only when capitalised or in a company slot. An unknown company is 1 to 3
+capitalised words in a slot: after "at | from | of" beside a person or a title,
+the object of a stage phrase ("passed on {Co}"), or the subject of "is raising".
+In all-lowercase text only known companies are read. An archived company is
+named, never written to: "{Co} is archived. Restore it first."
+
+**A company where a person is expected** ("Call with Halcyon") means the one
+unarchived person there. With several, the preview asks which. With none, the
+clause goes to leftover with "Who at {Co}?".
+
+**What the words say about it.**
+
+- *Title.* "{P}, {title} of | at {Co}" and "{Co}'s {title}" give a new person
+  that title. "founder", "co-founder" and "cofounder" add the founder role; so
+  does CEO or CTO when the sentence has a deal cue. "investor at" adds the
+  investor role. No other role is guessed.
+- *Round.* pre-seed, seed, series A, series B; series C and later, and growth,
+  are `growth`. Never from "seed investor", "seed fund" or the like.
+- *Raising.* "raising $3M | 3m | 750k", "$3M seed". A valuation ("at $20M post")
+  is not what they are raising; it stays in the summary.
+- *Sector.* A word from a short list in `lexicon.ts` (fintech, climate,
+  healthcare, …) or a sector the owner already uses, in the owner's spelling
+  when they have one. It fills an empty sector and never replaces one.
+- *Kind.* 0007's `kindForRoles`, or `startup` when there is a deal cue.
+
+A **deal cue** is a round, raising, a stage phrase, "too early" or "check back".
+Only a deal cue, or an intro under 0007's own rule, starts a deal: lunch with
+someone at a bank does not.
+
+A round or amount that differs from the one on file replaces it, and the preview
+shows both. A known person's employer is never changed: when the sentence puts
+them somewhere else, the line says "{P} is at {Co} on file; I left that alone."
+One with no company is linked.
+
+**Moving the deal.** First person, or the company as subject, stated as done or
+being done:
+
+| Stage | Phrases |
+|-------|---------|
+| `met` | a meeting or call in the same sentence that starts the deal |
+| `diligence` | "moving {Co} to diligence", "started diligence on {Co}", "in diligence with" |
+| `partner_meeting` | "taking {Co} to partner meeting \| the partners \| IC" |
+| `term_sheet` | "sent {Co} a term sheet", "term sheet out to {Co}" |
+| `won` | "we \| I invested in {Co}", "{Co} signed our term sheet" |
+| `passed` | "passed on {Co}", "passing on {Co}", "we're passing on"; the reason follows "because", "since", ":" or a dash |
+| `lost` | "lost {Co} to {X}", "{Co} went with {X}"; the reason is those words |
+| `tracking` | "too early for {Co}", "tracking {Co}", "parking {Co}", or a check-back as below |
+
+Nothing is read when the phrase is negated, a question, conditional or unsure
+(might, may, thinking about, if, probably), still to come ("will pass Friday" is
+a promise), about someone else ("Sequoia passed on"), or "pass {Co} on to". An
+existing deal at New is not moved by a logged meeting: the next step offers that
+(0007 section 2). A stage the deal already has is not saved again.
+
+**Check back.** "Check back", "circle back" or "look again" with a day 30 or more
+days out puts a deal at Tracking with that `revisit_on`, when the deal is new in
+this sentence or at New, Met or Tracking. Sooner than that, or for a deal in
+diligence or beyond, it is a reminder on the person, so an active deal is never
+parked by a stray phrase. "Too early", "tracking" and "parking" always track.
+For a check-back only, a month alone means its first day ("in March" is March 1,
+the next one to come); a promise keeps 0005's reading. No day at all means 0007's
+90 days, marked `assumedDate`.
+
+**Who sent it.** "intro from {A}", "via {A}" and "{A} sent me {Co}" credit A. With
+a person at the company in the sentence it is an intro, which sets the source as
+logging one does today, and "Met {B} … intro from {A}" also logs the meeting with
+B. With no person there, only the source is set. A source already on file is
+never replaced ("Paul Osei already sent you {Co}; I left that alone"), and
+someone at the company itself is never its source.
+
+**The plan.** `CapturePlan` and `ConfirmedPlan` gain `companies: CompanyRef[]`
+(`c1`, `c2`, …, the same statuses as people), and `PlanItem` gains `company`
+(fields to write, each with the value it replaces) and `deal` (stage, `from`,
+`revisitOn`, `passReason`, source). The two rules at the top of this spec hold for
+them. `confident` also needs every company `known` or `new`, and nothing left
+alone.
+
+| Item | Line |
+|------|------|
+| new company | "New company: {Co}. {Kind}[, {round}][, {sector}][, raising {amount}]" |
+| changed company | "{Co}: {Series A} (was {Seed})" |
+| deal, started | "{Co}: in your deal flow at {Stage}" |
+| deal, moved | "{Co}: {Stage}, was {Stage}"; Tracking adds ", check back {Mon Mar 1}"; Passed and Lost add ". Reason: {words}" |
+| source | "{A} sent you {Co}" |
+
+**Saving.** Two assistant tools, `save_company` and `set_deal_stage`, wrap the
+actions in `src/server/actions/companies.ts`, live in `src/agent/company-tools.ts`,
+and are also offered to the model: this is 0007's "moving a deal by text".
+`compilePlan` puts `save_company` first, then people, then conversations (an intro
+credits its sender), then `set_deal_stage`, then the rest. `set_deal_stage` carries
+the stage the preview showed and refuses if the deal has moved since.
+
+Undo removes a company this turn created only while nobody else is linked to it
+and nothing on it has changed. On one that existed it puts back each field, the
+stage and the stage's clock, only where they still hold what was saved.
+
+**Surfaces.** No new control. The field's hint at level 3 is "Met Jane Kim, CEO of
+Acme, raising a seed". Below level 3 a deal in a sentence is still saved and shows
+read-only, as 0003 has it.
+
+## 7. Acceptance
 
 - SS-1 "Coffee with Dana yesterday, send her the memo by Friday" (one Dana)
   previews one meeting dated yesterday and one promise due Friday; Save writes
@@ -269,10 +395,26 @@ America/New_York".
   first page; one who has keeps theirs. "Yesterday" typed at 9 pm in New York
   is yesterday in New York.
 - SS-13 Level 1 gains exactly one field and no other control.
+- SS-14 Each example in section 6 previews and saves exactly what its row says,
+  in the browser; one Undo puts everything back, the stage clock included.
+- SS-15 Over the test corpus, a hedge, negation, question, plan or someone else's
+  decision never moves a deal, and a sentence with no deal cue and no intro never
+  starts one.
+- SS-16 "Check back" 29 days out is a reminder and 30 days out is Tracking; for a
+  deal in diligence or beyond it is always a reminder.
+- SS-17 A source, a sector or a person's employer already on file is never
+  replaced; a replaced round or amount shows its old value before saving.
+- SS-18 A deal that moved between preview and Save is not moved again, and the
+  owner is told.
+- SS-19 Another owner's company is never matched, shown, written or undone.
+- SS-20 With no model, a texted example 3 moves the deal, says so, and `undo`
+  reverses it.
 
-## 7. Not in this pass
+## 8. Not in this pass
 
 Questions beyond the two above and People search by sentence; birthdays and
 other dates read from notes; a model re-reading what the rules could not;
 profile changes read from a sentence ("Marcus joined Northwind"); languages
-other than English and day/month order.
+other than English and day/month order; portfolio asks from a sentence (spec
+0008); a field on the company or Deals page; LP stages; renaming a company; the
+founder having been told of a pass.

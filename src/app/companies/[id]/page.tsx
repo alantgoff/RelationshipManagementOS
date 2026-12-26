@@ -37,6 +37,31 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
   const facts = [COMPANY_KIND_LABELS[c.kind], roundAndSector(c), c.location].filter(Boolean).join(" · ");
   const here = people.filter((p) => p.archivedAt == null);
 
+  // Once a deal is behind the owner, what the company needs comes first. Not on the day it closes, nor while a new
+  // round is worked: the deal is the matter at hand, and its card stays where it is under the picker that moved it.
+  const daysAtStage = c.dealStageSince ? daysSince(c.dealStageSince, now, tz) : null;
+  const asksFirst = c.kind === "portfolio" && (c.dealStage == null || (c.dealStage === "won" && daysAtStage !== 0));
+  const dealCard = (
+    <DealCard
+      key="deal"
+      detail={detail}
+      controls={controls}
+      people={outsiders}
+      daysAtStage={daysAtStage}
+    />
+  );
+  const asksSection = (
+    <AsksSection
+      key="asks"
+      company={c}
+      open={asks.open}
+      closed={asks.closed}
+      controls={f.portfolio && !archived && (c.kind === "startup" || c.kind === "portfolio")}
+      people={outsiders}
+      timeZone={tz}
+    />
+  );
+
   return (
     <div className="grid gap-6">
       <header className="card grid gap-3">
@@ -59,21 +84,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
         {c.notes && <p className="whitespace-pre-wrap text-sm border-t border-border pt-3">{c.notes}</p>}
       </header>
 
-      <DealCard
-        detail={detail}
-        controls={controls}
-        people={outsiders}
-        daysAtStage={c.dealStageSince ? daysSince(c.dealStageSince, now, tz) : null}
-      />
-
-      <AsksSection
-        company={c}
-        open={asks.open}
-        closed={asks.closed}
-        controls={f.portfolio && !archived && (c.kind === "startup" || c.kind === "portfolio")}
-        people={outsiders}
-        timeZone={tz}
-      />
+      {asksFirst ? [asksSection, dealCard] : [dealCard, asksSection]}
 
       <div className="grid gap-6 md:grid-cols-[2fr_1fr]">
         <section aria-labelledby="timeline" className="grid content-start gap-3">

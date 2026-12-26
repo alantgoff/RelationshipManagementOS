@@ -98,8 +98,9 @@ export function describePlan(plan: CapturePlan, today: string, text = ""): Previ
         return [{ text: `Remember about ${person(i.who)}: ${i.fact}`, from: from(i.span) }];
       case "deal": {
         const out: PreviewLine[] = [];
-        if (i.source) out.push({ text: `${person(i.source)} sent you ${company(i.company)}`, from: from(i.span) });
         const moved = i.stage !== i.from;
+        // The words the deal was read from sit beside its own line when it has one.
+        if (i.source) out.push({ text: `${person(i.source)} sent you ${company(i.company)}`, from: moved || i.revisitOn ? undefined : from(i.span) });
         if (!moved && !i.revisitOn && !i.passReason) return out;
         const label = DEAL_STAGE_LABELS[i.stage];
         const where = i.from === null ? `in your deal flow at ${label}` : moved ? `${label}, was ${DEAL_STAGE_LABELS[i.from]}` : label;

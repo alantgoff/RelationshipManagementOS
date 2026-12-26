@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { describePlan } from "@/domain/language/describe";
 import { addDays } from "@/lib/time";
 import { COMPANIES, deals, lines, NOT_MOVES, read, TODAY } from "./language-fixtures";
 
@@ -32,6 +33,13 @@ describe("the agreed examples (SS-14)", () => {
     const later = "Met Jane Kim, CEO of Acme, seed fintech. Marcus introduced us. Raising $2M. Too early";
     expect(deals(later)).toEqual([expect.objectContaining({ stage: "tracking" })]);
     expect(read(later).companies.map((c) => c.label)).toEqual(["Acme"]);
+  });
+
+  it("puts the owner's words beside the line they gave", () => {
+    const text = "Met Jane Kim, CEO of Acme, seed fintech, intro from Paul; check back in March";
+    const shown = describePlan(read(text), TODAY, text);
+    expect(shown.find((l) => l.text.startsWith("Acme:"))?.from).toBe("check back in March");
+    expect(shown.find((l) => l.text === "Paul Osei sent you Acme")?.from).toBeUndefined();
   });
 
   it("never moves a company already backed by a phrase that names none", () => {

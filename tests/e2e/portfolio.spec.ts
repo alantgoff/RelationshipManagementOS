@@ -150,6 +150,8 @@ test.describe("what a portfolio company needs", () => {
     await expect(row).toBeVisible();
     await row.getByRole("button", { name: "Remove" }).click();
     await expect(row).toHaveCount(0);
+    // "No longer needed" can slide under the finger that tapped Remove, where a tap within half a second counts as the same one.
+    await page.waitForTimeout(600);
     await ask.getByRole("button", { name: "No longer needed" }).click();
     await expect(ask).toHaveCount(0);
     await expect(asks(page).getByTestId("closed-ask")).toContainText("no longer needed");

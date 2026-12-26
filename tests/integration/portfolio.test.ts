@@ -6,7 +6,7 @@ import { getDb } from "@/db/client";
 import { agentTurns, askCandidates, asks, companies, people } from "@/db/schema";
 import type { CandidateState, Role } from "@/domain/enums";
 import { featuresAt } from "@/domain/progression";
-import { addCandidate, closeAsk, createAsk, removeCandidate, reopenAsk } from "@/server/actions/asks";
+import { addCandidate, closeAsk, createAsk, removeCandidate, reopenAsk, setCandidateState } from "@/server/actions/asks";
 import { archiveCompany, createCompany, setDealStage } from "@/server/actions/companies";
 import { logInteraction } from "@/server/actions/interactions";
 import { archivePerson, createPerson, updatePerson } from "@/server/actions/people";
@@ -230,6 +230,7 @@ describe("a company's asks and the people on them", () => {
       { title: "VP Sales", company: "Larkspur", status: "open", state: "asked", daysAtState: 9 },
       { title: "CFO", company: "Okapi", status: "done", state: "helped", daysAtState: 8 },
     ]);
+    await setCandidateState(candidate, "asked", "idea");
     await removeCandidate(candidate);
     expect((await helpingWith(ines.id, NOW)).map((h) => h.title)).toEqual(["CFO"]);
   });

@@ -143,7 +143,8 @@ export async function personDossier(id: string, ctx: ToolContext): Promise<strin
     lines.push(
       "Recent timeline:",
       ...p.timeline.slice(0, 8).map((i) => {
-        const extra = i.introducedPersonName ? ` (introduced to ${i.introducedPersonName})` : i.viaPersonName ? ` (introduced by ${i.viaPersonName})` : "";
+        const other = i.introducedPersonName ?? i.viaPersonName;
+        const extra = i.byOwner && other ? ` (the owner introduced them to ${other})` : i.introducedPersonName ? ` (introduced to ${i.introducedPersonName})` : i.viaPersonName ? ` (introduced by ${i.viaPersonName})` : "";
         const notes = i.notes ? ` — ${i.notes.slice(0, 160)}` : "";
         return `- ${localDate(i.occurredAt, ctx.tz)} ${i.type}: ${i.summary}${extra}${notes}`;
       }),

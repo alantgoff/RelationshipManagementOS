@@ -132,7 +132,12 @@ function useCandidateMove(candidateId: string, name: string) {
       if (moved || state === to) say(null);
       else say(state ? `${name} was already at ${CANDIDATE_STATE_LABELS[state]}. Nothing changed.` : `${name} is no longer on this ask. Nothing changed.`);
     });
-  return { pending, move };
+  const remove = () =>
+    run(async () => {
+      const { state } = await act(removeCandidate, candidateId);
+      say(state ? `${name} is already at ${CANDIDATE_STATE_LABELS[state]}, so they stay on this ask.` : null);
+    });
+  return { pending, move, remove };
 }
 
 /** The one-tap move of someone on an ask: "Asked them", "Intro made", "They helped". */
@@ -161,8 +166,7 @@ export function MoveCandidateButton({ candidateId, name, from, to, className = "
  * an idea can be taken off altogether.
  */
 export function CandidateControls({ candidateId, name, state }: { candidateId: string; name: string; state: CandidateState }) {
-  const { pending, move } = useCandidateMove(candidateId, name);
-  const { pending: removing, run } = useAction();
+  const { pending, move, remove } = useCandidateMove(candidateId, name);
   const next = CANDIDATE_NEXT[state];
   const about = <span className="sr-only">: {name}</span>;
   // One step back, for a tap that was a mistake.
@@ -172,7 +176,7 @@ export function CandidateControls({ candidateId, name, state }: { candidateId: s
       {next && <MoveCandidateButton candidateId={candidateId} name={name} from={state} to={next} className="btn py-1 min-h-8" />}
       {next && <button type="button" className={QUIET_LINK} disabled={pending} onClick={() => move(state, "no_fit")}>No fit{about}</button>}
       {back && <button type="button" className={QUIET_LINK} disabled={pending} onClick={() => move(state, back)}>Back to {CANDIDATE_STATE_LABELS[back].toLowerCase()}{about}</button>}
-      {state === "idea" && <button type="button" className={QUIET_LINK} disabled={removing} onClick={() => run(() => act(removeCandidate, candidateId))}>Remove{about}</button>}
+      {state === "idea" && <button type="button" className={QUIET_LINK} disabled={pending} onClick={remove}>Remove{about}</button>}
     </span>
   );
 }

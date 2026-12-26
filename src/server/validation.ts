@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { DEAL_SOURCE_QUALITIES, INTERACTION_TYPES, LP_STAGES, ROLES } from "@/domain/enums";
+import { ASK_KINDS, CANDIDATE_STATES, COMPANY_KINDS, DEAL_SOURCE_QUALITIES, DEAL_STAGES, INTERACTION_TYPES, LP_STAGES, ROLES, ROUNDS } from "@/domain/enums";
+import { isValidTimeZone } from "@/lib/time";
 
 const optionalText = z
   .string()
@@ -33,8 +34,57 @@ export const personInput = z.object({
   cadenceDays: z.coerce.number().int().min(1).max(3650).nullable().optional(),
   lpStage: z.enum(LP_STAGES).nullable().optional(),
   dealSourceQuality: z.enum(DEAL_SOURCE_QUALITIES).nullable().optional(),
+  /**
+   * On an edit that changes `company`: "rename" renames the company they are linked to, for
+   * everyone there; "move" (or nothing) links them to the company of the new name. Never stored.
+   */
+  companyChange: z.enum(["rename", "move"]).optional(),
+  /**
+   * On an edit: the company name the form opened with. A form whose company was not touched leaves the
+   * link alone, whatever has happened to it since; a rename applies only to the company it named. Never stored.
+   */
+  companyWas: optionalText,
 });
 export type PersonInput = z.input<typeof personInput>;
+/** A new person has no company to rename, so what an edit says about one is dropped. */
+export const newPersonInput = personInput.omit({ companyChange: true, companyWas: true });
+
+/** The company form (spec 0007). The deal's stage, check-back date and pass reason move through the deal actions. */
+export const companyInput = z.object({
+  name: z.string().trim().min(1, "Name is required").max(200),
+  kind: z.enum(COMPANY_KINDS).default("other"),
+  domain: optionalText,
+  sector: optionalText,
+  round: z.enum(ROUNDS).nullable().optional(),
+  location: optionalText,
+  notes: z.string().trim().max(20_000).transform((s) => (s === "" ? null : s)).nullable().optional(),
+  /** What they are raising, in whole US dollars. */
+  raisingUsd: z.number().int("Use whole dollars").min(0).nullable().optional(),
+  /** Who sent the deal: one of the owner's people. */
+  sourcePersonId: z.uuid().nullable().optional(),
+});
+export type CompanyInput = z.input<typeof companyInput>;
+
+export const dealStageInput = z.enum(DEAL_STAGES);
+
+/** What can travel with a deal's move: the day to check back (tracking) and why it ended (passed, lost). */
+export const dealStageOptions = z.object({
+  revisitOn: z.iso.date("The check back date must be a real day, written YYYY-MM-DD").nullable().optional(),
+  passReason: optionalText,
+});
+
+/** What a company needs (spec 0008): the title is the ask in a few words ("VP Sales"). */
+export const askFields = z.object({
+  kind: z.enum(ASK_KINDS),
+  title: z.string().trim().min(1, "Say what they need, in a few words").max(200),
+  detail: optionalText,
+});
+export const askInput = askFields.extend({ companyId: z.uuid() });
+export type AskInput = z.input<typeof askInput>;
+export type AskFields = z.input<typeof askFields>;
+
+export const candidateStateInput = z.enum(CANDIDATE_STATES);
+export const candidateNote = z.string().trim().max(500).transform((s) => (s === "" ? null : s)).nullable().optional();
 
 export const followUpInput = z.object({
   description: z.string().trim().min(1).max(500),
@@ -60,7 +110,12 @@ export const reminderInput = z.object({
 export type ReminderInput = z.input<typeof reminderInput>;
 
 export const settingsInput = z.object({
-  timezone: z.string().trim().min(1).max(64),
+  timezone: z
+    .string()
+    .trim()
+    .min(1, "Enter a timezone, like America/New_York")
+    .max(64)
+    .refine((tz) => isValidTimeZone(tz), "Unknown timezone; use an IANA name like America/New_York"),
   defaultCadences: z.partialRecord(z.enum(ROLES), z.coerce.number().int().min(1).max(3650)),
 });
 export type SettingsInput = z.input<typeof settingsInput>;

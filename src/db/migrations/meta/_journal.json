@@ -8,6 +8,90 @@
       "when": 1789234297394,
       "tag": "0000_init",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1794882866231,
+      "tag": "0001_headless_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794885948801,
+      "tag": "0002_agent_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795037613177,
+      "tag": "0003_agent_queue_fixes",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795804512574,
+      "tag": "0004_guided_ramp",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795804854775,
+      "tag": "0005_agent_audit_scrub",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797895327428,
+      "tag": "0006_lp_stage_clock",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797969185881,
+      "tag": "0007_timezone_chosen",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797970639824,
+      "tag": "0008_companies",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797987212017,
+      "tag": "0009_cadence_set_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798009353119,
+      "tag": "0010_pass_told_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798024739971,
+      "tag": "0011_asks",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798247928285,
+      "tag": "0012_check_back_picked",
+      "breakpoints": true
     }
   ]
 }

@@ -12,7 +12,9 @@ import {
   type ColumnMapping,
   type CsvTarget,
 } from "@/domain/csv";
+import { ROLE_LABELS, ROLE_ORDER } from "@/domain/enums";
 import { importPeople, type DuplicateDecision, type ImportResult } from "@/server/actions/import";
+import { act } from "@/lib/act";
 
 interface Existing {
   id: string;
@@ -71,7 +73,7 @@ export function ImportWizard({ existing }: { existing: Existing[] }) {
   function confirm() {
     start(async () => {
       try {
-        const r = await importPeople({ people: mapped.people, decisions });
+        const r = await act(importPeople, { people: mapped.people, decisions });
         setResult(r);
         setStep("done");
         router.refresh();
@@ -100,7 +102,8 @@ export function ImportWizard({ existing }: { existing: Existing[] }) {
             onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])}
           />
           <p className="text-xs text-muted">
-            First row must be headers. Roles and tags may be separated by commas, semicolons, or pipes.
+            One row per person, with headers in the first row: name, company, email, roles. Roles can be Founder, LP, Deal source,
+            Operator and so on; separate several roles or tags with commas, semicolons or pipes.
           </p>
         </div>
       )}
@@ -160,11 +163,19 @@ export function ImportWizard({ existing }: { existing: Existing[] }) {
           )}
           <div className="max-h-64 overflow-auto rounded border border-border">
             <table className="w-full text-xs">
-              <thead className="text-left text-muted"><tr><th className="px-2 py-1">Name</th><th className="px-2 py-1">Email</th><th className="px-2 py-1">Roles</th><th className="px-2 py-1">Tags</th></tr></thead>
+              <thead className="text-left text-muted">
+                <tr>
+                  {["Name", "Company", "Email", "Roles", "Tags"].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}
+                </tr>
+              </thead>
               <tbody>
                 {mapped.people.slice(0, 200).map((p, i) => (
                   <tr key={i} className="border-t border-border">
-                    <td className="px-2 py-1">{p.fullName}</td><td className="px-2 py-1">{p.email ?? ""}</td><td className="px-2 py-1">{p.roles.join(", ")}</td><td className="px-2 py-1">{p.tags.join(", ")}</td>
+                    <td className="px-2 py-1">{p.fullName}</td>
+                    <td className="px-2 py-1">{p.company ?? ""}</td>
+                    <td className="px-2 py-1">{p.email ?? ""}</td>
+                    <td className="px-2 py-1">{ROLE_ORDER.filter((r) => p.roles.includes(r)).map((r) => ROLE_LABELS[r]).join(", ")}</td>
+                    <td className="px-2 py-1">{p.tags.join(", ")}</td>
                   </tr>
                 ))}
               </tbody>

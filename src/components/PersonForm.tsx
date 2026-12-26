@@ -4,11 +4,13 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import {
   DEAL_SOURCE_QUALITIES,
+  DEAL_STAGE_LABELS,
   LP_STAGES,
   LP_STAGE_LABELS,
   ROLE_LABELS,
   ROLE_ORDER,
   type DealSourceQuality,
+  type DealStage,
   type LpStage,
   type Role,
 } from "@/domain/enums";
@@ -88,6 +90,7 @@ export function PersonForm({
   cadenceOverrides = {},
   features,
   companies = [],
+  leaves = null,
 }: {
   initial: PersonFormValues;
   cadenceOverrides?: Partial<Record<Role, number>>;
@@ -95,6 +98,8 @@ export function PersonForm({
   features: FormFeatures;
   /** Every name the owner's companies hold: offered in the Company box, and what a changed name is compared with. */
   companies?: readonly { name: string; archived: boolean }[];
+  /** The deal that would have nobody attached if they moved: they are the only one there. */
+  leaves?: { company: string; stage: DealStage } | null;
 }) {
   const router = useRouter();
   // Before custom cadences unlock, a new person starts at "every month" so they show up on This week.
@@ -110,6 +115,7 @@ export function PersonForm({
   const linked = v.id ? initial.company.trim() : "";
   const typed = v.company.trim();
   const edit: CompanyEdit = linked && typed ? companyEdit(linked, typed, companies.map((c) => c.name)) : { kind: "same" };
+  const moves = edit.kind === "existing" || (edit.kind === "new" && companyChange === "move");
   const suggestions = companies.filter((c) => !c.archived);
   const who = v.preferredName.trim() || v.fullName.trim().split(/\s+/)[0];
   const suggested = defaultCadenceForRoles(v.roles, cadenceOverrides);
@@ -131,7 +137,7 @@ export function PersonForm({
     start(async () => {
       try {
         if (v.id) {
-          await act(updatePerson, v.id, change ? { ...toInput(v), companyChange: change } : toInput(v));
+          await act(updatePerson, v.id, { ...toInput(v), companyWas: initial.company, ...(change ? { companyChange: change } : {}) });
           router.push(`/people/${v.id}`);
         } else {
           const { id } = await act(createPerson, toInput(v));
@@ -189,6 +195,11 @@ export function PersonForm({
             </label>
             {unanswered && !companyChange && <p id="company-change-missing" role="alert" className="text-sm text-red-700">Choose one to save.</p>}
           </fieldset>
+        )}
+        {moves && leaves && (
+          <p role="status" className="mt-1 text-sm" data-testid="deal-left-behind">
+            {leaves.company}&apos;s deal ({DEAL_STAGE_LABELS[leaves.stage]}) stays there, with nobody attached.
+          </p>
         )}
       </div>
       {f.details && (

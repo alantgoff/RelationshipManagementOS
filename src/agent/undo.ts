@@ -1,10 +1,11 @@
 import { and, count, desc, eq, gte, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { agentActions, agentTurns, channelMessages, companies, interactions, memoryFacts, pendingActions, people, reminders } from "@/db/schema";
+import { agentActions, agentTurns, askCandidates, channelMessages, companies, interactions, memoryFacts, pendingActions, people, reminders } from "@/db/schema";
 import { clearDeal, setDealSource } from "@/server/actions/companies";
 import { deleteInteraction, setFollowUpDone } from "@/server/actions/interactions";
 import { archivePerson, updatePerson } from "@/server/actions/people";
 import { deleteReminder } from "@/server/actions/reminders";
+import { backToOther } from "@/server/company-helpers";
 import { getPerson } from "@/server/queries/person";
 import { revalidateApp } from "@/server/revalidate";
 import type { PersonInput } from "@/server/validation";
@@ -53,6 +54,13 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
       await deleteInteraction(op.id).catch((err) => {
         if (!notFound(err)) throw err;
       });
+      // Whoever it showed as introduced goes back to where they were, unless they have moved on since.
+      for (const i of op.introduced ?? []) {
+        await db
+          .update(askCandidates)
+          .set({ state: i.from, stateSince: new Date(i.since), introducedAt: null, updatedAt: new Date() })
+          .where(and(eq(askCandidates.id, i.candidateId), eq(askCandidates.userId, userId), eq(askCandidates.state, "introduced")));
+      }
       return op.sourced ? unsource(op.sourced, userId) : null;
     case "delete_person": {
       const owned = and(eq(people.id, op.id), eq(people.userId, userId));
@@ -105,6 +113,7 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
         else skipped.push(field);
       }
       if (Object.keys(restore).length) await updatePerson(op.id, { ...now, ...restore });
+      if (op.raised && !skipped.includes("roles")) await backToOther(op.raised.companyId, op.raised.kind);
       return skipped.length ? `left ${skipped.join(", ")} alone because it changed since` : null;
     }
     case "restore_lp": {
@@ -116,8 +125,9 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
       if (op.after && (row.stage !== op.after.stage || row.commitment !== op.after.commitmentUsd)) {
         return "left the LP stage alone because it changed since";
       }
-      // Remove only the roles the tool added; roles added since stay.
-      const roles = op.rolesAdded ? row.roles.filter((role) => !op.rolesAdded!.includes(role)) : (op.roles ?? row.roles);
+      // Take off only the roles the tool added and put back only those it took off; roles added since stay.
+      const kept = op.rolesAdded ? row.roles.filter((role) => !op.rolesAdded!.includes(role)) : (op.roles ?? row.roles);
+      const roles = [...new Set([...kept, ...(op.rolesRemoved ?? [])])];
       await db
         .update(people)
         .set({
@@ -129,6 +139,7 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
           updatedAt: new Date(),
         })
         .where(and(eq(people.id, op.id), eq(people.userId, userId)));
+      if (op.raised) await backToOther(op.raised.companyId, op.raised.kind);
       revalidateApp([`/people/${op.id}`]);
       return null;
     }

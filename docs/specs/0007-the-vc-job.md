@@ -89,7 +89,8 @@ Migration: one company per owner and distinct company name already on people
 
 A company of kind `startup` can carry a deal: `deal_stage`,
 `deal_stage_since` (set whenever the stage changes, as the LP clock is),
-`revisit_on` (a date), `source_person_id` (who sent it), `raising_usd`,
+`revisit_on` (a date) and `revisit_set_at` (when that day was last picked),
+`source_person_id` (who sent it), `raising_usd`,
 `pass_reason`, `pass_told_at` (the founder already knows of the pass; section 3).
 
 | stage | label | meaning |
@@ -106,9 +107,11 @@ A company of kind `startup` can carry a deal: `deal_stage`,
 
 `setDealStage(companyId, stage, { revisitOn?, passReason? })` and
 `advanceDealStage(companyId, from, to)` (stale-safe, like `advanceLpStage`).
-Moving to `won` sets kind `portfolio`; moving a `won` deal to any other stage
-(a mistaken tap put right) sets it back to `startup`, while a portfolio
-company that was never won keeps its kind. Moving to `tracking` without a date
+Moving to `won` sets kind `portfolio` and notes what the company was
+(`kind_before_won`). Moving a `won` deal to another stage within 7 days is a
+mistaken tap put right: the company goes back to `startup`, unless it was
+portfolio already. Later than that it is a new round in a company the fund
+holds, which stays `portfolio` whatever becomes of the round. Moving to `tracking` without a date
 sets `revisit_on` 90 days out; leaving `tracking` clears it. `pass_reason` is
 kept only on `passed` and `lost`. Setting a stage on a company that is not a
 startup makes it one. Logging a first meeting or call with someone at a `new`
@@ -130,7 +133,8 @@ form and the deal card refuse such a person in words ("{Name} works at {Co}.
 Leave "who sent it" empty for a deal that came to you directly."), an intro
 between two people at the same company sources nothing and starts no deal, and
 a source who later joins the company is no longer read as its source by the
-steps, the Deals page or the notes (the stored link is left alone).
+steps, the Deals page or the notes (the stored link is left alone, and saving
+the company form with it unchanged is not refused).
 
 ## 3. Next steps from the deal (`src/domain/deal-steps.ts`)
 
@@ -157,11 +161,12 @@ telling them how it went (a person's own last contact and health still count
 notes). The stage is often recorded days after the conversation it is about,
 so the rules read the log where the log knows better than the stage clock: a
 **recent** meeting or call is one no more than 14 days before the stage was
-set, or any time after it.
+set, or any time after it. It is measured from the stage, never from today, so
+a call does not stop counting as the days pass.
 
 | When | Step (title) | Why | Urgency, score |
 |------|--------------|-----|----------------|
-| `new`, a meeting or call since the deal, or in the last 14 days | "Move {Co} to Met" (one tap, `dealStageTo: met`) | "You spoke {ago}, but the deal still says New." | soon, 64 |
+| `new`, a recent meeting or call | "Move {Co} to Met" (one tap, `dealStageTo: met`) | "You spoke {ago}, but the deal still says New." | soon, 64 |
 | `new`, only email or messages since the deal | "Book a first call with {Co}" | "You reached out {ago}; no call yet." | later, 30; soon, 62 once quiet 7 days; now, 68 once quiet 14 (5 and 10 days when someone sent it) |
 | `new`, nothing since the deal, sent by someone | "Take {Source}'s intro to {Co}" | "{Source} sent you {Co} {ago}." | now, 84 |
 | `new`, nothing since the deal, no source | "Reach out to {Co}" | "New in your deal flow {ago}; nothing logged yet." (with older contact on file: "…; you were last in touch {ago}.") | soon, 58; now, 66 at stage 7 days |
@@ -173,7 +178,7 @@ set, or any time after it.
 | `term_sheet`, quiet 2 days or more | "Close {Co}: where is the term sheet?" | "Term sheet out for {n} days." | now, 88 |
 | `tracking`, `revisit_on` 1 to 7 days away | "Check back with {Co}" | "You planned to check back on {date}." | soon, 62 |
 | `tracking`, `revisit_on` today or past | same title | "You planned to check back on {date}." today; "… on {date}; that was {n} days ago." after | now, 72 |
-| `tracking`, a conversation with anyone there since 7 days before `revisit_on` | "Decide on {Co}: back in the pipeline, a new day, or a pass" (the card links to the deal) | "You checked back {ago}." | soon, 62 |
+| `tracking`, a conversation with anyone there since 7 days before `revisit_on`, on a day after the one it was picked | "Decide on {Co}: back in the pipeline, a new day, or a pass" (the card links to the deal) | "You checked back {ago}." | soon, 62 |
 | `passed`, at stage 14 days or fewer, no conversation on or after the day of the pass, not marked told | "Tell {Founder} it's a pass, and why" (the card offers "Already told them") | "You passed on {Co} {ago}; nothing logged with them since." | soon, 63 |
 | `won`, `lost`, and every case not listed | none (pass 2 gives portfolio its own steps) | | |
 
@@ -199,7 +204,11 @@ stage changes, so it belongs to that pass.
 **A check-back settles.** Once a conversation is logged inside the window (from
 7 days before `revisit_on`), the urgent "Check back" becomes the decision it
 leads to, at soon, and the company leaves "Waiting on me" until the owner picks
-a new day or moves the deal on its card.
+a new day or moves the deal on its card. Only a conversation on a later day
+than the one the date was picked (`revisit_set_at`, else the stage clock)
+counts: the call that led to the new date is not the next check-back, however
+soon that date is. A day picked less than a week ahead is reminded of the day
+before, not at once.
 
 A deal step is specific the way a promise is:
 it takes the place of a generic reach-out for that person and is at least as
@@ -265,7 +274,9 @@ unless the step's own words already do.
   "waiting on you" is every open deal whose step is `now`.
 - **Company** (`/companies/[id]`, `/companies/new`, edit): name, kind, round,
   sector, domain; the deal card (stage, one-tap move to the next stage, check
-  back date, who sent it, raising, pass reason); the people there; one
+  back date, who sent it, raising, pass reason, and as "Next" what the deal
+  itself asks, even when the lead contact's own page leads with something
+  else); the people there; one
   timeline of every conversation with them; notes. "Who sent it" offers the
   owner's people who are not at the company itself (section 2).
 - **Pickers that save on a choice** (deal stage, who sent it, LP stage,
@@ -276,6 +287,17 @@ unless the step's own words already do.
   saving each wrote a check-back date at Tracking, made the company Portfolio
   at Invested and gave an LP the committed role. The picker is never disabled
   while it saves, and keeps focus.
+- **One-tap buttons do what they said when pressed** (`usePressed`). Leaving a
+  picker saves the choice held there, and the page can catch up between the
+  press and the click: "Move to Term sheet" had become "Move to Invested"
+  under the pointer, and moved the deal twice.
+- **A move that strands a deal says so.** When someone is the only person at a
+  company whose deal is still being worked, the person form says the deal
+  "stays there, with nobody attached" beside the move, and the assistant says
+  it after one.
+- **Forms opened before a change elsewhere.** The person form sends the
+  company name it opened with. Untouched, it leaves the company as it is now;
+  a rename meant for a company the person has since left is refused.
 - **Companies** (`/companies`): every company, filter by kind, search. This is
   "who do I know at …".
 - **Person**: the company name links to its page and shows the deal stage.
@@ -300,7 +322,9 @@ unless the step's own words already do.
   (`/api/export?format=companies-csv`: name, kind, website, sector, round,
   location, deal stage and its date, check-back date, raising, pass reason,
   who sent it, archived date, notes). The JSON carries a `companies` key with
-  every company and its deal, archived ones included. An export without the
+  every company and its deal, archived ones included. In the CSVs, text a
+  spreadsheet would run as a formula is led by an apostrophe, which import
+  takes off again. An export without the
   pipeline is not a copy of the owner's work.
 
 ## 5. The ramp and the words
@@ -408,5 +432,11 @@ Known limits, kept on purpose for now:
 - **An intro starts a deal only at a startup.** An intro to someone at a
   company still at Other credits nobody: the app does not yet know it is a
   company to invest in. Ticking Founder on them makes it one.
+- **Two companies cannot be merged.** Correcting a misspelt company to one that
+  already exists moves the person there; the deal stays on the misspelt one
+  until its people and its stage are moved by hand.
+- **A role taken back on the web leaves the kind it gave.** Ticking Founder by
+  mistake makes a company at Other a startup, and unticking it does not undo
+  that (the assistant's undo does). The kind is on the company form.
 - **A held keyboard choice is not saved** if the tab is closed before Enter
   or before focus leaves the picker. The hint beside it says so.

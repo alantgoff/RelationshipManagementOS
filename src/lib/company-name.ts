@@ -10,6 +10,9 @@ export const companyKey = (name: string): string => name.trim().toLowerCase();
 /** A name without case or any spacing: "HalcyonAI" and "halcyon ai" are one spelling. */
 const spelling = (name: string): string => name.replace(/\s+/g, "").toLowerCase();
 
+/** The same letters in the same case, spaced differently: "HalcyonAI" for "Halcyon AI". */
+export const respacedOnly = (a: string, b: string): boolean => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
+
 export type CompanyEdit =
   /** The linked company's name as it stands. */
   | { kind: "same" }

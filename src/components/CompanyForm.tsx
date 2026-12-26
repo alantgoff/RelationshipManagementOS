@@ -37,9 +37,11 @@ interface Props {
   existing: { id: string; name: string }[];
   /** The company is in the deal flow, so it stays a startup or a portfolio company. */
   hasDeal?: boolean;
+  /** What to call whoever sent it when they are not in `people`: archived since, or working at the company now. */
+  sourceName?: string | null;
 }
 
-export function CompanyForm({ initial, people, existing, hasDeal = false }: Props) {
+export function CompanyForm({ initial, people, existing, hasDeal = false, sourceName = null }: Props) {
   const router = useRouter();
   const [v, setV] = useState(initial);
   // A new startup goes straight into the deal flow at New unless the owner unticks it.
@@ -49,7 +51,7 @@ export function CompanyForm({ initial, people, existing, hasDeal = false }: Prop
   const set = <K extends keyof CompanyFormValues>(k: K, val: CompanyFormValues[K]) => setV((s) => ({ ...s, [k]: val }));
   const dealKind = DEAL_KINDS.includes(v.kind);
   const kinds = hasDeal ? DEAL_KINDS : COMPANY_KINDS;
-  // Someone archived since is not in the list, and is still who sent it.
+  // Someone archived, or who joined the company, since is not in the list, and is still who sent it.
   const sourceListed = v.sourcePersonId === "" || people.some((p) => p.id === v.sourcePersonId);
   const typedName = v.name.trim().toLowerCase();
   const taken = existing.find((c) => c.id !== v.id && c.name.toLowerCase() === typedName);
@@ -128,7 +130,7 @@ export function CompanyForm({ initial, people, existing, hasDeal = false }: Prop
             <label className="label" htmlFor="sourcePersonId">Who sent it</label>
             <select id="sourcePersonId" className="input" value={v.sourcePersonId} onChange={(e) => set("sourcePersonId", e.target.value)}>
               <option value="">Nobody recorded</option>
-              {!sourceListed && <option value={v.sourcePersonId}>Someone you archived</option>}
+              {!sourceListed && <option value={v.sourcePersonId}>{sourceName ?? "Someone you archived"}</option>}
               {people.map((p) => (
                 <option key={p.id} value={p.id}>{p.fullName}</option>
               ))}

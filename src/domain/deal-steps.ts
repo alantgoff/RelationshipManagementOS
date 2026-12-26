@@ -22,6 +22,8 @@ export interface DealSnapshot {
   stageSince: Date | null;
   /** tracking: the day to check back, YYYY-MM-DD in the owner's timezone. */
   revisitOn: string | null;
+  /** tracking: when that day was last picked; unknown on older records, where the stage clock stands in. */
+  revisitSetAt?: Date | null;
   /** Who sent the deal: what to call them in a sentence. */
   sourceName: string | null;
   /** The latest conversation with anyone at the company. A note is not one. */
@@ -62,8 +64,10 @@ export const SOURCE_LOOP_DAYS = 30;
 
 /** A conversation this many days before the stage started still counts as since the deal: it is often logged first. */
 const DEAL_GRACE_DAYS = 3;
-/** A meeting or call this recent is the one a deal's stage is about, even when the stage was recorded later. */
+/** A meeting or call this many days before the stage started is still the one it is about: the stage is often recorded later. */
 const RECENT_MEETING_DAYS = 14;
+/** The owner is reminded this many days before the day they picked to check back, and a conversation from then on is the check-back. */
+const CHECK_BACK_DAYS = 7;
 /** An unanswered first note turns into a nudge, then an urgent one; sooner when someone vouched for the company. */
 const FIRST_CALL_NUDGE = { cold: { soon: 7, now: 14 }, sent: { soon: 5, now: 10 } };
 /** Stages where the owner's own plan (`hasPlan`, spec 0005) speaks instead of the deal. */
@@ -80,12 +84,17 @@ function checkBack(deal: DealSnapshot, now: Date, tz: string): Proposal | null {
   if (!deal.revisitOn) return null;
   const away = daysUntil(deal.revisitOn, now, tz);
   // Written this way round so a day that cannot be read proposes nothing, as a day far off does.
-  if (!(away <= 7)) return null;
-  // A conversation inside the window is the check-back: what is left is the decision, made on the deal itself.
+  if (!(away <= CHECK_BACK_DAYS)) return null;
+  const picked = deal.revisitSetAt ?? deal.stageSince;
+  const pickedAgo = picked ? calendarDaysBetween(picked, now, tz) : null;
+  // A conversation in the week before the day, or after it, is the check-back: what is left is the decision, made on
+  // the deal itself. The one that led the owner to pick this day is not: only a conversation on a later day answers it.
   const spoke = deal.lastContactAt ? calendarDaysBetween(deal.lastContactAt, now, tz) : null;
-  if (spoke != null && spoke >= 0 && spoke <= 7 - away) {
+  if (spoke != null && spoke >= 0 && spoke <= CHECK_BACK_DAYS - away && (pickedAgo == null || spoke < pickedAgo)) {
     return { ...propose(`Decide on ${deal.company}: back in the pipeline, a new day, or a pass`, `You checked back ${ago(spoke)}.`, "soon", 62), dealOffer: "open" };
   }
+  // A day picked less than a week ahead needs no week's notice: the owner has only just chosen it.
+  if (pickedAgo != null && pickedAgo + away < CHECK_BACK_DAYS && away > 1) return null;
   const title = `Check back with ${deal.company}`;
   const planned = `You planned to check back on ${shortDay(deal.revisitOn)}`;
   if (away > 0) return propose(title, `${planned}.`, "soon", 62);
@@ -110,8 +119,9 @@ function proposal(deal: DealSnapshot, founder: string, now: Date, tz: string): P
   switch (deal.stage) {
     case "new": {
       const met = deal.lastMeetingAt ? days(deal.lastMeetingAt) : null;
-      // The log has outrun the stage: one tap puts it right. A recent call counts even when the deal was started after it.
-      if (met != null && (sinceDeal(deal.lastMeetingAt) != null || (met >= 0 && met <= RECENT_MEETING_DAYS))) {
+      // The log has outrun the stage: one tap puts it right. A call shortly before the deal was started counts too,
+      // measured from the start, so the same call does not stop counting as the days pass.
+      if (met != null && days(deal.lastMeetingAt!, started) <= RECENT_MEETING_DAYS) {
         return { ...propose(`Move ${co} to Met`, `You spoke ${ago(Math.max(met, 0))}, but the deal still says New.`, "soon", 64), dealStageTo: "met" };
       }
       const wrote = sinceDeal(last);

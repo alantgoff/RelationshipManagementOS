@@ -2,14 +2,14 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { agentActions, followUps, memoryFacts, pendingActions, people, reminders } from "@/db/schema";
 import { dayLabel, suggestDueDate } from "@/domain/due-dates";
-import { HEALTH_LABELS, LP_STAGE_LABELS } from "@/domain/enums";
+import { DEAL_STAGE_LABELS, HEALTH_LABELS, LP_STAGE_LABELS } from "@/domain/enums";
 import { encrypt } from "@/lib/crypto";
-import { companyEdit, companyKey } from "@/lib/company-name";
+import { companyEdit, companyKey, respacedOnly } from "@/lib/company-name";
 import { addDays, localDate, zonedTimeToUtc } from "@/lib/time";
 import { logInteraction, setFollowUpDone } from "@/server/actions/interactions";
 import { createPerson, setLpStage, updatePerson } from "@/server/actions/people";
 import { completeReminder, createReminder } from "@/server/actions/reminders";
-import { listCompanyNames } from "@/server/company-helpers";
+import { companyAtOther, companyKind, dealLeftBehind, listCompanyNames } from "@/server/company-helpers";
 import { listPeople } from "@/server/queries/people";
 import { getPerson } from "@/server/queries/person";
 import { UserError } from "@/server/user-error";
@@ -29,6 +29,7 @@ import {
   ToolUserError,
   type Args,
   type PersonFields,
+  type RaisedKind,
   type ToolContext,
   type ToolOutcome,
 } from "./tool-kit";
@@ -92,18 +93,21 @@ export function toPersonInput(p: NonNullable<Awaited<ReturnType<typeof getPerson
 
 /**
  * What a changed company name means for the company the person is linked to:
- * "rename" renames that company for everyone there, anything else links them to
- * the company of the new name. A name the owner has no company for could be
- * either, and only they know, so nothing is written until the model has asked.
+ * "rename" renames that company for everyone there, "same" is the company they
+ * are at, spelled as a text spells it, and anything else links them to the
+ * company of the new name. A name the owner has no company for could be a
+ * rename or a move, and only they know, so nothing is written until the model
+ * has asked.
  */
-async function companyChangeFor(a: Args<"update_person">, who: string, linked: string | null): Promise<"rename" | "move" | undefined> {
+async function companyChangeFor(a: Args<"update_person">, who: string, linked: string | null): Promise<"rename" | "move" | "same" | undefined> {
   const typed = a.company?.trim();
   if (!typed || !linked) return undefined;
   // The same company in another case (a text is often all lower case) makes no second company: its spelling changes only when asked.
-  if (companyKey(typed) === companyKey(linked)) return a.company_change === "rename" ? "rename" : undefined;
+  if (companyKey(typed) === companyKey(linked)) return a.company_change === "rename" ? "rename" : "same";
   const edit = companyEdit(linked, typed, (await listCompanyNames()).map((c) => c.name));
-  // Only the spacing changed ("HalcyonAI", "Halcyon AI"): a correction of the company's own name.
-  if (edit.kind === "respell") return "rename";
+  // Only the spacing changed ("HalcyonAI", "Halcyon AI"): a correction of the company's own name. With the case
+  // changed as well ("halcyonai") it is a hurried text, and the name stays as it is, as it does above.
+  if (edit.kind === "respell") return a.company_change === "rename" || respacedOnly(typed, linked) ? "rename" : "same";
   if (edit.kind === "existing") {
     if (a.company_change !== "rename") return undefined;
     throw new ToolUserError(
@@ -133,9 +137,16 @@ async function updatePersonTool(a: Args<"update_person">, ctx: ToolContext): Pro
     ...(a.cadence_days !== undefined ? { cadenceDays: a.cadence_days } : {}),
     ...(a.deal_source_quality !== undefined ? { dealSourceQuality: a.deal_source_quality } : {}),
   };
+  if (Object.keys(patch).length === 0) throw new ToolUserError("Nothing to update; pass at least one field.");
+  const change = await companyChangeFor(a, current.fullName, current.companyRef?.name ?? null);
+  const companyChange = change === "same" ? undefined : change;
+  if (change === "same") delete patch.company;
   const fields = Object.keys(patch) as (keyof PersonInput)[];
-  if (fields.length === 0) throw new ToolUserError("Nothing to update; pass at least one field.");
-  const companyChange = await companyChangeFor(a, current.fullName, current.companyRef?.name ?? null);
+  if (fields.length === 0) {
+    return { ok: true, text: `${current.fullName} is already at ${current.companyRef!.name}; nothing changed.`, summary: `${current.fullName} is already at ${current.companyRef!.name}` };
+  }
+  // Read before the write: a deal their move would strand, and a company their roles may take from Other.
+  const [stranded, atOther] = await Promise.all([dealLeftBehind(id), companyAtOther(id, patch.company)]);
   try {
     await updatePerson(id, { ...full, ...patch, ...(companyChange ? { companyChange } : {}) });
   } catch (err) {
@@ -155,13 +166,22 @@ async function updatePersonTool(a: Args<"update_person">, ctx: ToolContext): Pro
   const renamed = companyChange === "rename" && afterFull.company !== full.company ? `${full.company} to ${afterFull.company}` : null;
   // Undo puts fields back through updatePerson: told "rename", it gives the company its old name back instead of making a second one.
   if (renamed) before.companyChange = "rename";
-  const changed = Object.keys(a).filter((k) => k !== "person_id" && k !== "company_change");
+  const raised = await raisedKind(atOther);
+  const moved = updated?.companyRef?.id !== current.companyRef?.id;
+  const left = stranded && moved ? ` ${stranded.company}'s deal (${DEAL_STAGE_LABELS[stranded.stage]}) stays there with nobody attached now.` : "";
+  const changed = Object.keys(a).filter((k) => k !== "person_id" && k !== "company_change" && !(k === "company" && change === "same"));
   return {
     ok: true,
-    text: `Updated ${current.fullName} [${shortId(id)}]: ${changed.join(", ")}.${renamed ? ` Renamed ${renamed} for everyone there.` : ""}`,
+    text: `Updated ${current.fullName} [${shortId(id)}]: ${changed.join(", ")}.${renamed ? ` Renamed ${renamed} for everyone there.` : ""}${left}`,
     summary: `Updated ${current.fullName} (${changed.join(", ")})${renamed ? `; renamed ${renamed}` : ""}`,
-    undo: { kind: "restore_person_fields", id, before, after },
+    undo: { kind: "restore_person_fields", id, before, after, ...(raised ? { raised } : {}) },
   };
+}
+
+/** What a company that was Other before a write is now, when the write gave it a kind. */
+async function raisedKind(companyId: string | null): Promise<RaisedKind | null> {
+  const kind = companyId ? await companyKind(companyId) : null;
+  return companyId && kind && kind !== "other" ? { companyId, kind } : null;
 }
 
 async function logInteractionTool(a: Args<"log_interaction">, ctx: ToolContext): Promise<ToolOutcome> {
@@ -181,7 +201,7 @@ async function logInteractionTool(a: Args<"log_interaction">, ctx: ToolContext):
     return { description: f.description, dueOn: f.due_on ?? readOn, readOn };
   });
   const occurredAt = a.occurred_on && a.occurred_on !== today ? noonOn(a.occurred_on, ctx) : ctx.now;
-  const { id, sourced } = await logInteraction({
+  const { id, sourced, introduced } = await logInteraction({
     personId,
     type: a.type,
     summary: a.summary,
@@ -202,12 +222,19 @@ async function logInteractionTool(a: Args<"log_interaction">, ctx: ToolContext):
   const sent = sourced
     ? ` ${p?.fullName ?? "They"} is now recorded as who sent ${sourced.companyName}${sourced.startedDeal ? `, and ${sourced.companyName} is in the deal flow at New` : ""}.`
     : "";
+  // An intro to a company someone was put forward for is that intro made (spec 0008 section 1).
+  const asks = introduced?.length ? ` ${introduced.map((i) => `${i.name} now shows as introduced to ${i.company} for "${i.title}"`).join("; ")}.` : "";
   return {
     ok: true,
-    text: `Logged ${a.type} with ${p?.fullName ?? "them"} on ${a.occurred_on ?? today}${fus}. Health is now ${p ? HEALTH_LABELS[p.health].toLowerCase() : "updated"}.${dated}${sent}`,
+    text: `Logged ${a.type} with ${p?.fullName ?? "them"} on ${a.occurred_on ?? today}${fus}. Health is now ${p ? HEALTH_LABELS[p.health].toLowerCase() : "updated"}.${dated}${sent}${asks}`,
     summary: `Logged ${a.type} with ${p?.fullName ?? "someone"}: ${a.summary}${fus}${audited}`,
-    // An intro that said who sent a deal takes that back with it.
-    undo: { kind: "delete_interaction", id, ...(sourced ? { sourced: { companyId: sourced.companyId, startedDeal: sourced.startedDeal, personId } } : {}) },
+    // An intro that said who sent a deal, or answered an ask, takes that back with it.
+    undo: {
+      kind: "delete_interaction",
+      id,
+      ...(sourced ? { sourced: { companyId: sourced.companyId, startedDeal: sourced.startedDeal, personId } } : {}),
+      ...(introduced?.length ? { introduced: introduced.map(({ candidateId, from, since }) => ({ candidateId, from, since: since.toISOString() })) } : {}),
+    },
   };
 }
 
@@ -266,8 +293,10 @@ async function lpState(id: string) {
 async function setLpStageTool(a: Args<"set_lp_stage">, ctx: ToolContext): Promise<ToolOutcome> {
   const id = await resolvePerson(a.person_id, ctx);
   const before = await lpState(id);
+  const atOther = await companyAtOther(id);
   await setLpStage(id, a.stage, a.commitment_usd);
   const after = await lpState(id);
+  const raised = await raisedKind(atOther);
   const amount = a.commitment_usd ? ` at ${money(a.commitment_usd)}` : "";
   return {
     ok: true,
@@ -278,6 +307,8 @@ async function setLpStageTool(a: Args<"set_lp_stage">, ctx: ToolContext): Promis
       id,
       stage: before.stage,
       rolesAdded: after.roles.filter((r) => !before.roles.includes(r)),
+      rolesRemoved: before.roles.filter((r) => !after.roles.includes(r)),
+      ...(raised ? { raised } : {}),
       commitmentUsd: before.commitment,
       after: { stage: after.stage, commitmentUsd: after.commitment },
     },

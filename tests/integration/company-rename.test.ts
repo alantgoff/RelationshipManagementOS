@@ -5,9 +5,9 @@ import { shortId } from "@/agent/tools";
 import { getDb } from "@/db/client";
 import { agentActions, companies, people, userSettings } from "@/db/schema";
 import { archiveCompany, setDealSource, setDealStage, updateCompany } from "@/server/actions/companies";
-import { createPerson, updatePerson } from "@/server/actions/people";
+import { archivePerson, createPerson, updatePerson } from "@/server/actions/people";
 import { updateSettings } from "@/server/actions/settings";
-import { listCompanyNames } from "@/server/company-helpers";
+import { dealLeftBehind, listCompanyNames } from "@/server/company-helpers";
 import { dealsBoard } from "@/server/queries/companies";
 import { ownerFeatures } from "@/server/queries/progress";
 import type { PersonInput } from "@/server/validation";
@@ -160,6 +160,46 @@ describe("the person form says whether the company was renamed or the person mov
     expect((await companyRow(companyId!)).name).toBe("Halcyon");
   });
 
+  it("a form opened before the company was renamed elsewhere leaves the person where they are", async () => {
+    const { priya, marc, companyId } = await halcyn();
+    // Another tab renames the company from Marc's form; this form still says Halcyn and only the title changes.
+    await updatePerson(marc, { fullName: "Marc Olsen", roles: ["operator"], company: "Halcyon", companyChange: "rename", companyWas: "Halcyn" });
+    await edit(priya, { company: "Halcyn", companyWas: "Halcyn", title: "Chief executive" });
+    expect(await namesOf()).toEqual(["Halcyon"]);
+    expect(await personRow(priya)).toMatchObject({ company: "Halcyon", companyId, title: "Chief executive" });
+    // Untouched, a form still says what an Other company is: the roles are read all the same.
+    const una = await createPerson({ fullName: "Una Reed", company: "Tidewater" });
+    await updatePerson(una.id, { fullName: "Una Reed", company: "Tidewater", companyWas: "Tidewater", roles: ["founder"] });
+    expect((await companyRow((await personRow(una.id)).companyId!)).kind).toBe("startup");
+    // Clearing the box is a change, and unlinks as ever.
+    await edit(priya, { company: "", companyWas: "Halcyon" });
+    expect(await personRow(priya)).toMatchObject({ company: null, companyId: null });
+  });
+
+  it("a rename asked for on a form that is out of date is refused, not given to the company they moved to", async () => {
+    const { priya, companyId } = await halcyn();
+    await createPerson({ fullName: "Ines Duarte", company: "Northwind", roles: ["founder"] });
+    await edit(priya, { company: "Northwind", companyWas: "Halcyn" });
+    await expect(edit(priya, { company: "Halcyon", companyChange: "rename", companyWas: "Halcyn", title: "Chair" })).rejects.toThrow(
+      "Priya Shah's company has changed since you opened this page. Reload it to see where they are.",
+    );
+    expect(await namesOf()).toEqual(["Halcyn", "Northwind"]);
+    expect((await companyRow(companyId)).name).toBe("Halcyn");
+    expect((await personRow(priya)).title).toBe("CEO");
+  });
+
+  it("knows the deal a move would leave with nobody attached", async () => {
+    const { priya, marc, companyId } = await halcyn();
+    expect(await dealLeftBehind(priya)).toBeNull();
+    await archivePerson(marc);
+    expect(await dealLeftBehind(priya)).toEqual({ company: "Halcyn", stage: "term_sheet" });
+    await setDealStage(companyId, "passed");
+    expect(await dealLeftBehind(priya)).toBeNull();
+    await setDealStage(companyId, "met");
+    actAs(OTHER);
+    expect(await dealLeftBehind(priya)).toBeNull();
+  });
+
   it("nobody renames another owner's company through a person", async () => {
     const { priya, companyId, before } = await halcyn();
     actAs(OTHER);
@@ -297,5 +337,33 @@ describe("the assistant asks before a company change that would make a second co
     expect(await send("it's Halcyon AI, two words")).toEqual(["Fixed."]);
     expect(await namesOf()).toEqual(["Halcyon AI"]);
     expect(await personRow(priya.id)).toMatchObject({ company: "Halcyon AI", companyId });
+  });
+
+  it("a hurried spelling, lower case and run together, renames nothing and makes no second company", async () => {
+    const priya = await createPerson({ fullName: "Priya Shah", company: "Halcyon AI", roles: ["founder"] });
+    const marc = await createPerson({ fullName: "Marc Olsen", company: "Halcyon AI", roles: ["operator"] });
+    const { send, model } = await connect([
+      toolCall("update_person", { person_id: shortId(priya.id), company: "halcyonai", title: "CEO" }),
+      say("Done."),
+      toolCall("update_person", { person_id: shortId(priya.id), company: "halcyonai" }),
+      say("Already there."),
+    ]);
+    expect(await send("priya is ceo at halcyonai")).toEqual(["Done."]);
+    expect(await send("priya is at halcyonai")).toEqual(["Already there."]);
+    expect(await namesOf()).toEqual(["Halcyon AI"]);
+    expect(await personRow(priya.id)).toMatchObject({ company: "Halcyon AI", title: "CEO" });
+    expect((await personRow(marc.id)).company).toBe("Halcyon AI");
+    const results = model.requests.flatMap((r) => toolResults(r));
+    expect(results.some((r) => r.startsWith("Updated Priya Shah") && r.endsWith(": title."))).toBe(true);
+    expect(results.at(-1)).toBe("Priya Shah is already at Halcyon AI; nothing changed.");
+  });
+
+  it("says when a move leaves a deal with nobody attached", async () => {
+    const priya = await createPerson({ fullName: "Priya Shah", company: "Halcyn", roles: ["founder"] });
+    await createPerson({ fullName: "Marc Olsen", company: "Halcyon", roles: ["operator"] });
+    await setDealStage((await personRow(priya.id)).companyId!, "term_sheet");
+    const { send, model } = await connect([toolCall("update_person", { person_id: shortId(priya.id), company: "Halcyon" }), say("Moved.")]);
+    await send("priya is at Halcyon");
+    expect(model.requests.flatMap((r) => toolResults(r))[0]).toContain("Halcyn's deal (Term sheet) stays there with nobody attached now.");
   });
 });

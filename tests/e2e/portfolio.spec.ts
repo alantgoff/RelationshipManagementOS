@@ -58,6 +58,8 @@ test.describe("what a portfolio company needs", () => {
     await card.getByRole("link", { name: "See who might help" }).click();
     await page.waitForURL(`**/companies/${companyId}#asks`);
 
+    // Backed long ago: what they need comes before how the deal went.
+    expect((await asks(page).boundingBox())!.y).toBeLessThan((await page.getByTestId("deal-card").boundingBox())!.y);
     // Someone right for it is suggested, with why; one tap puts them on it.
     const ask = asks(page).getByTestId("open-ask");
     const suggested = ask.getByTestId("helper").filter({ hasText: helper });

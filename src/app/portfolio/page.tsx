@@ -84,7 +84,7 @@ function Quarter({ help: h, label }: { help: HelpGiven; label: string }) {
   const counts: [number, string][] = [
     [h.intros, h.intros === 1 ? "intro made" : "intros made"],
     [h.answered, h.answered === 1 ? "ask answered" : "asks answered"],
-    [h.helped, h.helped === 1 ? "person helped" : "people helped"],
+    [h.helped, h.helped === 1 ? "person who helped" : "people who helped"],
   ];
   return (
     <div data-testid="help-quarter">

@@ -64,7 +64,8 @@ one-line reason, best first. It reads only what the owner has written:
   company's.
 - **Warmth.** +1 fresh or warm; -1 cold or never contacted: a cold contact is
   a weaker intro.
-- A person needs a score of 3 or more. Ties: most recent contact first.
+- A person needs a score of 3 or more, and a role, a fund or a word that fits:
+  the same sector and a warm relationship are not a reason by themselves. Ties: most recent contact first.
 
 The reason names what matched: "Operator · VP Sales at Northwind · tagged
 sales". The section is headed "People who might help", never "matches": it is
@@ -106,7 +107,9 @@ A portfolio founder's ordinary reach-out is worded for the job: "Ask what
   intro was made, whatever came of it; *asks answered*, by the day they were
   closed as done; *people helped*, those marked Helped, once each. Every
   company counts, a startup not yet backed or one since archived included.
-- **Company page**: an Asks section on startups and portfolio companies. Each
+- **Company page**: an Asks section on startups and portfolio companies, above
+  the deal once that is behind it (from the day after it closes, unless a new
+  round is being worked). Each
   ask shows its candidates with a one-tap move to the next state ("Asked
   them", "Intro made", "They helped"), "No fit", and one step back for a tap
   by mistake; "People who might help" with "Add" beside each; and a picker for

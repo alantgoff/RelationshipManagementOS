@@ -58,6 +58,8 @@ test.describe("the owner's timezone", () => {
   test("an owner who saved Settings keeps theirs", async ({ page, browser, baseURL }) => {
     await resetOwner();
     await page.goto("/settings");
+    // The browser's zone arrives in the box first; typing while it does would leave both names in it.
+    await expect(page.getByLabel("Timezone")).toHaveValue("America/Los_Angeles");
     await page.getByLabel("Timezone").fill("Europe/Berlin");
     await page.getByRole("button", { name: "Save settings" }).click();
     await expect(page.getByText("Saved", { exact: true })).toBeVisible();

@@ -2,11 +2,12 @@
 
 import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { companies, people } from "@/db/schema";
+import { companies, dealMoves, people } from "@/db/schema";
 import { TRACKING_DEFAULT_DAYS } from "@/domain/deal-steps";
 import type { CompanyKind, DealStage } from "@/domain/enums";
 import { addDays, localDate, safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
+import { recordDealStage } from "@/server/company-helpers";
 import type { Executor } from "@/server/people-helpers";
 import { getSettings } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
@@ -212,7 +213,11 @@ export async function setDealStage(
   const { from, ...rest } = opts;
   const write = await stageWrite(dealStageInput.parse(stage), dealStageOptions.parse(rest));
   const still = from === undefined ? undefined : from === null ? isNull(companies.dealStage) : eq(companies.dealStage, dealStageInput.parse(from));
-  const updated = await getDb().update(companies).set(write).where(and(owned(companyId, userId), still)).returning({ id: companies.id });
+  const updated = await getDb().transaction(async (tx) => {
+    const rows = await tx.update(companies).set(write).where(and(owned(companyId, userId), still)).returning({ id: companies.id });
+    if (rows.length > 0) await recordDealStage(tx, userId, companyId);
+    return rows;
+  });
   if (updated.length === 0) throw new UserError(from === undefined ? "Company not found" : "That deal has moved since you read this, so it was left where it is.");
   revalidateCompany(companyId);
 }
@@ -235,11 +240,16 @@ export async function advanceDealStage(
   const db = getDb();
   if (!SETTLED_DEAL_STAGES.includes(fromStage) && fromStage !== toStage) {
     // One statement: the stage is compared and changed together, so two taps cannot both move it.
-    const moved = await db
-      .update(companies)
-      .set(await stageWrite(toStage))
-      .where(and(owned(companyId, userId), eq(companies.dealStage, fromStage)))
-      .returning({ id: companies.id });
+    const write = await stageWrite(toStage);
+    const moved = await db.transaction(async (tx) => {
+      const rows = await tx
+        .update(companies)
+        .set(write)
+        .where(and(owned(companyId, userId), eq(companies.dealStage, fromStage)))
+        .returning({ id: companies.id });
+      if (rows.length > 0) await recordDealStage(tx, userId, companyId);
+      return rows;
+    });
     if (moved.length > 0) {
       revalidateCompany(companyId);
       return { moved: true, stage: toStage };
@@ -254,12 +264,15 @@ export async function advanceDealStage(
 export async function clearDeal(companyId: string): Promise<void> {
   const userId = await requireUserId();
   uuid.parse(companyId);
-  const cleared = await getDb()
-    .update(companies)
-    .set({ dealStage: null, dealStageSince: null, revisitOn: null, revisitSetAt: null, kindBeforeWon: null, passReason: null, passToldAt: null, updatedAt: new Date() })
-    .where(owned(companyId, userId))
-    .returning({ id: companies.id });
-  if (cleared.length === 0) throw new UserError("Company not found");
+  await getDb().transaction(async (tx) => {
+    const [before] = await tx.select({ dealStage: companies.dealStage }).from(companies).where(owned(companyId, userId)).for("update");
+    if (!before) throw new UserError("Company not found");
+    await tx
+      .update(companies)
+      .set({ dealStage: null, dealStageSince: null, revisitOn: null, revisitSetAt: null, kindBeforeWon: null, passReason: null, passToldAt: null, updatedAt: new Date() })
+      .where(owned(companyId, userId));
+    if (before.dealStage) await tx.insert(dealMoves).values({ userId, companyId, stage: null, at: sql`now()` }).onConflictDoNothing();
+  });
   revalidateCompany(companyId);
 }
 

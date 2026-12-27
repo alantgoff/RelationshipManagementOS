@@ -1,12 +1,13 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
+import * as relations from "./relations";
 import * as schema from "./schema";
 
 export type Db = ReturnType<typeof createDb>;
 
 function createDb(url: string) {
   const client = postgres(url, { max: 10, prepare: false });
-  return drizzle(client, { schema, casing: "snake_case" });
+  return drizzle(client, { schema: { ...schema, ...relations }, casing: "snake_case" });
 }
 
 let cached: Db | undefined;

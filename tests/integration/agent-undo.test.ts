@@ -4,7 +4,7 @@ import { createBindingCode } from "@/agent/store";
 import { executeToolCall, shortId, toPersonInput, type ToolContext } from "@/agent/tools";
 import { UNDO_WINDOW_MS } from "@/agent/undo";
 import { getDb } from "@/db/client";
-import { agentActions, agentTurns, askCandidates, companies, interactions, pendingActions, people, reminders } from "@/db/schema";
+import { agentActions, agentTurns, askCandidates, companies, dealMoves, interactions, pendingActions, people, reminders } from "@/db/schema";
 import { advanceDealStage, setDealSource, setDealStage } from "@/server/actions/companies";
 import { addCandidate, createAsk, setCandidateState } from "@/server/actions/asks";
 import { logInteraction } from "@/server/actions/interactions";
@@ -319,6 +319,7 @@ describe("undo of an intro that said who sent a deal (spec 0007)", () => {
     expect(await send("undo")).toEqual([`Undid: ${INTRO}.`]);
     expect(await getDb().select().from(interactions)).toHaveLength(0);
     expect(await halcyon()).toMatchObject({ kind: "startup", sourcePersonId: null, dealStage: null, dealStageSince: null });
+    expect(await getDb().select().from(dealMoves)).toEqual([]);
   });
 
   it("keeps a deal that was already under way, and only takes back who sent it", async () => {

@@ -33,7 +33,7 @@ export const FEATURES = [
   "dealSources",
   /** Intros: the intro type, who was introduced, intro counts. */
   "intros",
-  /** Deal flow (spec 0007): the Deals and Companies pages, the company form and a deal's controls. */
+  /** Deal flow (spec 0007): the Deals, Companies and Intelligence (spec 0009) pages, the company form and a deal's controls. */
   "dealFlow",
   /** Portfolio support (spec 0008): the Portfolio page, what companies ask for and who might help. */
   "portfolio",
@@ -130,6 +130,7 @@ export const LEVELS: Level[] = [
     whatsNew: [
       "Deals and Companies are in the menu. Add a company you're looking at and move it from New to a decision.",
       "The Deals page shows how long each company has sat at its stage, with notes you can copy for the Monday meeting.",
+      "Intelligence shows your whole network at once: a graph of who is linked to what, and tables you can search and filter.",
       "Say who each person is (founder, investor, operator…) to get a suggested schedule, or set exact days. This week can filter by role.",
       "Archive anyone you've stopped tracking from their page.",
     ],

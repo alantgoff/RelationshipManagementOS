@@ -6,7 +6,7 @@ import { clearDeal, setDealSource } from "@/server/actions/companies";
 import { deleteInteraction, setFollowUpDone } from "@/server/actions/interactions";
 import { archivePerson, updatePerson } from "@/server/actions/people";
 import { deleteReminder } from "@/server/actions/reminders";
-import { backToOther } from "@/server/company-helpers";
+import { backToOther, forgetDeal } from "@/server/company-helpers";
 import { getPerson } from "@/server/queries/person";
 import { revalidateApp } from "@/server/revalidate";
 import type { PersonInput } from "@/server/validation";
@@ -36,13 +36,16 @@ const notFound = (err: unknown) => err instanceof Error && /not found/i.test(err
  */
 async function unsource(s: NonNullable<Extract<UndoOp, { kind: "delete_interaction" }>["sourced"]>, userId: string): Promise<string | null> {
   const [company] = await getDb()
-    .select({ name: companies.name, sourcePersonId: companies.sourcePersonId, dealStage: companies.dealStage })
+    .select({ name: companies.name, sourcePersonId: companies.sourcePersonId, dealStage: companies.dealStage, since: companies.dealStageSince })
     .from(companies)
     .where(and(eq(companies.id, s.companyId), eq(companies.userId, userId)));
   if (!company) return null;
   if (company.sourcePersonId !== s.personId) return `left who sent you ${company.name} alone because it changed since`;
   // The deal first: should the second write fail, a retry still finds the source and finishes the job.
-  if (s.startedDeal && company.dealStage === "new") await clearDeal(s.companyId);
+  if (s.startedDeal && company.dealStage === "new") {
+    await clearDeal(s.companyId);
+    if (company.since) await forgetDeal(getDb(), userId, s.companyId, company.since);
+  }
   await setDealSource(s.companyId, null);
   const moved = s.startedDeal && company.dealStage !== null && company.dealStage !== "new";
   return moved ? `left ${company.name} in your deal flow because the deal has moved since` : null;

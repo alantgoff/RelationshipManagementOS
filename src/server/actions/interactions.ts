@@ -5,6 +5,7 @@ import { getDb } from "@/db/client";
 import { askCandidates, asks, companies, followUps, interactions, people } from "@/db/schema";
 import type { CandidateState } from "@/domain/enums";
 import { requireUserId } from "@/server/auth";
+import { recordDealStage } from "@/server/company-helpers";
 import { revalidateApp } from "@/server/revalidate";
 import { followUpInput, interactionInput, uuid, type InteractionInput } from "@/server/validation";
 import { z } from "zod";
@@ -128,6 +129,7 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
       // The deal arrived when the intro was made, so its clock starts then: what was said since counts.
       .set({ sourcePersonId: input.personId, ...(startedDeal ? { dealStage: "new" as const, dealStageSince: occurredAt } : {}), updatedAt: new Date() })
       .where(eq(companies.id, target.id));
+    if (startedDeal) await recordDealStage(tx, userId, target.id);
     const sourced: SourcedByIntro = { companyId: target.id, companyName: target.name, startedDeal };
     return { id: row.id, sourced, introduced };
   });

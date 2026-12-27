@@ -246,6 +246,7 @@ Intelligence tab (graph and tables). Architecture: `docs/adr/0002-architecture.m
 cp .env.example .env.local        # set DATABASE_URL; Clerk keys optional in dev
 npm run db:migrate                # apply src/db/migrations
 npm run dev                       # http://localhost:3000 (dev user when Clerk keys absent)
+npm run mac:install               # install or update the private copy on a Mac (scripts/mac-app.sh)
 npm run check                     # typecheck + lint + vitest (needs Postgres at TEST_DATABASE_URL or rmos_test)
 npm run build && npm run test:e2e # Playwright acceptance suite against a production build
 npm run eval                      # first-call tool-use eval against the live model (LLM_* env)

@@ -22,7 +22,7 @@ export function Nav({ clerkEnabled, features, settingsAlways = false }: { clerkE
           Relationship OS
         </Link>
         <span className="ml-auto flex shrink-0 items-center sm:order-last">
-          {clerkEnabled ? <UserButton /> : <span className="text-xs text-muted">dev user</span>}
+          {clerkEnabled ? <UserButton /> : <span className="text-xs text-muted">{process.env.NODE_ENV === "production" ? "On this computer" : "dev user"}</span>}
         </span>
         <div className="-mx-2 flex w-full flex-wrap items-center gap-x-1 sm:mx-0 sm:w-auto">
           {links.map((l) => (

@@ -45,7 +45,7 @@ export function sendblueConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Sen
     apiSecret,
     signingSecret: env.SENDBLUE_SIGNING_SECRET ?? "",
     fromNumber: env.SENDBLUE_FROM_NUMBER || undefined,
-    baseUrl: env.SENDBLUE_BASE_URL ?? "https://api.sendblue.co",
+    baseUrl: env.SENDBLUE_BASE_URL ?? "https://api.sendblue.com",
   };
 }
 

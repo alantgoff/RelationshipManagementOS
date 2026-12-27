@@ -187,7 +187,10 @@ test.describe("a company page", () => {
     await page.getByLabel("Deal stage").selectOption("passed");
     await expect(page.getByLabel("Check back on")).toHaveCount(0);
     await page.getByLabel("Why you passed").fill("Too early for us");
+    // Save is disabled while it saves too, so the answer is what says it is safe to reload.
+    const saved = page.waitForResponse((r) => r.request().method() === "POST" && r.ok());
     await card.getByRole("button", { name: "Save" }).click();
+    await saved;
     await expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
     await page.reload();
     await expect(page.getByLabel("Why you passed")).toHaveValue("Too early for us");

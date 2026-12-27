@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { companies, people } from "@/db/schema";
 import { TRACKING_DEFAULT_DAYS } from "@/domain/deal-steps";
@@ -199,18 +199,21 @@ async function stageWrite(stage: DealStage, opts: { revisitOn?: string | null; p
 /**
  * Put a company at a deal stage, starting its deal if it has none. `revisitOn`
  * (YYYY-MM-DD) is kept only while tracking and `passReason` only on passed and
- * lost; the stage clock restarts only when the stage really changes.
+ * lost; the stage clock restarts only when the stage really changes. With
+ * `from` (null for no deal) it moves only a deal still at that stage.
  */
 export async function setDealStage(
   companyId: string,
   stage: DealStage,
-  opts: { revisitOn?: string | null; passReason?: string | null } = {},
+  opts: { revisitOn?: string | null; passReason?: string | null; from?: DealStage | null } = {},
 ): Promise<void> {
   const userId = await requireUserId();
   uuid.parse(companyId);
-  const write = await stageWrite(dealStageInput.parse(stage), dealStageOptions.parse(opts));
-  const updated = await getDb().update(companies).set(write).where(owned(companyId, userId)).returning({ id: companies.id });
-  if (updated.length === 0) throw new UserError("Company not found");
+  const { from, ...rest } = opts;
+  const write = await stageWrite(dealStageInput.parse(stage), dealStageOptions.parse(rest));
+  const still = from === undefined ? undefined : from === null ? isNull(companies.dealStage) : eq(companies.dealStage, dealStageInput.parse(from));
+  const updated = await getDb().update(companies).set(write).where(and(owned(companyId, userId), still)).returning({ id: companies.id });
+  if (updated.length === 0) throw new UserError(from === undefined ? "Company not found" : "That deal has moved since you read this, so it was left where it is.");
   revalidateCompany(companyId);
 }
 

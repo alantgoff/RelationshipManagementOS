@@ -74,6 +74,8 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
         and(
           eq(interactions.userId, userId),
           isNotNull(interactions.introducedPersonId),
+          // An intro the owner made for an ask introduced nobody to the owner; the ask's own steps follow it up.
+          eq(interactions.byOwner, false),
           gte(interactions.occurredAt, introSince),
           or(inArray(interactions.personId, ids), inArray(interactions.introducedPersonId, ids)),
         ),

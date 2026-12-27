@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CaptureBox } from "@/components/CaptureBox";
 import { DealMoves } from "@/components/DealControls";
 import { HealthBadge } from "@/components/HealthBadge";
 import { LogInteractionDialog } from "@/components/LogInteractionDialog";
@@ -7,6 +8,7 @@ import { ProgressCard } from "@/components/ProgressCard";
 import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { ROLES, ROLE_LABELS, ROLE_ORDER, type Role } from "@/domain/enums";
+import { captureHint } from "@/domain/language/hints";
 import type { NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
 import { daysAgo, relativeDue } from "@/lib/format";
@@ -51,6 +53,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         </div>
         <Link href="/people/new" className="btn btn-primary">+ New person</Link>
       </header>
+
+      <CaptureBox label="What happened?" hint={captureHint(f)} />
 
       {card && <ProgressCard {...card} />}
 

@@ -162,12 +162,21 @@ export async function setCandidateState(candidateId: string, from: CandidateStat
   return { moved: true, state: toState };
 }
 
-/** Take someone off an ask altogether: they were added by mistake. */
-export async function removeCandidate(candidateId: string): Promise<void> {
+/**
+ * Take someone off an ask altogether: they were added by mistake. Only while
+ * they are still an idea. Once asked or introduced they are part of the record,
+ * so a tap on a stale page removes nothing and returns where they are now.
+ */
+export async function removeCandidate(candidateId: string): Promise<{ removed: boolean; state: CandidateState | null }> {
   const userId = await requireUserId();
   uuid.parse(candidateId);
   const row = await ownedCandidate(userId, candidateId);
-  if (!row) return;
-  await getDb().delete(askCandidates).where(and(eq(askCandidates.id, candidateId), eq(askCandidates.userId, userId)));
+  if (!row) return { removed: false, state: null };
+  const gone = await getDb()
+    .delete(askCandidates)
+    .where(and(eq(askCandidates.id, candidateId), eq(askCandidates.userId, userId), eq(askCandidates.state, "idea")))
+    .returning({ id: askCandidates.id });
+  if (gone.length === 0) return { removed: false, state: (await ownedCandidate(userId, candidateId))?.state ?? null };
   revalidateAsk(row.companyId, row.personId);
+  return { removed: true, state: null };
 }

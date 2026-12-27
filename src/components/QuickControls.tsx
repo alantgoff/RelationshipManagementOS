@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, useTransition, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { DEAL_SOURCE_QUALITIES, LP_STAGES, LP_STAGE_LABELS, type DealSourceQuality, type LpStage } from "@/domain/enums";
 import { toDateInput } from "@/lib/format";
 import { setCadence } from "@/server/actions/cadence";
@@ -12,11 +12,47 @@ import { completeReminder, createReminder, snoozeReminder } from "@/server/actio
 import { act } from "@/lib/act";
 import { reportActionError } from "./ActionError";
 
+/**
+ * A double tap is one tap. The first saves and the page moves under the finger:
+ * the button now names the next move, or the row below has slid into its place.
+ * So for a moment after a save lands, a second click on the same spot is
+ * dropped before anything sees it. Clicks elsewhere, and from the keyboard, are not.
+ */
+const SETTLE_MS = 500;
+const SAME_SPOT_PX = 24;
+type Spot = { x: number; y: number };
+let lastClick: Spot | null = null;
+let settled: (Spot & { until: number }) | null = null;
+if (typeof window !== "undefined") {
+  window.addEventListener(
+    "click",
+    (e) => {
+      if (e.detail === 0) return void (lastClick = null);
+      if (settled && performance.now() < settled.until && Math.hypot(e.clientX - settled.x, e.clientY - settled.y) <= SAME_SPOT_PX) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      lastClick = { x: e.clientX, y: e.clientY };
+    },
+    true,
+  );
+}
+
 /** Run a server action, then refresh the page it changed. A refusal is told to the owner at the foot of the page. */
 export function useAction() {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const run = (fn: () => Promise<unknown>) =>
+  const spot = useRef<Spot | null>(null);
+  // Runs when the save has landed, and also when the control went away with it.
+  useEffect(() => {
+    if (!pending) return;
+    return () => {
+      if (spot.current) settled = { ...spot.current, until: performance.now() + SETTLE_MS };
+    };
+  }, [pending]);
+  const run = (fn: () => Promise<unknown>) => {
+    spot.current = lastClick;
     start(async () => {
       try {
         await fn();
@@ -26,6 +62,7 @@ export function useAction() {
       // Also after a refusal: the page may be stale, which is often why it was refused.
       router.refresh();
     });
+  };
   return { pending, run };
 }
 

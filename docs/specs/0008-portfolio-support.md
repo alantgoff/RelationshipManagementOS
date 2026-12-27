@@ -37,12 +37,20 @@ Actions (owner-scoped, `src/server/actions/asks.ts`): `createAsk`,
 `updateAsk`, `closeAsk(id, "done" | "dropped")`, `reopenAsk`,
 `addCandidate(askId, personId, note?)`, `setCandidateState(candidateId, from,
 to)` (stale-safe: moves only while the state is still `from`),
-`removeCandidate`. Closing an ask leaves its candidates as a record.
+`removeCandidate` (only while they are still an idea: once asked or introduced
+they are part of the record). Closing an ask leaves its candidates as a record.
 
 **An intro logged is an intro made.** Logging an intro between a candidate
 and anyone at the ask's company (either direction) moves that candidate to
 `introduced`. The assistant says so when it logs one, and its undo puts them
 back where they stood.
+
+**Whose intro it was.** An intro logged between someone on an ask (at any state)
+and that ask's company is the owner's own, kept as `interactions.by_owner`.
+Neither person introduced the other to the owner, so it gives no "Follow up on
+{Person}'s intro", owes nobody thanks, counts in nobody's intros given or
+received, and never records who sent a deal. Any other linked intro still means
+the first person introduced the second to the owner.
 
 **Merging two people** keeps who was put forward: when both were on the same
 ask, the state furthest along stands. **Export**: the JSON carries `asks`, each
@@ -89,7 +97,8 @@ its lead contact, `{Ask}` the ask's title.
 Kind `ask`. One step per person from asks: the highest score, then the oldest.
 They rank as deal steps do: specific reasons that take the place of a generic
 reach-out. The owner's own plan (0005 `hasPlan`) silences them for that
-person.
+person. While a pass is still to be told (0007), that company's asks give its
+lead contact no step: the founder hears the pass first.
 
 A portfolio founder's ordinary reach-out is worded for the job: "Ask what
 {Co} needs this month" (first contact: "Ask what {Co} needs first").
@@ -147,7 +156,8 @@ the rest. Taking on an ask by text arrives with the sentence reader (pass 3).
 - PS-3 `suggestCandidates` ranks by the rules in section 2 with exact scores,
   never suggests someone at the company, an existing candidate or an archived
   person, and returns nobody rather than a weak guess.
-- PS-4 A stale one-tap state move changes nothing.
+- PS-4 A stale one-tap state move or "Remove" changes nothing, and a double tap
+  is one tap.
 - PS-5 Logging an intro between a candidate and the company moves them to
   introduced; the founder is asked how it went 14 days later, and not after a
   conversation with them is logged.
@@ -164,3 +174,33 @@ the rest. Taking on an ask by text arrives with the sentence reader (pass 3).
 Matching by a model; asks by text or from a sentence; sharing asks with
 colleagues or with the founder; reading a company's needs from its updates;
 talent or customer databases beyond the owner's own network.
+
+## 9. Known faults, to fix next
+
+Found in review and reproduced, not yet fixed:
+
+- **Matching.** Seniority words ("head", "VP"), "partner" and filler words count
+  as a match, so the wrong people are offered. "Series A" and "Series B" match
+  as the same word, shown clipped as "sery". Plurals such as "warehouses" and
+  "databases" never match their singular. Someone never contacted and on no
+  schedule escapes the penalty for a stranger.
+- **Help given.** One intro counts twice when the person is on two asks at the
+  company.
+- **No fit.** On someone introduced, the only way back is "Back to idea", which
+  loses the day of the intro; on a closed ask there is no way back. An intro
+  logged for someone at `no_fit` is ignored.
+- **Wording.** "Haven't suggested anyone" also shows when everyone suggested
+  declined. After someone says yes, no step says to make the intro. Someone who
+  joins the asking company is still asked if they're open to meeting it.
+- **Undo.** Undoing an intro after its candidate moved on leaves it counted
+  without saying so.
+
+Found in review, not checked a second time:
+
+- **Portfolio page.** "You've spoken to all of them" shows when no founder is on
+  file, and "Add the founder" does not tick Founder. "See who might help" opens
+  the top of the asks, not the ask tapped.
+- **No signal.** A tap while offline replaces the page with the browser's own
+  and loses a half-written ask.
+- **Phone.** The notice after a stale tap can be off screen. A name of about 40
+  characters makes the company page scroll sideways.

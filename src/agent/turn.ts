@@ -5,6 +5,7 @@ import { decrypt, encrypt } from "@/lib/crypto";
 import { localDate, localMinutes } from "@/lib/time";
 import { assembleContext, estimateTokens, HISTORY_KEEP, HISTORY_MAX, messageTokens, threadSummary } from "./context";
 import type { ChatMessage, ChatResult } from "./llm";
+import { answerWithoutModel } from "./plain";
 import type { AgentDeps } from "./runtime";
 import { conversationSince, countConversationSince, getAgentPrefs, insertOutbound, NOT_DELIVERED, oldestQueuedInbound, type StoredMessage } from "./store";
 import { cleanReply, sliceWhole, splitMessage, stripReasoning } from "./text";
@@ -284,6 +285,17 @@ export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnRe
     console.error("[agent] model call failed", err);
   }
 
+  // The model couldn't be reached and nothing was tried: read it by rule before apologising (spec 0006 section 4).
+  if (!reply && error && toolRounds === 0 && !timedOut) {
+    const plain = await answerWithoutModel(input.messages.map((m) => m.body).join("\n"), toolCtx).catch((err) => {
+      console.error("[agent] plain answer failed", err);
+      return null;
+    });
+    if (plain) {
+      reply = plain.reply;
+      model = "rules";
+    }
+  }
   if (!reply) {
     // Honest fallbacks: say exactly what was saved; only suggest resending when nothing was.
     if (done.length) {

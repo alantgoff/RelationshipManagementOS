@@ -379,7 +379,10 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
   // Deals (spec 0007): what the deal asks of its lead contact, and what is owed to whoever sent one.
   const deal = dealSteps(c, now, tz, f);
   if (deal[0]) standInForFirstTouch(steps, deal[0], c.deal?.stage === "new");
-  steps.push(...deal, ...sourceLoopSteps(c, now, tz, f), ...askSteps(c, now, tz, f));
+  // A founder hears it's a pass before the owner goes looking for what else they asked for.
+  const passOwed = deal[0]?.dealOffer === "told" ? deal[0].companyId : null;
+  const helping = passOwed ? { ...c, asks: c.asks?.filter((a) => a.companyId !== passOwed) } : c;
+  steps.push(...deal, ...sourceLoopSteps(c, now, tz, f), ...askSteps(helping, now, tz, f));
 
   // What the log has taught stays out of the way of a raise step or a pending intro, as a reach-out does;
   // it stands aside for a deal step too, so nobody is called slipping while their deal is speaking.

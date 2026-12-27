@@ -1,0 +1,1 @@
+ALTER TABLE "interactions" ADD COLUMN "by_owner" boolean DEFAULT false NOT NULL;

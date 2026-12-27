@@ -63,8 +63,8 @@ export async function getPerson(id: string, now = new Date()): Promise<PersonDet
       .orderBy(asc(reminders.dueAt)),
     db
       .select({
-        given: sql<number>`count(*) filter (where ${interactions.personId} = ${id} and ${interactions.type} = 'intro' and ${interactions.introducedPersonId} is not null)`,
-        received: sql<number>`count(*) filter (where ${interactions.introducedPersonId} = ${id} and ${interactions.type} = 'intro')`,
+        given: sql<number>`count(*) filter (where ${interactions.personId} = ${id} and ${interactions.type} = 'intro' and ${interactions.introducedPersonId} is not null and not ${interactions.byOwner})`,
+        received: sql<number>`count(*) filter (where ${interactions.introducedPersonId} = ${id} and ${interactions.type} = 'intro' and not ${interactions.byOwner})`,
       })
       .from(interactions)
       .where(eq(interactions.userId, userId)),

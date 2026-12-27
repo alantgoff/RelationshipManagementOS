@@ -14,6 +14,7 @@ import { listPeople } from "@/server/queries/people";
 import { getPerson } from "@/server/queries/person";
 import { UserError } from "@/server/user-error";
 import type { PersonInput } from "@/server/validation";
+import { saveCompanyTool, setDealStageTool } from "./company-tools";
 import { approveDraft, rejectDraft } from "./drafts";
 import { parseToolArguments, type ToolCall } from "./llm";
 import { findPeople, getPersonTool, recallTool, whatsDueTool } from "./read-tools";
@@ -319,7 +320,7 @@ async function rememberTool(a: Args<"remember">, ctx: ToolContext): Promise<Tool
   const personId = a.person_id ? await resolvePerson(a.person_id, ctx) : null;
   const [row] = await getDb()
     .insert(memoryFacts)
-    .values({ userId: ctx.userId, personId, fact: a.fact.trim(), sourceKind: "message", sourceId: ctx.sourceMessageId, validFrom: ctx.now })
+    .values({ userId: ctx.userId, personId, fact: a.fact.trim(), sourceKind: ctx.sourceKind ?? "message", sourceId: ctx.sourceMessageId, validFrom: ctx.now })
     .returning({ id: memoryFacts.id });
   const who = personId ? (await getPerson(personId, ctx.now))?.fullName : "you";
   return {
@@ -371,6 +372,8 @@ const IMPLEMENTATIONS: { [N in ToolName]: (a: Args<N>, ctx: ToolContext) => Prom
   complete_follow_up: completeFollowUpTool,
   set_reminder: setReminderTool,
   set_lp_stage: setLpStageTool,
+  save_company: saveCompanyTool,
+  set_deal_stage: setDealStageTool,
   whats_due: whatsDueTool,
   remember: rememberTool,
   recall: recallTool,

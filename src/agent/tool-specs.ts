@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DEAL_SOURCE_QUALITIES, HEALTH_STATES, INTERACTION_TYPES, LP_STAGES, ROLES } from "@/domain/enums";
+import { COMPANY_KINDS, DEAL_SOURCE_QUALITIES, DEAL_STAGES, HEALTH_STATES, INTERACTION_TYPES, LP_STAGES, ROLES, ROUNDS } from "@/domain/enums";
 import type { ToolSpec } from "./llm";
 
 /**
@@ -103,6 +103,29 @@ export const toolSchemas = {
       person_id: personId,
       stage: z.enum(LP_STAGES),
       commitment_usd: z.number().positive().optional(),
+    }),
+  },
+  save_company: {
+    description:
+      "Add a company, or change what one is (kind, round, sector, what it is raising), by name. Pass only what the owner said. Use set_deal_stage to move its deal.",
+    input: z.object({
+      company: z.string().trim().min(1).max(200).describe("The company's name"),
+      kind: z.enum(COMPANY_KINDS).optional(),
+      round: z.enum(ROUNDS).optional(),
+      sector: z.string().trim().min(1).max(200).optional(),
+      raising_usd: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    }),
+  },
+  set_deal_stage: {
+    description:
+      "Put a company the owner already has at a deal stage, or record who sent the deal. Only when the owner says the move is made. 'won' is invested, 'passed' is the owner's no, 'lost' is theirs, 'tracking' is too early.",
+    input: z.object({
+      company: z.string().trim().min(1).max(200).describe("The company's name"),
+      stage: z.enum(DEAL_STAGES),
+      from: z.enum([...DEAL_STAGES, "none"]).optional().describe("Move only if the deal is still at this stage"),
+      revisit_on: isoDate.optional().describe("tracking: the day to check back; 90 days out when omitted"),
+      pass_reason: z.string().trim().min(1).max(2000).optional().describe("passed or lost: why, in the owner's words"),
+      source_person_id: z.string().optional().describe("Who sent the deal"),
     }),
   },
   whats_due: {

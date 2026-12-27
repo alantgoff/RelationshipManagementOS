@@ -155,4 +155,16 @@ export const TOOL_SCENARIOS: readonly ToolScenario[] = [
     expectTool: ["remember", "update_person", "log_interaction"],
     expectArgs: { person_id: "d4e5f6a7" },
   },
+  {
+    id: "deal-passed",
+    message: "We passed on Halcyon, the market is too small",
+    expectTool: ["set_deal_stage"],
+    expectArgs: { company: { includes: "halcyon" }, stage: "passed", pass_reason: { includes: "small" } },
+  },
+  {
+    id: "company-raising",
+    message: "Halcyon is raising a $12M Series A",
+    expectTool: ["save_company"],
+    expectArgs: { company: { includes: "halcyon" }, round: "series_a", raising_usd: 12000000 },
+  },
 ];

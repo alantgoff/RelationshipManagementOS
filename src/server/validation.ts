@@ -121,3 +121,85 @@ export const settingsInput = z.object({
 export type SettingsInput = z.input<typeof settingsInput>;
 
 export const uuid = z.uuid();
+
+/* ───────────── A confirmed sentence (spec 0006 section 3) ───────────── */
+
+const refKey = z.string().min(1).max(200);
+const dayInput = z.iso.date();
+const spanInput = z.object({ start: z.number().int().min(0), end: z.number().int().min(0) });
+const companyFacts = z.object({
+  kind: z.enum(COMPANY_KINDS).optional(),
+  round: z.enum(ROUNDS).optional(),
+  sector: z.string().trim().min(1).max(200).optional(),
+  raisingUsd: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+});
+const confirmedItem = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("interaction"),
+    who: refKey,
+    type: z.enum(INTERACTION_TYPES),
+    occurredOn: dayInput,
+    summary: z.string().trim().min(1).max(300),
+    notes: z.string().max(2_000).optional(),
+    introducedWho: refKey.optional(),
+    followUps: z.array(z.object({ description: z.string().trim().min(1).max(500), dueOn: dayInput.nullable() })).max(20),
+    span: spanInput,
+  }),
+  z.object({ kind: z.literal("reminder"), who: refKey, flavor: z.enum(["promise", "reminder", "waiting_on"]), reason: z.string().trim().min(1).max(300), dueOn: dayInput, span: spanInput }),
+  z.object({
+    kind: z.literal("complete"),
+    who: refKey,
+    target: z.object({ table: z.enum(["follow_up", "reminder"]), id: z.uuid(), personId: z.uuid(), text: z.string().max(500), dueOn: dayInput.nullable() }),
+    span: spanInput,
+  }),
+  z.object({ kind: z.literal("fact"), who: refKey, fact: z.string().trim().min(1).max(500), span: spanInput }),
+  z.object({ kind: z.literal("company"), company: refKey, set: companyFacts, was: companyFacts, span: spanInput }),
+  z.object({ kind: z.literal("employer"), who: refKey, company: refKey, span: spanInput }),
+  z.object({
+    kind: z.literal("deal"),
+    company: refKey,
+    stage: z.enum(DEAL_STAGES),
+    from: z.enum(DEAL_STAGES).nullable(),
+    revisitOn: dayInput.optional(),
+    passReason: z.string().trim().min(1).max(2000).optional(),
+    source: refKey.optional(),
+    byIntro: z.boolean().optional(),
+    span: spanInput,
+  }),
+]);
+
+/** What the owner confirmed, checked again: the ids are resolved against their own records when it is saved. */
+export const confirmedPlanInput = z
+  .object({
+    people: z
+      .array(
+        z
+          .object({
+            key: refKey,
+            personId: z.uuid().optional(),
+            create: z
+              .object({
+                fullName: z.string().trim().min(1, "Name is required").max(200),
+                company: z.string().trim().min(1).max(200).optional(),
+                title: z.string().trim().min(1).max(200).optional(),
+                roles: z.array(z.enum(ROLES)).max(ROLES.length).optional(),
+              })
+              .optional(),
+            label: z.string().max(400),
+          })
+          .refine((p) => (p.personId === undefined) !== (p.create === undefined), "Say who this is"),
+      )
+      .max(20),
+    companies: z.array(z.object({ key: refKey, companyId: z.uuid().optional(), label: z.string().trim().min(1).max(200) })).max(20),
+    items: z.array(confirmedItem).min(1, "There's nothing to save").max(20, "That's a lot at once. Try a few sentences at a time."),
+  })
+  .superRefine((plan, ctx) => {
+    const people = new Set(plan.people.map((p) => p.key));
+    const companies = new Set(plan.companies.map((c) => c.key));
+    for (const i of plan.items) {
+      const who = ["who" in i ? i.who : undefined, i.kind === "interaction" ? i.introducedWho : undefined, i.kind === "deal" ? i.source : undefined];
+      if (who.some((k) => k !== undefined && !people.has(k)) || ("company" in i && !companies.has(i.company))) {
+        ctx.addIssue({ code: "custom", message: "That didn't add up. Read it again and save." });
+      }
+    }
+  });

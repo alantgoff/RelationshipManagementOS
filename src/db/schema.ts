@@ -1,4 +1,4 @@
-import { relations, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
@@ -122,6 +122,22 @@ export const companies = pgTable(
     index("companies_user_stage_idx").on(t.userId, t.dealStage),
     index("companies_source_idx").on(t.sourcePersonId),
   ],
+);
+
+/** Each stage a deal has been at, and since when (spec 0009): `companies` holds only the current one. */
+export const dealMoves = pgTable(
+  "deal_moves",
+  {
+    id: uuid("id").primaryKey().default(sql`gen_random_uuid()`),
+    userId: text("user_id").notNull(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    /** Null: taken out of the deal flow. */
+    stage: dealStageEnum("stage"),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+  },
+  (t) => [uniqueIndex("deal_moves_company_at_idx").on(t.companyId, t.at)],
 );
 
 /** One thing a company needs: a hire, a customer, investors, advice (spec 0008). */
@@ -447,41 +463,6 @@ export const notificationLog = pgTable(
     index("notification_log_user_date_idx").on(t.userId, t.localDate),
   ],
 );
-
-export const peopleRelations = relations(people, ({ many }) => ({
-  interactions: many(interactions, { relationName: "personInteractions" }),
-  personTags: many(personTags),
-  reminders: many(reminders),
-}));
-
-export const tagsRelations = relations(tags, ({ many }) => ({ personTags: many(personTags) }));
-
-export const personTagsRelations = relations(personTags, ({ one }) => ({
-  person: one(people, { fields: [personTags.personId], references: [people.id] }),
-  tag: one(tags, { fields: [personTags.tagId], references: [tags.id] }),
-}));
-
-export const interactionsRelations = relations(interactions, ({ one, many }) => ({
-  person: one(people, {
-    fields: [interactions.personId],
-    references: [people.id],
-    relationName: "personInteractions",
-  }),
-  introducedPerson: one(people, {
-    fields: [interactions.introducedPersonId],
-    references: [people.id],
-    relationName: "introducedPerson",
-  }),
-  followUps: many(followUps),
-}));
-
-export const followUpsRelations = relations(followUps, ({ one }) => ({
-  interaction: one(interactions, { fields: [followUps.interactionId], references: [interactions.id] }),
-}));
-
-export const remindersRelations = relations(reminders, ({ one }) => ({
-  person: one(people, { fields: [reminders.personId], references: [people.id] }),
-}));
 
 export type Company = typeof companies.$inferSelect;
 export type NewCompany = typeof companies.$inferInsert;

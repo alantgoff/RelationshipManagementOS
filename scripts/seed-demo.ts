@@ -323,23 +323,26 @@ async function main() {
         .where(eq(schema.interactions.userId, userId));
 
       // The pipeline. A stage's clock, and the company's last edit, start the day the stage was set.
-      const deal = async (id: string, stage: DealStage, daysAgo: number, opts: Parameters<typeof setDealStage>[2] = {}) => {
+      // `before` is the way there: each earlier stage, and how many days ago it was set.
+      const deal = async (id: string, stage: DealStage, daysAgo: number, opts: Parameters<typeof setDealStage>[2] = {}, before: [DealStage, number][] = []) => {
         await setDealStage(id, stage, opts);
         const since = at(daysAgo, 17);
         await db.update(schema.companies).set({ dealStageSince: since, updatedAt: since }).where(eq(schema.companies.id, id));
+        await db.delete(schema.dealMoves).where(eq(schema.dealMoves.companyId, id));
+        await db.insert(schema.dealMoves).values([...before, [stage, daysAgo] as const].map(([to, days]) => ({ userId, companyId: id, stage: to, at: at(days, 17) })));
       };
       await deal(petrel, "new", 2);
       await deal(quillbase, "new", 5);
       await deal(marlow, "met", 3);
       await deal(sundial, "met", 9);
       await deal(corvid, "met", 16);
-      await deal(saltmarsh, "diligence", 18);
-      await deal(fennel, "partner_meeting", 6);
-      await deal(halcyon, "term_sheet", 4);
+      await deal(saltmarsh, "diligence", 18, {}, [["new", 55], ["met", 47]]);
+      await deal(fennel, "partner_meeting", 6, {}, [["new", 65], ["met", 48], ["diligence", 34]]);
+      await deal(halcyon, "term_sheet", 4, {}, [["new", 67], ["met", 54], ["diligence", 39], ["partner_meeting", 19]]);
       await deal(mossgrid, "tracking", 58, { revisitOn: addDays(today, 7) });
       await deal(tallybook, "passed", 7, { passReason: "A crowded market, and no clear wedge yet" });
       await deal(wrenfield, "lost", 12, { passReason: "They took a term sheet elsewhere" });
-      await deal(larkspur, "won", 5);
+      await deal(larkspur, "won", 5, {}, [["new", 66], ["met", 61], ["diligence", 51], ["term_sheet", 29]]);
       await deal(okapi, "won", 400);
 
       // What the portfolio has asked for. Okapi is hiring and raising: nobody has asked Dana yet, and nobody is found for

@@ -25,24 +25,37 @@ test("IN-5: search finds a node, and its links lead from one to the next", async
   await page.getByLabel("Search the graph").fill(n.founder);
   await expect(page.getByTestId("graph-matches").getByRole("button")).toHaveCount(1);
   await page.keyboard.press("Enter");
-  const panel = page.getByTestId("node-panel");
-  await expect(panel).toContainText("Fresh");
-  await expect(panel.getByRole("link", { name: "Open person" })).toHaveAttribute("href", `/people/${n.founderId}`);
-  await panel.getByRole("button", { name: n.company }).click();
-  await expect(panel.getByRole("heading", { level: 2 })).toHaveText(n.company);
-  await panel.getByRole("button", { name: `${n.company} deal` }).click();
-  await expect(panel).toContainText("Diligence for 6 days");
-  await expect(panel).toContainText("Sent by");
+  const panel = page.getByTestId("record-panel");
+  const title = panel.getByRole("heading", { level: 2 });
+  const connections = panel.getByTestId("record-profile");
+  await expect(title).toHaveText(n.founder);
+  await expect(panel.getByTestId("record-fields")).toContainText("Fresh");
+  await expect(panel.getByRole("link", { name: "Open full page" })).toHaveAttribute("href", `/people/${n.founderId}`);
+  await connections.getByRole("button", { name: n.company }).click();
+  await expect(title).toHaveText(n.company);
+  await panel.getByRole("button", { name: "People" }).click();
+  await expect(panel.getByTestId("record-people")).toContainText(n.founder);
+  await panel.getByRole("button", { name: "Profile" }).click();
+  await connections.getByRole("button", { name: `${n.company} deal` }).click();
+  await expect(title).toHaveText(`${n.company} deal`);
+  await expect(panel.getByTestId("record-fields")).toContainText("Diligence");
+  await expect(panel.getByTestId("record-fields")).toContainText("for 6 days");
+  await panel.getByRole("button", { name: "Activity" }).click();
+  await expect(panel.getByTestId("activity-item").first()).toContainText("Met 2 days ago");
+  await expect(panel.getByTestId("activity-item").first()).toContainText(`Meeting with ${n.founder}`);
+  expect(await scrollsSideways(page)).toBe(false);
 
-  // The chosen node sits in the middle of the canvas, so a click there chooses it again.
-  await panel.getByRole("button", { name: n.sender }).click();
-  await expect(panel.getByRole("heading", { level: 2 })).toHaveText(n.sender);
-  // On a phone the panel is under the canvas, and nothing covers it.
-  await panel.getByRole("link", { name: "Open person" }).click({ trial: true });
-  await panel.getByRole("button", { name: "Close" }).click();
+  // The chosen node sits in the middle of what the panel leaves free, so a click there opens it again.
+  await panel.getByRole("button", { name: "Profile" }).click();
+  await connections.getByRole("button", { name: n.sender }).click();
+  await expect(title).toHaveText(n.sender);
+  const canvas = page.getByTestId("network-canvas");
+  const [frame, cover] = [(await canvas.boundingBox())!, (await panel.boundingBox())!];
+  const right = cover.x <= 0 ? frame.x + frame.width : Math.min(cover.x, frame.x + frame.width);
+  await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
-  await page.getByTestId("network-canvas").click();
-  await expect(panel.getByRole("heading", { level: 2 })).toHaveText(n.sender);
+  await canvas.click({ position: { x: (right - frame.x) / 2, y: frame.height / 2 } });
+  await expect(title).toHaveText(n.sender);
   expect(await scrollsSideways(page)).toBe(false);
 });
 
@@ -104,6 +117,9 @@ test("IN-4: tables search, filter, sort, and remember their columns", async ({ p
   await page.getByLabel("Search deals").fill(n.company);
   await expect(row(page, n.company)).toContainText("Diligence");
   await expect(row(page, n.company)).toContainText(n.sender);
+  await row(page, n.company).getByRole("button", { name: n.company }).click();
+  await expect(page.getByTestId("record-panel")).toContainText(`${n.company} deal`);
+  await page.getByRole("button", { name: "Close" }).click();
   await page.getByLabel("Search deals").fill("no such deal");
   await page.getByRole("button", { name: "Show them all" }).click();
   await expect(row(page, n.company)).toHaveCount(1);

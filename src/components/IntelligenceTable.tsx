@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useMemo, useState, useSyncExternalStore, type FocusEvent, type KeyboardEvent } from "react";
+import { RecordPanel } from "@/components/RecordPanel";
+import type { NodeType } from "@/domain/network";
 import { HealthBadge } from "@/components/HealthBadge";
 import { filterChoices, viewRows, type Cell, type Column, type Filters, type Sort, type Table } from "@/domain/table-view";
 
@@ -54,13 +56,14 @@ const closing = {
   },
 };
 
-/** One database view: search, filter, choose columns, sort and page (spec 0009 section 2). The first column always shows. */
-export function IntelligenceTable({ name, noun, table }: { name: string; noun: string; table: Table }) {
+/** One database view: search, filter, choose columns, sort and page (spec 0009 section 2). The first column always shows, and opens the record beside the table. */
+export function IntelligenceTable({ name, type, table }: { name: string; type: NodeType; table: Table }) {
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<Filters>({});
   const [sort, setSort] = useState<Sort>(table.sort);
   const [size, setSize] = useState(PAGE_SIZES[0]);
   const [page, setPage] = useState(0);
+  const [opened, setOpened] = useState<string | null>(null);
   const [chosen, choose] = useChosenColumns(name, table.columns);
 
   const [first, ...others] = table.columns;
@@ -90,7 +93,7 @@ export function IntelligenceTable({ name, noun, table }: { name: string; noun: s
           type="search"
           className="input min-w-0 flex-1 basis-48"
           placeholder="Search…"
-          aria-label={`Search ${noun}`}
+          aria-label={`Search ${name}`}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -129,7 +132,7 @@ export function IntelligenceTable({ name, noun, table }: { name: string; noun: s
 
       {rows.length === 0 ? (
         <p className="card text-sm text-muted" data-testid="table-empty">
-          {table.rows.length === 0 ? `No ${noun} yet.` : <>No {noun} match. <button type="button" className="underline hover:text-foreground" onClick={clear}>Show them all</button></>}
+          {table.rows.length === 0 ? `No ${name} yet.` : <>No {name} match. <button type="button" className="underline hover:text-foreground" onClick={clear}>Show them all</button></>}
         </p>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border bg-card">
@@ -160,7 +163,11 @@ export function IntelligenceTable({ name, noun, table }: { name: string; noun: s
                 <tr key={r.id} className="hover:bg-background" data-testid="table-row">
                   {columns.map((c, i) => (
                     <td key={c.key} className={`max-w-72 truncate whitespace-nowrap px-4 py-3 ${i === 0 ? "font-medium" : "text-muted"}`} title={r.cells[c.key]?.text}>
-                      <CellView cell={r.cells[c.key]} />
+                      {i === 0 ? (
+                        <button type="button" className="hover:underline" onClick={() => setOpened(`${type}:${r.id}`)}>{r.cells[c.key]?.text}</button>
+                      ) : (
+                        <CellView cell={r.cells[c.key]} />
+                      )}
                     </td>
                   ))}
                 </tr>
@@ -193,6 +200,8 @@ export function IntelligenceTable({ name, noun, table }: { name: string; noun: s
           </div>
         </div>
       )}
+
+      {opened && <RecordPanel id={opened} onChoose={setOpened} onClose={() => setOpened(null)} />}
     </section>
   );
 }

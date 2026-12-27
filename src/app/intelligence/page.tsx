@@ -47,9 +47,9 @@ export default async function IntelligencePage({ searchParams }: { searchParams:
 
 function Shown({ view, data, features, now }: { view: ViewName; data: IntelligenceData; features: FeatureFlags; now: Date }) {
   // Keyed by view, so one table's search and sort never carry over to the next.
-  if (view === "people") return <IntelligenceTable key={view} name={view} noun="people" table={peopleTable(data, features, now)} />;
-  if (view === "companies") return <IntelligenceTable key={view} name={view} noun="companies" table={companiesTable(data, now)} />;
-  if (view === "deals") return <IntelligenceTable key={view} name={view} noun="deals" table={dealsTable(data)} />;
+  if (view === "people") return <IntelligenceTable key={view} name={view} type="person" table={peopleTable(data, features, now)} />;
+  if (view === "companies") return <IntelligenceTable key={view} name={view} type="company" table={companiesTable(data, now)} />;
+  if (view === "deals") return <IntelligenceTable key={view} name={view} type="deal" table={dealsTable(data)} />;
 
   const { network, today } = networkOf(data, now);
   if (network.nodes.length === 0) {

@@ -1,6 +1,7 @@
 import { and, count, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { asks, companies, people } from "@/db/schema";
+import { forgetDealStage } from "@/server/company-helpers";
 import { revalidateApp } from "@/server/revalidate";
 import { dealState } from "./company-tools";
 import type { CompanyFields, DealState, UndoOp } from "./tool-kit";
@@ -50,6 +51,7 @@ export async function undoCompany(op: CompanyOp, userId: string): Promise<string
       .update(companies)
       .set({ ...rest, sourcePersonId: now.sourcePersonId, ...sender, dealStageSince: date(dealStageSince), revisitSetAt: date(revisitSetAt), passToldAt: date(passToldAt), updatedAt: new Date() })
       .where(owned);
+    if (op.after.dealStageSince && op.after.dealStageSince !== dealStageSince) await forgetDealStage(tx, userId, op.id, new Date(op.after.dealStageSince));
     return null;
   });
   revalidateApp(paths);

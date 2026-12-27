@@ -1,6 +1,6 @@
-import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { companies, people } from "@/db/schema";
+import { companies, dealMoves, people } from "@/db/schema";
 import type { CompanyKind, DealStage, Role } from "@/domain/enums";
 import { requireUserId } from "@/server/auth";
 import type { Executor } from "@/server/people-helpers";
@@ -104,6 +104,37 @@ export async function renameLinkedCompany(db: Executor, userId: string, personId
     .update(people)
     .set({ company: trimmed })
     .where(and(eq(people.companyId, person.companyId), eq(people.userId, userId)));
+}
+
+/**
+ * Add the stage a deal is at now to its history (spec 0009), dated by its own
+ * clock. Call it in the transaction that wrote the stage. A stage saved again
+ * keeps its clock, so it adds nothing.
+ */
+export async function recordDealStage(db: Executor, userId: string, companyId: string): Promise<void> {
+  const [row] = await db
+    .select({ stage: companies.dealStage, at: sql`${companies.dealStageSince}::text` })
+    .from(companies)
+    .where(and(eq(companies.id, companyId), eq(companies.userId, userId)));
+  // The clock is copied as text: a Date would round it, and the undo finds the move by it.
+  if (row?.stage && row.at) await db.insert(dealMoves).values({ userId, companyId, stage: row.stage, at: sql`${row.at}::timestamptz` }).onConflictDoNothing();
+}
+
+/** Take a move back out of the history, when what made it is undone. `at` may have been rounded to the millisecond. */
+export async function forgetDealStage(db: Executor, userId: string, companyId: string, at: Date): Promise<void> {
+  await db.delete(dealMoves).where(and(eq(dealMoves.companyId, companyId), eq(dealMoves.userId, userId), sql`date_trunc('milliseconds', ${dealMoves.at}) = ${at.toISOString()}::timestamptz`));
+}
+
+/** Take a deal that should never have started out of the history: its first move, and its being taken out just now. */
+export async function forgetDeal(db: Executor, userId: string, companyId: string, startedAt: Date): Promise<void> {
+  await forgetDealStage(db, userId, companyId, startedAt);
+  const [last] = await db
+    .select({ id: dealMoves.id, stage: dealMoves.stage })
+    .from(dealMoves)
+    .where(and(eq(dealMoves.companyId, companyId), eq(dealMoves.userId, userId)))
+    .orderBy(desc(dealMoves.at))
+    .limit(1);
+  if (last && last.stage === null) await db.delete(dealMoves).where(eq(dealMoves.id, last.id));
 }
 
 /** A deal still being worked: the ones a founder's move would strand. */

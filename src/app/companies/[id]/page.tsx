@@ -63,11 +63,12 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
   );
 
   return (
-    <div className="grid gap-6">
+    // A long name wraps wherever it is written, so the page never scrolls sideways; a button keeps its words whole.
+    <div className="grid gap-6 wrap-anywhere [&_.btn]:wrap-break-word">
       <header className="card grid gap-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-xl font-semibold wrap-anywhere">{c.name}</h1>
+            <h1 className="text-xl font-semibold">{c.name}</h1>
             <p className="text-sm text-muted" data-testid="company-facts">{facts}</p>
             {c.domain && (
               <p className="mt-1 truncate text-sm">
@@ -101,7 +102,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                   <span className="text-xs text-muted">
                     <span className="font-medium uppercase tracking-wide">{INTERACTION_TYPE_LABELS[i.type]}</span>
                     {" with "}
-                    <Link href={`/people/${i.personId}`} className="text-foreground hover:underline wrap-anywhere">{i.personName}</Link>
+                    <Link href={`/people/${i.personId}`} className="text-foreground hover:underline">{i.personName}</Link>
                   </span>
                   <time className="text-xs text-muted" dateTime={i.occurredAt.toISOString()}>{ownerDay(i.occurredAt, tz)}</time>
                 </div>
@@ -127,7 +128,7 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
                   <li key={p.id} className={`flex items-start justify-between gap-2 ${p.archivedAt ? "opacity-60" : ""}`} data-testid="company-person">
                     <div className="min-w-0 flex-1 grid gap-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Link href={`/people/${p.id}`} className="font-medium hover:underline wrap-anywhere">{p.fullName}</Link>
+                        <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
                         <HealthBadge health={p.health} />
                       </div>
                       <p className="text-xs text-muted">

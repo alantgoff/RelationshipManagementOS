@@ -90,7 +90,7 @@ function OpenAsk({ ask: a, controls, people }: { ask: OpenAskView; controls: boo
               {a.helpers.map((h) => (
                 <li key={h.personId} className="flex items-center justify-between gap-3" data-testid="helper">
                   <p className="min-w-0 text-sm">
-                    <Link href={`/people/${h.personId}`} className="font-medium hover:underline wrap-anywhere">{h.name}</Link>{" "}
+                    <Link href={`/people/${h.personId}`} className="font-medium hover:underline">{h.name}</Link>{" "}
                     <span className="text-xs text-muted">{h.reason}</span>
                   </p>
                   <AddCandidateButton askId={a.id} personId={h.personId} name={h.name} />
@@ -114,7 +114,7 @@ function Candidates({ candidates, controls }: { candidates: AskCandidate[]; cont
       {candidates.map((c) => (
         <li key={c.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm" data-testid="candidate">
           <p>
-            <Link href={`/people/${c.personId}`} className="font-medium hover:underline wrap-anywhere">{c.name}</Link>{" "}
+            <Link href={`/people/${c.personId}`} className="font-medium hover:underline">{c.name}</Link>{" "}
             <span className="text-xs text-muted">
               · {candidateStanding(c.state, c.daysAtState)}{c.archived && " · archived"}{c.note && ` · ${c.note}`}
             </span>

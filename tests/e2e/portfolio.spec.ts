@@ -271,14 +271,15 @@ test.describe("what the review of portfolio support found (spec 0008)", () => {
   });
 
   test("a long name does not make the company page scroll sideways", async ({ page }) => {
-    const { companyId, helperId } = await okapi();
-    await seedCandidate(await seedAsk(companyId, "VP Sales", 4), helperId, "introduced", 1);
-    const name = "Wolfeschlegelsteinhausenbergerdorffvoralt Q";
+    const { companyId, founderId, helperId } = await okapi();
+    await seedCandidate(await seedAsk(companyId, "VP Sales", 4), helperId, "idea", 3);
+    // Longer than any real one, so the width of this machine's fonts does not decide the outcome.
+    const name = `${"Wolfeschlegelsteinhausenbergerdorff".repeat(3)} Q`;
     const sql = e2eDb();
     await sql`update people set full_name = ${name} where id = ${helperId}`;
     await sql`update people set full_name = ${name.replace("Q", "R")} where company_id = ${companyId}`;
     await sql.end();
-    for (const url of [`/companies/${companyId}`, "/portfolio", `/people/${helperId}`]) {
+    for (const url of [`/companies/${companyId}`, "/portfolio", `/people/${helperId}`, `/people/${founderId}`]) {
       await page.goto(url);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), url).toBeLessThanOrEqual(0);
     }

@@ -42,11 +42,12 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
   ].filter(Boolean);
 
   return (
-    <div className="grid gap-6">
+    // A long name wraps wherever it is written, so the page never scrolls sideways; a button keeps its words whole.
+    <div className="grid gap-6 wrap-anywhere [&_.btn]:wrap-break-word">
       <header className="card grid gap-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-xl font-semibold wrap-anywhere">{p.fullName}{p.preferredName && <span className="text-muted font-normal"> “{p.preferredName}”</span>}</h1>
+            <h1 className="text-xl font-semibold">{p.fullName}{p.preferredName && <span className="text-muted font-normal"> “{p.preferredName}”</span>}</h1>
             <p className="text-sm text-muted">
               {where.map((part, i) => <span key={i}>{i > 0 && " · "}{part}</span>)}
               {company?.dealStage && <span className="ml-2 rounded border border-border px-1.5 py-0.5 text-xs" data-testid="person-deal-stage">Deal: {DEAL_STAGE_LABELS[company.dealStage]}</span>}

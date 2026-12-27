@@ -67,7 +67,10 @@ export async function asksFor(personIds: string[], call: (p: PersonName) => stri
       .orderBy(asc(askCandidates.stateSince), asc(askCandidates.id)),
   ]);
 
+  const worksAt = new Map(theirs.map((t) => [t.personId, t.companyId]));
   for (const { personId, ...k } of mine) {
+    // They have joined the company that was asking: there is nobody left to introduce them to.
+    if (worksAt.get(personId) === k.companyId) continue;
     const list = out.candidacies.get(personId) ?? [];
     list.push(k);
     out.candidacies.set(personId, list);
@@ -96,6 +99,7 @@ export async function asksFor(personIds: string[], call: (p: PersonName) => stri
       title: a.title,
       openedAt: a.openedAt,
       live: on.filter((s) => s.state !== "no_fit").length,
+      declined: on.filter((s) => s.state === "no_fit").length,
       introduced: on.filter((s) => s.state === "introduced").map((s) => ({ name: call(s), at: s.stateSince })),
     });
     out.led.set(lead.id, list);

@@ -45,6 +45,10 @@ export function dealNeed(step: NextStep | null): NextStep | null {
   return step && step.kind !== "all_good" && step.kind !== "set_cadence" ? step : null;
 }
 
+/** An ask's own place on its company's page. Links go to the ask that was tapped, not to the first of several. */
+export const askAnchor = (askId: string) => `ask-${askId}`;
+export const askHref = (companyId: string, askId: string) => `/companies/${companyId}#${askAnchor(askId)}`;
+
 /** Where someone on an ask stands (spec 0008): "Introduced 3 days ago". An idea and a no fit carry no clock. */
 export function candidateStanding(state: CandidateState, days: number): string {
   return state === "idea" || state === "no_fit" ? CANDIDATE_STATE_LABELS[state] : `${CANDIDATE_STATE_LABELS[state]} ${ago(days)}`;

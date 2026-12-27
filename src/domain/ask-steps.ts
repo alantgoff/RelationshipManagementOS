@@ -23,6 +23,8 @@ export interface OpenAsk {
   openedAt: Date;
   /** Candidates not at `no_fit`: someone has been suggested. */
   live: number;
+  /** Candidates at `no_fit`: someone was suggested, and it came to nothing. */
+  declined: number;
   /** Candidates now at `introduced`: who, and when the state was set. */
   introduced: { name: string; at: Date }[];
 }
@@ -76,7 +78,11 @@ export function askSteps(c: ContactSnapshot, now: Date, timeZone: string, featur
         step: {
           ...about,
           title: `Find someone for ${a.company}: ${a.title}`,
-          why: late ? `You took this on ${ago(age)} and haven't suggested anyone.` : `You took this on ${ago(age)}; nobody suggested yet.`,
+          why: a.declined > 0
+            ? `You took this on ${ago(age)}; nobody suggested so far was a fit.`
+            : late
+              ? `You took this on ${ago(age)} and haven't suggested anyone.`
+              : `You took this on ${ago(age)}; nobody suggested yet.`,
           urgency: late ? "now" : "soon",
           score: late ? 67 : 57,
           findSomeone: true,
@@ -96,7 +102,11 @@ export function askSteps(c: ContactSnapshot, now: Date, timeZone: string, featur
     if (k.state === "idea" && waited >= IDEA_DAYS) {
       const step: NextStep = { ...about, title: `Ask ${c.name} if they're open to meeting ${k.company}`, why: `For ${k.company}: ${k.title}.`, urgency: "soon", score: 61, candidate: { id: k.candidateId, from: "idea", to: "asked" } };
       out.push({ since: k.stateSince, step });
-    } else if (k.state === "asked" && waited >= HEAR_BACK_DAYS && !spokenSince(k.stateSince)) {
+    } else if (k.state === "asked" && spokenSince(k.stateSince)) {
+      // They have had the chance to answer. A yes is worth nothing until the intro is made; a no is one tap on the ask.
+      const step: NextStep = { ...about, title: `Introduce ${c.name} to ${k.company}`, why: `You asked ${ago(waited)} and have spoken since. If they're open to it, make the intro.`, urgency: "soon", score: 63, candidate: { id: k.candidateId, from: "asked", to: "introduced" } };
+      out.push({ since: k.stateSince, step });
+    } else if (k.state === "asked" && waited >= HEAR_BACK_DAYS) {
       out.push({ since: k.stateSince, step: { ...about, title: `Hear back from ${c.name} about ${k.company}`, why: `You asked ${ago(waited)}.`, urgency: "soon", score: 61 } });
     }
   }

@@ -9,7 +9,7 @@ import { markPassTold } from "@/server/actions/companies";
 import { setFollowUpDone } from "@/server/actions/interactions";
 import { advanceLpStage, archivePerson, restorePerson, setDealSourceQuality, setLpStage } from "@/server/actions/people";
 import { completeReminder, createReminder, snoozeReminder } from "@/server/actions/reminders";
-import { act } from "@/lib/act";
+import { act, NoConnection } from "@/lib/act";
 import { reportActionError } from "./ActionError";
 
 /**
@@ -58,6 +58,8 @@ export function useAction() {
         await fn();
       } catch (err) {
         reportActionError(err);
+        // With no connection a refresh becomes a full page load, and the browser's own error page takes everything on this one with it.
+        if (err instanceof NoConnection) return;
       }
       // Also after a refusal: the page may be stale, which is often why it was refused.
       router.refresh();

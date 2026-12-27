@@ -188,6 +188,31 @@ describe("who is put forward", () => {
   });
 });
 
+describe("no fit, and the way back (spec 0008 section 9)", () => {
+  it("someone introduced and ruled out by mistake goes back to the day of the intro", async () => {
+    const { askId } = await okapi(30);
+    const ines = await person("Ines Duarte", "Northwind", ["operator"]);
+    const id = await forward(askId, ines.id, "introduced", 9);
+    await getDb().update(askCandidates).set({ introducedAt: ago(9) }).where(eq(askCandidates.id, id));
+    await setCandidateState(id, "introduced", "no_fit");
+    expect(await setCandidateState(id, "no_fit", "introduced")).toEqual({ moved: true, state: "introduced" });
+    expect(await candRow(id)).toMatchObject({ state: "introduced", stateSince: ago(9), introducedAt: ago(9) });
+  });
+
+  it("an intro logged for someone ruled out puts them back in play, but not when it is the intro that did not fit", async () => {
+    const { raj, askId } = await okapi();
+    const ines = await person("Ines Duarte", "Northwind", ["operator"]);
+    const kay = await person("Kay Ito", "Fernway", ["operator"]);
+    const changedMind = await forward(askId, ines.id, "no_fit", 5);
+    const met = await forward(askId, kay.id, "no_fit", 1);
+    await getDb().update(askCandidates).set({ introducedAt: ago(8) }).where(eq(askCandidates.id, met));
+    expect((await logInteraction({ personId: ines.id, type: "intro", summary: "Ines met Raj after all", introducedPersonId: raj.id })).introduced).toMatchObject([{ candidateId: changedMind, from: "no_fit" }]);
+    expect((await candRow(changedMind)).state).toBe("introduced");
+    expect((await logInteraction({ personId: kay.id, type: "intro", summary: "Written up late", introducedPersonId: raj.id, occurredAt: ago(8) })).introduced).toBeUndefined();
+    expect(await candRow(met)).toMatchObject({ state: "no_fit", introducedAt: ago(8) });
+  });
+});
+
 describe("merging two records of one person", () => {
   it("keeps who was put forward, and the record that got further when both were", async () => {
     const { askId, companyId } = await okapi();
@@ -353,10 +378,23 @@ describe("PS-2: the steps asks give, through the loader", () => {
     await getDb().update(askCandidates).set({ state: "asked", stateSince: ago(6) }).where(eq(askCandidates.id, candidateId));
     expect(await askStep(ines.id)).toMatchObject({ title: "Hear back from Ines about Okapi", why: "You asked 6 days ago." });
 
-    // Not a fit: nobody is in play again, and the founder's step returns.
+    // They have spoken since: the intro is what is left.
+    await logInteraction({ personId: ines.id, type: "call", summary: "Happy to meet them", occurredAt: ago(2) });
+    expect(await askStep(ines.id)).toMatchObject({ title: "Introduce Ines to Okapi", candidate: { id: candidateId, from: "asked", to: "introduced" } });
+
+    // Not a fit: nobody is in play again, and the founder's step returns, without saying nobody was suggested.
     await setCandidateState(candidateId, "asked", "no_fit");
     expect(await askStep(ines.id)).toBeUndefined();
-    expect(await askStep(raj.id)).toMatchObject({ title: "Find someone for Okapi: VP Sales" });
+    expect(await askStep(raj.id)).toMatchObject({ title: "Find someone for Okapi: VP Sales", why: "You took this on 5 days ago; nobody suggested so far was a fit." });
+  });
+
+  it("someone who joins the asking company is not asked whether they'd meet it", async () => {
+    const { askId, companyId } = await okapi(5);
+    const ines = await person("Ines Duarte", "Northwind", ["operator"]);
+    await forward(askId, ines.id, "idea", 3);
+    expect(await askStep(ines.id)).toBeDefined();
+    await getDb().update(people).set({ companyId, company: "Okapi" }).where(eq(people.id, ines.id));
+    expect(await askStep(ines.id)).toBeUndefined();
   });
 
   it("a closed ask, an archived company and an archived candidate ask nothing", async () => {

@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@clerk/nextjs": "^7.9.2",
+    "d3-force": "^3.0.1",
     "drizzle-orm": "^0.45.2",
     "next": "16.3.5",
     "papaparse": "^5.5.3",
@@ -32,6 +33,7 @@
   "devDependencies": {
     "@playwright/test": "^1.63.0",
     "@tailwindcss/postcss": "^4",
+    "@types/d3-force": "^3.0.10",
     "@types/node": "^22",
     "@types/papaparse": "^5.3.16",
     "@types/react": "^19",

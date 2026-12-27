@@ -8,6 +8,10 @@
   --border: #e7e5e4;
   --accent: #0f766e;
   --accent-foreground: #ffffff;
+  /* The knowledge graph's three kinds; told apart with any colour vision, in both modes. */
+  --graph-person: #00b894;
+  --graph-company: #257de0;
+  --graph-deal: #f47230;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -19,6 +23,9 @@
     --border: #292524;
     --accent: #2dd4bf;
     --accent-foreground: #042f2e;
+    --graph-person: #00a888;
+    --graph-company: #338ced;
+    --graph-deal: #e76624;
   }
 }
 
@@ -30,6 +37,9 @@
   --color-border: var(--border);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-graph-person: var(--graph-person);
+  --color-graph-company: var(--graph-company);
+  --color-graph-deal: var(--graph-deal);
 }
 
 body {

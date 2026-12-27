@@ -6,7 +6,7 @@ import { UNDO_WINDOW_MS } from "@/agent/undo";
 import { getDb } from "@/db/client";
 import { agentActions, agentTurns, askCandidates, companies, interactions, pendingActions, people, reminders } from "@/db/schema";
 import { advanceDealStage, setDealSource, setDealStage } from "@/server/actions/companies";
-import { addCandidate, createAsk } from "@/server/actions/asks";
+import { addCandidate, createAsk, setCandidateState } from "@/server/actions/asks";
 import { logInteraction } from "@/server/actions/interactions";
 import { createPerson, setLpStage, updatePerson } from "@/server/actions/people";
 import { updateSettings } from "@/server/actions/settings";
@@ -237,6 +237,14 @@ describe("undo puts back what a write did on the side", () => {
     expect(await candidate()).toMatchObject({ state: "introduced" });
     await send("undo");
     expect(await candidate()).toMatchObject({ state: "asked", stateSince: since, introducedAt: null });
+
+    // Moved on since: that is the owner's word and stays, and undo says the intro still counts.
+    await tool("log_interaction", { person_id: shortId(ines.id), type: "intro", summary: "Introduced Ines to Raj", introduced_person_id: shortId(raj.id) });
+    await setCandidateState(candidateId, "introduced", "helped");
+    const [said] = await send("undo");
+    expect(said).toContain('left Ines Duarte at Helped on "VP Sales" because that changed since, so the intro to Okapi still counts');
+    expect(await candidate()).toMatchObject({ state: "helped" });
+    expect((await candidate()).introducedAt).not.toBeNull();
   });
 });
 

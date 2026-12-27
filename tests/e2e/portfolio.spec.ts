@@ -56,7 +56,7 @@ test.describe("what a portfolio company needs", () => {
     await expect(form).toHaveCount(0);
     await expect(card.getByTestId("portfolio-ask")).toContainText("VP Sales taken on today");
     await card.getByRole("link", { name: "See who might help" }).click();
-    await page.waitForURL(`**/companies/${companyId}#asks`);
+    await page.waitForURL(`**/companies/${companyId}#ask-*`);
 
     // Backed long ago: what they need comes before how the deal went.
     expect((await asks(page).boundingBox())!.y).toBeLessThan((await page.getByTestId("deal-card").boundingBox())!.y);
@@ -188,12 +188,100 @@ test.describe("what a portfolio company needs", () => {
     await expect(row.getByTestId("row-next-step")).toContainText(`Find someone for ${company}: CFO`);
     await expect(row.getByTestId("row-company")).toHaveText(`at ${company}`);
     await row.getByRole("link", { name: company }).click();
-    await page.waitForURL(`**/companies/${companyId}#asks`);
+    await page.waitForURL(`**/companies/${companyId}#ask-*`);
 
     await page.goto("/deals");
     await page.getByTestId("deals-won").locator("summary").click();
     const deal = page.getByTestId("deal-row").filter({ hasText: company });
     await expect(deal.getByTestId("deal-asks")).toHaveText("1 ask open");
+  });
+});
+
+test.describe("what the review of portfolio support found (spec 0008)", () => {
+  test("a tap or a save with no connection keeps the page and what was written on it", async ({ page, context }) => {
+    const { companyId, helper, helperId } = await okapi();
+    await seedCandidate(await seedAsk(companyId, "VP Sales", 4), helperId, "idea", 1);
+    await page.goto(`/companies/${companyId}`);
+    await asks(page).getByRole("button", { name: "+ Ask" }).click();
+    const title = asks(page).getByLabel("In a few words");
+    await title.fill("A design partner in cold storage");
+    await context.setOffline(true);
+    const row = asks(page).getByTestId("candidate").filter({ hasText: helper });
+    await row.getByRole("button", { name: "Asked them" }).click();
+    await expect(page.getByTestId("action-error")).toContainText("No connection");
+    // Scrolled into place on a phone, the next button can sit under the same finger.
+    await page.waitForTimeout(700);
+    await asks(page).getByRole("button", { name: "Take it on" }).click();
+    await expect(asks(page).getByTestId("ask-form").getByRole("alert")).toContainText("No connection");
+    // Long enough for a page load to have replaced this one.
+    await page.waitForTimeout(500);
+    await expect(title).toHaveValue("A design partner in cold storage");
+    await context.setOffline(false);
+    await asks(page).getByRole("button", { name: "Take it on" }).click();
+    await expect(asks(page).getByTestId("open-ask").filter({ hasText: "A design partner in cold storage" })).toBeVisible();
+  });
+
+  test("a link to an ask opens at that ask, and a stale tap far down the page is explained where it can be seen", async ({ page }) => {
+    const { company, companyId, helper, helperId } = await okapi();
+    for (const [i, t] of ["CFO", "Head of Finance", "Head of People", "Office manager"].entries()) await seedAsk(companyId, t, 30 - i);
+    const last = await seedAsk(companyId, "VP Sales", 1);
+    await seedCandidate(last, helperId, "idea", 1);
+    await page.goto("/portfolio");
+    await page.getByTestId("portfolio-company").filter({ hasText: company }).getByRole("link", { name: "VP Sales" }).click();
+    await page.waitForURL(`**/companies/${companyId}#ask-${last}`);
+    await expect(page.locator(`#ask-${last}`)).toBeInViewport();
+    const notice = page.getByTestId("ask-move-notice");
+    await expect(notice).not.toBeInViewport();
+
+    const sql = e2eDb();
+    await sql`update ask_candidates set state = 'helped' where person_id = ${helperId}`;
+    await sql.end();
+    await page.locator(`#ask-${last}`).getByRole("button", { name: "Asked them" }).click();
+    await expect(notice).toHaveText(`${helper} was already at Helped. Nothing changed.`);
+    await expect(notice).toBeInViewport({ ratio: 1 });
+  });
+
+  test("someone introduced and ruled out by mistake goes back to introduced, also once the ask is closed", async ({ page }) => {
+    const { companyId, helper, helperId } = await okapi();
+    await seedCandidate(await seedAsk(companyId, "VP Sales", 20), helperId, "introduced", 9);
+    const sql = e2eDb();
+    await sql`update ask_candidates set introduced_at = state_since where person_id = ${helperId}`;
+    await sql`update asks set status = 'done', closed_at = now() where company_id = ${companyId}`;
+    await sql.end();
+    await page.goto(`/companies/${companyId}`);
+    await asks(page).getByText("Closed (1)").click();
+    const row = asks(page).getByTestId("closed-ask").getByTestId("candidate").filter({ hasText: helper });
+    await row.getByRole("button", { name: "No fit" }).click();
+    await expect(row).toContainText("· No fit");
+    await page.waitForTimeout(700);
+    await row.getByRole("button", { name: "Back to introduced" }).click();
+    await expect(row).toContainText("Introduced 9 days ago");
+  });
+
+  test("a portfolio company with nobody on file asks for its founder, ready ticked; the next person is not one", async ({ page }) => {
+    const company = uniq("Tern");
+    const companyId = await seedCompany({ name: company, kind: "portfolio" });
+    await page.goto("/portfolio");
+    await page.getByTestId("portfolio-company").filter({ hasText: company }).getByRole("link", { name: "Add the founder" }).click();
+    await page.waitForURL(`**/companies/${companyId}/people/new`);
+    await expect(page.getByLabel("Founder", { exact: true })).toBeChecked();
+    await seedPerson({ name: uniq("Sam Ortiz"), roles: ["founder"], company: { id: companyId, name: company }, metDaysAgo: [1], recordAgeDays: 10 });
+    await page.reload();
+    await expect(page.getByLabel("Founder", { exact: true })).not.toBeChecked();
+  });
+
+  test("a long name does not make the company page scroll sideways", async ({ page }) => {
+    const { companyId, helperId } = await okapi();
+    await seedCandidate(await seedAsk(companyId, "VP Sales", 4), helperId, "introduced", 1);
+    const name = "Wolfeschlegelsteinhausenbergerdorffvoralt Q";
+    const sql = e2eDb();
+    await sql`update people set full_name = ${name} where id = ${helperId}`;
+    await sql`update people set full_name = ${name.replace("Q", "R")} where company_id = ${companyId}`;
+    await sql.end();
+    for (const url of [`/companies/${companyId}`, "/portfolio", `/people/${helperId}`]) {
+      await page.goto(url);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), url).toBeLessThanOrEqual(0);
+    }
   });
 });
 

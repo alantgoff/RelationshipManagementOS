@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { DEAL_STAGE_LABELS, type DealStage } from "@/domain/enums";
 import { advanceDealStage, archiveCompany, clearDeal, restoreCompany, setDealSource, setDealStage } from "@/server/actions/companies";
 import { BOARD_STAGES } from "./deal-display";
@@ -19,10 +19,16 @@ export const useMoveNotice = () => useContext(MoveNotice);
  */
 export function DealMoves({ children, testId = "deal-move-notice" }: { children: ReactNode; testId?: string }) {
   const [notice, setNotice] = useState<string | null>(null);
+  const line = useRef<HTMLParagraphElement>(null);
+  // On a phone the button can be a screen below: bring the sentence to the owner, even when it is the same one again.
+  const say = useCallback((text: string | null) => {
+    setNotice(text);
+    if (text) requestAnimationFrame(() => line.current?.scrollIntoView({ block: "nearest" }));
+  }, []);
   return (
-    <MoveNotice.Provider value={setNotice}>
+    <MoveNotice.Provider value={say}>
       {/* Always in the page, so a screen reader announces the sentence when it arrives. */}
-      <p role="status" data-testid={testId} className={notice ? "rounded-md border border-border bg-card px-4 py-3 text-sm" : "sr-only"}>
+      <p ref={line} role="status" data-testid={testId} className={notice ? "scroll-my-4 rounded-md border border-border bg-card px-4 py-3 text-sm" : "sr-only"}>
         {notice}
       </p>
       {children}

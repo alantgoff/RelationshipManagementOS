@@ -3,7 +3,7 @@ import { ASK_KIND_LABELS } from "@/domain/enums";
 import { ago } from "@/domain/phrases";
 import type { AskCandidate, AskView, OpenAskView } from "@/server/queries/asks";
 import { AddAsk, AddCandidateButton, AddSomeoneElse, AskActions, CandidateControls, ReopenAskButton } from "./AskControls";
-import { candidateStanding, ownerDay } from "./deal-display";
+import { askAnchor, candidateStanding, ownerDay } from "./deal-display";
 import { DealMoves } from "./DealControls";
 
 interface Props {
@@ -57,7 +57,7 @@ export function AsksSection({ company, open, closed, controls, people, timeZone 
                     {controls && <ReopenAskButton askId={a.id} title={a.title} />}
                   </div>
                   {/* An answered ask is when the owner knows whose intro did it. */}
-                  <Candidates candidates={a.candidates} controls={controls && a.status === "done" ? (c) => c.state === "introduced" || c.state === "helped" : () => false} />
+                  <Candidates candidates={a.candidates} controls={controls && a.status === "done" ? (c) => c.state === "introduced" || c.state === "helped" || (c.state === "no_fit" && c.introduced) : () => false} />
                 </li>
               ))}
             </ul>
@@ -71,7 +71,7 @@ export function AsksSection({ company, open, closed, controls, people, timeZone 
 function OpenAsk({ ask: a, controls, people }: { ask: OpenAskView; controls: boolean; people: Props["people"] }) {
   const on = new Set(a.candidates.map((c) => c.personId));
   return (
-    <li className="grid gap-3 border-t border-border pt-4 first:border-t-0 first:pt-0" data-testid="open-ask">
+    <li id={askAnchor(a.id)} className="grid scroll-mt-4 gap-3 border-t border-border pt-4 first:border-t-0 first:pt-0" data-testid="open-ask">
       <div className="grid gap-1">
         <h3 className="font-medium">{a.title}</h3>
         <p className="text-xs text-muted">{ASK_KIND_LABELS[a.kind]} · taken on {ago(a.daysOpen)}</p>
@@ -90,7 +90,7 @@ function OpenAsk({ ask: a, controls, people }: { ask: OpenAskView; controls: boo
               {a.helpers.map((h) => (
                 <li key={h.personId} className="flex items-center justify-between gap-3" data-testid="helper">
                   <p className="min-w-0 text-sm">
-                    <Link href={`/people/${h.personId}`} className="font-medium hover:underline">{h.name}</Link>{" "}
+                    <Link href={`/people/${h.personId}`} className="font-medium hover:underline wrap-anywhere">{h.name}</Link>{" "}
                     <span className="text-xs text-muted">{h.reason}</span>
                   </p>
                   <AddCandidateButton askId={a.id} personId={h.personId} name={h.name} />
@@ -114,12 +114,12 @@ function Candidates({ candidates, controls }: { candidates: AskCandidate[]; cont
       {candidates.map((c) => (
         <li key={c.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm" data-testid="candidate">
           <p>
-            <Link href={`/people/${c.personId}`} className="font-medium hover:underline">{c.name}</Link>{" "}
+            <Link href={`/people/${c.personId}`} className="font-medium hover:underline wrap-anywhere">{c.name}</Link>{" "}
             <span className="text-xs text-muted">
               · {candidateStanding(c.state, c.daysAtState)}{c.archived && " · archived"}{c.note && ` · ${c.note}`}
             </span>
           </p>
-          {controls(c) && <CandidateControls candidateId={c.id} name={c.name} state={c.state} />}
+          {controls(c) && <CandidateControls candidateId={c.id} name={c.name} state={c.state} introduced={c.introduced} />}
         </li>
       ))}
     </ul>

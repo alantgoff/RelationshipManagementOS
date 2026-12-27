@@ -137,7 +137,8 @@ async function ownedCandidate(userId: string, candidateId: string) {
  *
  * The day the intro was made is set the first time they reach introduced (or
  * helped, which takes an intro), kept as they move on, and cleared when they
- * are put back to idea or asked: that undoes a mistaken tap.
+ * are put back to idea or asked: that undoes a mistaken tap. Put back to
+ * introduced, they have been there since that day, not since the tap.
  */
 export async function setCandidateState(candidateId: string, from: CandidateState, to: CandidateState): Promise<{ moved: boolean; state: CandidateState | null }> {
   const userId = await requireUserId();
@@ -149,9 +150,10 @@ export async function setCandidateState(candidateId: string, from: CandidateStat
   if (row.state !== fromState || fromState === toState) return { moved: false, state: row.state };
   const introducedAt =
     toState === "idea" || toState === "asked" ? null : toState === "no_fit" ? sql`${askCandidates.introducedAt}` : sql`coalesce(${askCandidates.introducedAt}, now())`;
+  const stateSince = toState === "introduced" ? sql`coalesce(${askCandidates.introducedAt}, now())` : sql`now()`;
   const moved = await getDb()
     .update(askCandidates)
-    .set({ state: toState, stateSince: sql`now()`, introducedAt, updatedAt: new Date() })
+    .set({ state: toState, stateSince, introducedAt, updatedAt: new Date() })
     .where(and(eq(askCandidates.id, candidateId), eq(askCandidates.userId, userId), eq(askCandidates.state, fromState)))
     .returning({ id: askCandidates.id });
   if (moved.length === 0) {

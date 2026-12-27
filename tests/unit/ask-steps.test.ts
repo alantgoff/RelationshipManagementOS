@@ -30,7 +30,7 @@ function contact(over: Partial<ContactSnapshot> = {}): ContactSnapshot {
     ...over,
   };
 }
-const ask = (over: Partial<OpenAsk> = {}): OpenAsk => ({ askId: "a1", ...CO, title: "VP Sales", openedAt: daysAgo(5), live: 0, introduced: [], ...over });
+const ask = (over: Partial<OpenAsk> = {}): OpenAsk => ({ askId: "a1", ...CO, title: "VP Sales", openedAt: daysAgo(5), live: 0, declined: 0, introduced: [], ...over });
 const cand = (over: Partial<Candidacy> = {}): Candidacy => ({ askId: "a1", candidateId: "k1", ...CO, title: "VP Sales", state: "idea", stateSince: daysAgo(3), ...over });
 const lead = (a: Partial<OpenAsk>, over: Partial<ContactSnapshot> = {}) => askSteps(contact({ asks: [ask(a)], ...over }), NOW, "UTC", all);
 const helper = (k: Partial<Candidacy>, over: Partial<ContactSnapshot> = {}) => askSteps(contact({ name: "Ines", roles: ["operator"], candidacies: [cand(k)], ...over }), NOW, "UTC", all);
@@ -44,6 +44,12 @@ describe("an open ask nobody has been suggested for, on the company's lead conta
     expect(lead({ openedAt: daysAgo(13) })).toEqual(find("You took this on 13 days ago; nobody suggested yet.", "soon", 57));
     expect(lead({ openedAt: daysAgo(14) })).toEqual(find("You took this on 14 days ago and haven't suggested anyone.", "now", 67));
     expect(lead({ openedAt: daysAgo(60) })).toEqual(find("You took this on 60 days ago and haven't suggested anyone.", "now", 67));
+  });
+
+  it("says so when everyone suggested was no fit, rather than that nobody was", () => {
+    expect(lead({ openedAt: daysAgo(5), declined: 1 })).toEqual(find("You took this on 5 days ago; nobody suggested so far was a fit.", "soon", 57));
+    expect(lead({ openedAt: daysAgo(20), declined: 2 })).toEqual(find("You took this on 20 days ago; nobody suggested so far was a fit.", "now", 67));
+    expect(lead({ openedAt: daysAgo(20), declined: 2, live: 1 })).toEqual([]);
   });
 
   it("is quiet once anyone still in play has been suggested", () => {
@@ -97,7 +103,15 @@ describe("someone who might help, on that person", () => {
     expect(helper({ state: "asked", stateSince: daysAgo(5) }, { lastContactAt: daysAgo(30) })).toEqual(hear);
     // The message that asked them, logged the same day, is not their answer.
     expect(helper({ state: "asked", stateSince: daysAgo(5) }, { lastContactAt: daysAgo(5) })).toEqual(hear);
-    expect(helper({ state: "asked", stateSince: daysAgo(5) }, { lastContactAt: daysAgo(4) })).toEqual([]);
+  });
+
+  it("once they have been spoken to on a later day, the intro is what is left, one tap away", () => {
+    const intro = (ago: string) => [
+      { ...ABOUT, title: "Introduce Ines to Okapi", why: `You asked ${ago} and have spoken since. If they're open to it, make the intro.`, urgency: "soon", score: 63, candidate: { id: "k1", from: "asked", to: "introduced" } },
+    ];
+    expect(helper({ state: "asked", stateSince: daysAgo(5) }, { lastContactAt: daysAgo(4) })).toEqual(intro("5 days ago"));
+    expect(helper({ state: "asked", stateSince: daysAgo(1) }, { lastContactAt: daysAgo(0) })).toEqual(intro("yesterday"));
+    expect(helper({ state: "asked", stateSince: daysAgo(1) }, { lastContactAt: daysAgo(1) })).toEqual([]);
   });
 
   it("introduced, helped and no fit ask nothing of them", () => {

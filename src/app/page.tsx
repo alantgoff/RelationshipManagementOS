@@ -5,6 +5,7 @@ import { HealthBadge } from "@/components/HealthBadge";
 import { LogInteractionDialog } from "@/components/LogInteractionDialog";
 import { askMoveOffer, dealMoveOffer, type LoadedDeal } from "@/components/NextStepCard";
 import { ProgressCard } from "@/components/ProgressCard";
+import { askHref } from "@/components/deal-display";
 import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { ROLES, ROLE_LABELS, ROLE_ORDER, type Role } from "@/domain/enums";
@@ -206,7 +207,7 @@ function StepCompany({ step, worksAt }: { step: NextStep | undefined; worksAt: s
   return (
     <span className="text-sm text-muted" data-testid="row-company">
       {step.kind === "source_loop" ? "sent you " : step.companyId === worksAt ? "at " : "for "}
-      <Link href={`/companies/${step.companyId}${step.kind === "ask" ? "#asks" : ""}`} className="text-foreground hover:underline">{step.company}</Link>
+      <Link href={step.askId ? askHref(step.companyId, step.askId) : `/companies/${step.companyId}`} className="text-foreground hover:underline">{step.company}</Link>
     </span>
   );
 }

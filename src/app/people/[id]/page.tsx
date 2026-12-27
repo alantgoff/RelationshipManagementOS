@@ -8,7 +8,7 @@ import { ArchiveButton, DealQualitySelect, FollowUpCheckbox, LpStageSelect, Remi
 import { RoleChips } from "@/components/RoleChips";
 import { DEAL_STAGE_LABELS, INTERACTION_TYPE_LABELS, LP_STAGE_LABELS } from "@/domain/enums";
 import { captureHint } from "@/domain/language/hints";
-import { candidateStanding, ownerDay } from "@/components/deal-display";
+import { askHref, candidateStanding, ownerDay } from "@/components/deal-display";
 import { daysAgo, relativeDue } from "@/lib/format";
 import { helpingWith } from "@/server/queries/asks";
 import { listPeopleForPicker } from "@/server/queries/people";
@@ -45,8 +45,8 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
     <div className="grid gap-6">
       <header className="card grid gap-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold">{p.fullName}{p.preferredName && <span className="text-muted font-normal"> “{p.preferredName}”</span>}</h1>
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold wrap-anywhere">{p.fullName}{p.preferredName && <span className="text-muted font-normal"> “{p.preferredName}”</span>}</h1>
             <p className="text-sm text-muted">
               {where.map((part, i) => <span key={i}>{i > 0 && " · "}{part}</span>)}
               {company?.dealStage && <span className="ml-2 rounded border border-border px-1.5 py-0.5 text-xs" data-testid="person-deal-stage">Deal: {DEAL_STAGE_LABELS[company.dealStage]}</span>}
@@ -144,7 +144,7 @@ export default async function PersonPage({ params }: { params: Promise<{ id: str
               <ul className="grid gap-2 text-sm" data-testid="helping-with">
                 {helping.map((h) => (
                   <li key={h.candidateId}>
-                    <Link href={`/companies/${h.companyId}#asks`} className="hover:underline">{h.title}</Link> <span className="text-muted">for {h.company}</span>
+                    <Link href={h.status === "open" ? askHref(h.companyId, h.askId) : `/companies/${h.companyId}#asks`} className="hover:underline">{h.title}</Link> <span className="text-muted">for {h.company}</span>
                     <p className="text-xs text-muted">
                       {candidateStanding(h.state, h.daysAtState)}{h.status !== "open" && ` · ask ${h.status === "done" ? "done" : "no longer needed"}`}
                     </p>

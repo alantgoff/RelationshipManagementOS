@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { AddAsk } from "@/components/AskControls";
-import { candidateStanding, roundAndSector } from "@/components/deal-display";
+import { askHref, candidateStanding, roundAndSector } from "@/components/deal-display";
 import { HealthBadge } from "@/components/HealthBadge";
 import { ago, plural } from "@/domain/phrases";
 import { levelInfo, LEVELS } from "@/domain/progression";
@@ -51,12 +51,14 @@ export default async function PortfolioPage() {
         <section className="card grid gap-1" aria-labelledby="quiet-founders" data-testid="quiet-founders">
           <h2 id="quiet-founders" className="text-sm font-semibold">Founders you haven&apos;t spoken to in {QUIET_FOUNDER_DAYS} days</h2>
           {quiet.length === 0 ? (
-            <p className="text-sm text-muted">None. You&apos;ve spoken to all of them more recently than that.</p>
+            <p className="text-sm text-muted">
+              {companies.some((c) => c.contacts.some((p) => p.founder)) ? "None. You've spoken to all of them more recently than that." : "No founders on file yet. Add them below, and this says who has gone quiet."}
+            </p>
           ) : (
             <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
               {quiet.map((p) => (
                 <li key={p.id} data-testid="quiet-founder">
-                  <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.name}</Link>{" "}
+                  <Link href={`/people/${p.id}`} className="font-medium hover:underline wrap-anywhere">{p.name}</Link>{" "}
                   <span className="text-xs text-muted">{p.company} · {p.daysQuiet == null ? "nothing logged yet" : ago(p.daysQuiet)}</span>
                 </li>
               ))}
@@ -129,7 +131,7 @@ function CompanyList({ companies, controls }: { companies: PortfolioCompany[]; c
 function Contact({ contact: p }: { contact: PortfolioContact }) {
   return (
     <li className="flex flex-wrap items-center gap-2 text-sm">
-      <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.name}</Link>
+      <Link href={`/people/${p.id}`} className="font-medium hover:underline wrap-anywhere">{p.name}</Link>
       <HealthBadge health={p.health} />
       <span className="text-xs text-muted">{p.daysQuiet == null ? "nothing logged yet" : `last spoke ${ago(p.daysQuiet)}`}</span>
     </li>
@@ -137,14 +139,14 @@ function Contact({ contact: p }: { contact: PortfolioContact }) {
 }
 
 function AskLine({ ask: a, controls }: { ask: AskView; controls: boolean }) {
-  const href = `/companies/${a.companyId}#asks`;
+  const href = askHref(a.companyId, a.id);
   const live = a.candidates.filter((c) => c.state !== "no_fit");
   let who: ReactNode = null;
   if (live.length > 0) {
     who = live.map((c, i) => (
       <span key={c.id}>
         {i > 0 && " · "}
-        <Link href={`/people/${c.personId}`} className="text-foreground hover:underline">{c.name}</Link>, {candidateStanding(c.state, c.daysAtState).toLowerCase()}
+        <Link href={`/people/${c.personId}`} className="text-foreground hover:underline wrap-anywhere">{c.name}</Link>, {candidateStanding(c.state, c.daysAtState).toLowerCase()}
       </span>
     ));
   } else if (controls) {

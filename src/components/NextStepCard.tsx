@@ -4,6 +4,7 @@ import type { NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
 import { MoveCandidateButton } from "./AskControls";
 import { AdvanceDealButton, DealMoves } from "./DealControls";
+import { askHref } from "./deal-display";
 import { LogInteractionDialog } from "./LogInteractionDialog";
 import { AdvanceLpButton, FollowUpDoneButton, PassToldButton, ReminderControls, UseCadenceButton } from "./QuickControls";
 
@@ -113,7 +114,7 @@ export function dealMoveOffer(step: NextStep, features: Pick<FeatureFlags, "deal
   return <AdvanceDealButton companyId={deal.companyId} company={step.company} from={deal.stage} to={step.dealStageTo} named />;
 }
 
-/** "Asked them" for a step about someone put forward for an ask (spec 0008); null when the step offers no move. */
+/** "Asked them" or "Intro made" for a step about someone put forward for an ask (spec 0008); null when the step offers no move. */
 export function askMoveOffer(step: NextStep, features: Pick<FeatureFlags, "portfolio">, name: string) {
   if (!features.portfolio || !step.candidate) return null;
   return <MoveCandidateButton candidateId={step.candidate.id} name={name} from={step.candidate.from} to={step.candidate.to} />;
@@ -161,8 +162,8 @@ function StepAction({ step, personId, personName, features, people, currentStage
     }
     case "ask": {
       // Finding someone happens on the company's page. The rest is a word with this person: one tap once they are asked, or log it.
-      const asks = step.companyId && (
-        <Link href={`/companies/${step.companyId}#asks`} className="btn" data-testid={`open-ask-${step.askId}`}>{step.findSomeone ? "See who might help" : "Open the ask"}</Link>
+      const asks = step.companyId && step.askId && (
+        <Link href={askHref(step.companyId, step.askId)} className="btn" data-testid={`open-ask-${step.askId}`}>{step.findSomeone ? "See who might help" : "Open the ask"}</Link>
       );
       if (step.findSomeone) return asks;
       return (

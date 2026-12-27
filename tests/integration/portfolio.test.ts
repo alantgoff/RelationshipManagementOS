@@ -155,21 +155,37 @@ describe("PS-6: help given", () => {
     await getDb().update(asks).set({ closedAt: ago(2) }).where(eq(asks.id, a3));
 
     expect(await helpGiven(NOW)).toEqual({
-      current: { quarter: "Q3 2026", intros: 3, answered: 1, helped: 1 },
+      // Ines is on two of its asks and met them once.
+      current: { quarter: "Q3 2026", intros: 2, answered: 1, helped: 1 },
       previous: { quarter: "Q2 2026", intros: 1, answered: 1, helped: 0 },
     });
     // In UTC the same hour belongs to the new quarter.
     await updateSettings({ timezone: "UTC", defaultCadences: {} });
-    expect(await helpGiven(NOW)).toMatchObject({ current: { intros: 4, answered: 2 }, previous: { intros: 0, answered: 0 } });
+    expect(await helpGiven(NOW)).toMatchObject({ current: { intros: 3, answered: 2 }, previous: { intros: 0, answered: 0 } });
 
     // The record outlives the company's place on the page; reopening an ask takes its answer back.
     await updateSettings({ timezone: NY, defaultCadences: {} });
     await archiveCompany(companyId);
-    expect((await helpGiven(NOW)).current).toMatchObject({ intros: 3, answered: 1 });
+    expect((await helpGiven(NOW)).current).toMatchObject({ intros: 2, answered: 1 });
     await reopenAsk(a1);
-    expect((await helpGiven(NOW)).current).toMatchObject({ intros: 3, answered: 0 });
+    expect((await helpGiven(NOW)).current).toMatchObject({ intros: 2, answered: 0 });
     actAs(OTHER);
     expect((await helpGiven(NOW)).current).toMatchObject({ intros: 0, answered: 0, helped: 0 });
+  });
+
+  it("counts one intro once when the person is on several asks at the company, by the day it was first made", async () => {
+    const okapi = await backed("Okapi", "Raj Mehta");
+    const lark = await backed("Larkspur", "Noor Rahman");
+    const ines = await person("Ines Duarte", null, ["operator"]);
+    await on(await ask(okapi.companyId, "VP Sales", 20), ines.id, "introduced", ago(10), ago(10));
+    await on(await ask(okapi.companyId, "Sales advice", 20, "advice"), ines.id, "introduced", ago(9), ago(9));
+    expect((await helpGiven(NOW)).current.intros).toBe(1);
+    // Another company is another intro.
+    await on(await ask(lark.companyId, "VP Sales", 20), ines.id, "introduced", ago(8), ago(8));
+    expect((await helpGiven(NOW)).current.intros).toBe(2);
+    // Put on a second ask this quarter, they still met last quarter.
+    await getDb().update(askCandidates).set({ introducedAt: ago(100) }).where(eq(askCandidates.introducedAt, ago(10)));
+    expect(await helpGiven(NOW)).toMatchObject({ current: { intros: 1 }, previous: { intros: 1 } });
   });
 
   it("reaches back a whole quarter from the last day of a long one", async () => {
@@ -185,14 +201,16 @@ describe("a company's asks and the people on them", () => {
   it("suggests from the owner's own network: never someone there, already on it, or archived", async () => {
     const { founderId, companyId } = await backed("Okapi", "Raj Mehta");
     const vp = await ask(companyId, "VP Sales", 3);
-    const dana = await person("Dana Whit", null, ["operator"], { title: "Sales leader", tags: ["sales"] });
+    const dana = await person("Dana Whit", null, ["operator"], { title: "Chief of staff", tags: ["sales"] });
     const ines = await person("Ines Duarte", "Northwind", ["operator"], { title: "VP Sales" });
     const kay = await person("Kay Ito", "Fernway", ["operator"], { title: "VP Sales" });
     await person("Omar Ops", "Okapi", ["operator"], { title: "VP Sales" });
     const old = await person("Old Hand", null, ["operator"], { title: "VP Sales" });
     await archivePerson(old.id);
     await person("Grace Okafor", "Okafor Endowment", ["prospective_lp"]);
-    for (const p of [dana, ines, kay]) await talk(p.id, 5);
+    // Equal on fit: whoever was spoken to most recently leads.
+    await talk(dana.id, 6);
+    for (const p of [ines, kay]) await talk(p.id, 5);
     await on(vp, kay.id, "no_fit", ago(1));
 
     const { open, closed } = await companyAsks(companyId, NOW);
@@ -200,7 +218,7 @@ describe("a company's asks and the people on them", () => {
     expect(open).toHaveLength(1);
     expect(open[0].helpers).toEqual([
       { personId: ines.id, name: "Ines Duarte", reason: "Operator · VP Sales at Northwind" },
-      { personId: dana.id, name: "Dana Whit", reason: "Operator · Sales leader" },
+      { personId: dana.id, name: "Dana Whit", reason: "Operator · Chief of staff · tagged sales" },
     ]);
     expect(open[0].candidates).toMatchObject([{ personId: kay.id, state: "no_fit", archived: false }]);
 

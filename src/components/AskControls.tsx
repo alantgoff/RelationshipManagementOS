@@ -165,12 +165,12 @@ export function MoveCandidateButton({ candidateId, name, from, to, className = "
  * tap, "No fit" beside it, and a way back from either. Someone who is still only
  * an idea can be taken off altogether.
  */
-export function CandidateControls({ candidateId, name, state }: { candidateId: string; name: string; state: CandidateState }) {
+export function CandidateControls({ candidateId, name, state, introduced }: { candidateId: string; name: string; state: CandidateState; introduced: boolean }) {
   const { pending, move, remove } = useCandidateMove(candidateId, name);
   const next = CANDIDATE_NEXT[state];
   const about = <span className="sr-only">: {name}</span>;
-  // One step back, for a tap that was a mistake.
-  const back: CandidateState | null = state === "idea" ? null : state === "no_fit" ? "idea" : CANDIDATE_STATES[CANDIDATE_STATES.indexOf(state) - 1];
+  // One step back, for a tap that was a mistake. From "No fit" that is the intro, where one was made.
+  const back: CandidateState | null = state === "idea" ? null : state === "no_fit" ? (introduced ? "introduced" : "idea") : CANDIDATE_STATES[CANDIDATE_STATES.indexOf(state) - 1];
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {next && <MoveCandidateButton candidateId={candidateId} name={name} from={state} to={next} className="btn py-1 min-h-8" />}

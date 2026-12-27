@@ -74,6 +74,7 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
             title: asks.title,
             status: asks.status,
             from: askCandidates.state,
+            introducedAt: askCandidates.introducedAt,
             since: askCandidates.stateSince,
           })
           .from(askCandidates)
@@ -92,7 +93,8 @@ export async function logInteraction(raw: InteractionInput): Promise<{ id: strin
           .for("update", { of: askCandidates })
       : [];
     if (between.length) await tx.update(interactions).set({ byOwner: true }).where(eq(interactions.id, row.id));
-    const made = between.filter((m) => m.status === "open" && (m.from === "idea" || m.from === "asked"));
+    // Someone ruled out who gets an intro after all is back in play. One who was introduced and then ruled out stays: this is that intro, written up late.
+    const made = between.filter((m) => m.status === "open" && (m.from === "idea" || m.from === "asked" || (m.from === "no_fit" && m.introducedAt == null)));
     if (made.length) {
       const at = sql`least(${occurredAt.toISOString()}::timestamptz, now())`;
       await tx

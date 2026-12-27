@@ -63,7 +63,8 @@ export default async function CompanyPage({ params }: { params: Promise<{ id: st
   );
 
   return (
-    <div className="grid gap-6">
+    // A long name wraps wherever it is written, so the page never scrolls sideways; a button keeps its words whole.
+    <div className="grid gap-6 wrap-anywhere [&_.btn]:wrap-break-word">
       <header className="card grid gap-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">

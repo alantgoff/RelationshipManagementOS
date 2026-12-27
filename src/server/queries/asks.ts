@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { askCandidates, asks, companies, interactions, people } from "@/db/schema";
 import { calendarDaysBetween, quarterLabel, quarterOf } from "@/domain/calendar-days";
@@ -26,6 +26,8 @@ export interface AskCandidate {
   state: CandidateState;
   /** Calendar days in the owner's timezone since they reached this state. */
   daysAtState: number;
+  /** An intro was made for them, whatever came of it. */
+  introduced: boolean;
   note: string | null;
 }
 
@@ -84,6 +86,7 @@ async function asksOf(companyIds: string[], daysSince: (at: Date) => number, sta
       archivedAt: people.archivedAt,
       state: askCandidates.state,
       stateSince: askCandidates.stateSince,
+      introducedAt: askCandidates.introducedAt,
       note: askCandidates.note,
     })
     .from(askCandidates)
@@ -101,7 +104,7 @@ async function asksOf(companyIds: string[], daysSince: (at: Date) => number, sta
     closedAt: a.closedAt,
     candidates: on
       .filter((c) => c.askId === a.id)
-      .map((c) => ({ id: c.id, personId: c.personId, name: c.name, archived: c.archivedAt != null, state: c.state, daysAtState: daysSince(c.stateSince), note: c.note }))
+      .map((c) => ({ id: c.id, personId: c.personId, name: c.name, archived: c.archivedAt != null, state: c.state, daysAtState: daysSince(c.stateSince), introduced: c.introducedAt != null, note: c.note }))
       .sort((x, y) => STATE_ORDER[x.state] - STATE_ORDER[y.state]),
   }));
 }
@@ -212,7 +215,7 @@ export async function helpingWith(personId: string, now = new Date()): Promise<H
 export interface HelpGiven {
   /** "Q4 2026", in the owner's timezone. */
   quarter: string;
-  /** Intros made: people put forward who reached introduced, by the day the intro was made. */
+  /** Intros made: people put forward who reached introduced, by the day the intro was made. One person met one company once, however many of its asks they are on. */
   intros: number;
   /** Asks closed as done. */
   answered: number;
@@ -227,11 +230,17 @@ export async function helpGiven(now = new Date()): Promise<{ current: HelpGiven;
   const db = getDb();
   // Two quarters are never longer than this; the exact cut is made on the owner's calendar below.
   const since = new Date(now.getTime() - 190 * 86_400_000);
-  const [on, closed] = await Promise.all([
+  const [met, on, closed] = await Promise.all([
     db
-      .select({ personId: askCandidates.personId, state: askCandidates.state, stateSince: askCandidates.stateSince, introducedAt: askCandidates.introducedAt })
+      .select({ at: sql<Date>`min(${askCandidates.introducedAt})`.mapWith((v) => new Date(v)) })
       .from(askCandidates)
-      .where(and(eq(askCandidates.userId, userId), or(gte(askCandidates.introducedAt, since), and(eq(askCandidates.state, "helped"), gte(askCandidates.stateSince, since))))),
+      .innerJoin(asks, and(eq(asks.id, askCandidates.askId), eq(asks.userId, userId)))
+      .where(and(eq(askCandidates.userId, userId), isNotNull(askCandidates.introducedAt)))
+      .groupBy(askCandidates.personId, asks.companyId),
+    db
+      .select({ personId: askCandidates.personId, state: askCandidates.state, stateSince: askCandidates.stateSince })
+      .from(askCandidates)
+      .where(and(eq(askCandidates.userId, userId), eq(askCandidates.state, "helped"), gte(askCandidates.stateSince, since))),
     db.select({ closedAt: asks.closedAt }).from(asks).where(and(eq(asks.userId, userId), eq(asks.status, "done"), gte(asks.closedAt, since))),
   ]);
   const thisQuarter = quarterOf(now, timeZone);
@@ -239,9 +248,9 @@ export async function helpGiven(now = new Date()): Promise<{ current: HelpGiven;
     const during = (at: Date | null) => at != null && quarterOf(at, timeZone) === quarter;
     return {
       quarter: quarterLabel(quarter),
-      intros: on.filter((c) => during(c.introducedAt)).length,
+      intros: met.filter((m) => during(m.at)).length,
       answered: closed.filter((a) => during(a.closedAt)).length,
-      helped: new Set(on.filter((c) => c.state === "helped" && during(c.stateSince)).map((c) => c.personId)).size,
+      helped: new Set(on.filter((c) => during(c.stateSince)).map((c) => c.personId)).size,
     };
   };
   return { current: inQuarter(thisQuarter), previous: inQuarter(thisQuarter - 1) };

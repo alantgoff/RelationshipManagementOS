@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { PersonAtCompanyForm } from "@/components/PersonAtCompanyForm";
 import { listCompaniesForPicker } from "@/server/queries/companies";
+import { listPeople } from "@/server/queries/people";
 import { getProgress } from "@/server/queries/progress";
 import { getCadenceOverrides } from "@/server/queries/settings";
 
@@ -13,7 +14,8 @@ export default async function NewPersonAtCompanyPage({ params }: { params: Promi
   const company = companies.find((c) => c.id === id);
   if (!company) notFound();
   // At a startup the first person is almost always a founder; said only where the owner can see and change it.
-  const founder = features.roles && company.kind === "startup";
+  // At a portfolio company, only until one is on file: after that it is as likely a hire.
+  const founder = features.roles && (company.kind === "startup" || (company.kind === "portfolio" && !(await listPeople({ companyIds: [id] })).some((p) => p.roles.includes("founder"))));
   return (
     <div className="grid gap-4">
       <header>

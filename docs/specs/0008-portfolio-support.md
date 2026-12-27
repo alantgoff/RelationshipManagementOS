@@ -42,8 +42,14 @@ they are part of the record). Closing an ask leaves its candidates as a record.
 
 **An intro logged is an intro made.** Logging an intro between a candidate
 and anyone at the ask's company (either direction) moves that candidate to
-`introduced`. The assistant says so when it logs one, and its undo puts them
-back where they stood.
+`introduced`, from `no_fit` too when no intro had been made for them. The
+assistant says so when it logs one, and its undo puts them back where they
+stood; if they have moved on since, it leaves them and says the intro still
+counts.
+
+**A way back.** From `no_fit`, someone who was introduced goes back to
+`introduced` as of the day of the intro, on an open ask or one closed as done;
+anyone else goes back to `idea`.
 
 **Whose intro it was.** An intro logged between someone on an ask (at any state)
 and that ask's company is the owner's own, kept as `interactions.by_owner`.
@@ -64,14 +70,16 @@ one-line reason, best first. It reads only what the owner has written:
 - **Pool.** Not archived, not at the asking company, not already a candidate.
 - **Fit.** +3 for the role that usually helps (table above); for `investor`
   asks, +2 more when the person's company is an investor.
-- **Words.** The ask's title and detail, lower-cased, without common words,
-  plural endings dropped, are matched against the person's title and tags
+- **Words.** The ask's title and detail, lower-cased, are matched against the person's title and tags
   (+3 a word), their company's name and sector (+2), and their notes and
-  how-we-met (+1). At most +9 from words.
+  how-we-met (+1). At most +9 from words. A plural is its singular. A round is
+  one word: "Series A" is not "Series B". Left out: common words, how an ask is
+  phrased ("looking for", "design partner"), seniority ("VP", "head",
+  "partner"), and what every ask of the kind says ("customer", "fund").
 - **Sector.** +2 when the person's company sector equals the asking
   company's.
-- **Warmth.** +1 fresh or warm; -1 cold or never contacted: a cold contact is
-  a weaker intro.
+- **Warmth.** +1 fresh or warm; -1 cold or never contacted, on a schedule or
+  not: a cold contact is a weaker intro.
 - A person needs a score of 3 or more, and a role, a fund or a word that fits:
   the same sector and a warm relationship are not a reason by themselves. Ties: most recent contact first.
 
@@ -91,8 +99,13 @@ its lead contact, `{Ask}` the ask's title.
 | the lead contact | open ask, no candidate beyond `no_fit`, 3 to 13 days old | "Find someone for {Co}: {Ask}" | "You took this on {ago}; nobody suggested yet." | soon, 57 |
 | the lead contact | the same, 14 days or more | same title | "You took this on {ago} and haven't suggested anyone." | now, 67 |
 | the candidate | `idea` for 2 days or more | "Ask {Person} if they're open to meeting {Co}" | "For {Co}: {Ask}." | soon, 61 |
+| the candidate | `asked`, and a conversation logged on a later day | "Introduce {Person} to {Co}" | "You asked {ago} and have spoken since. If they're open to it, make the intro." | soon, 63 |
 | the candidate | `asked` 5 days or more, nothing logged with them since | "Hear back from {Person} about {Co}" | "You asked {ago}." | soon, 61 |
 | the lead contact | a candidate `introduced` 14 days or more, ask still open, nothing logged with the lead contact since | "Ask {Founder} how it went with {Person}" | "You introduced them {ago}." | soon, 62 |
+
+When everyone suggested was no fit, the first two rows say "You took this on
+{ago}; nobody suggested so far was a fit." Someone who has joined the asking
+company carries no step about it.
 
 Kind `ask`. One step per person from asks: the highest score, then the oldest.
 They rank as deal steps do: specific reasons that take the place of a generic
@@ -175,32 +188,10 @@ Matching by a model; asks by text or from a sentence; sharing asks with
 colleagues or with the founder; reading a company's needs from its updates;
 talent or customer databases beyond the owner's own network.
 
-## 9. Known faults, to fix next
+## 9. Known limits
 
-Found in review and reproduced, not yet fixed:
-
-- **Matching.** Seniority words ("head", "VP"), "partner" and filler words count
-  as a match, so the wrong people are offered. "Series A" and "Series B" match
-  as the same word, shown clipped as "sery". Plurals such as "warehouses" and
-  "databases" never match their singular. Someone never contacted and on no
-  schedule escapes the penalty for a stranger.
-- **Help given.** One intro counts twice when the person is on two asks at the
-  company.
-- **No fit.** On someone introduced, the only way back is "Back to idea", which
-  loses the day of the intro; on a closed ask there is no way back. An intro
-  logged for someone at `no_fit` is ignored.
-- **Wording.** "Haven't suggested anyone" also shows when everyone suggested
-  declined. After someone says yes, no step says to make the intro. Someone who
-  joins the asking company is still asked if they're open to meeting it.
-- **Undo.** Undoing an intro after its candidate moved on leaves it counted
-  without saying so.
-
-Found in review, not checked a second time:
-
-- **Portfolio page.** "You've spoken to all of them" shows when no founder is on
-  file, and "Add the founder" does not tick Founder. "See who might help" opens
-  the top of the asks, not the ask tapped.
-- **No signal.** A tap while offline replaces the page with the browser's own
-  and loses a half-written ask.
-- **Phone.** The notice after a stale tap can be off screen. A name of about 40
-  characters makes the company page scroll sideways.
+- **"Introduce {Person} to {Co}"** follows any conversation logged on a later
+  day than the ask: the app cannot tell a yes from a no, so the step says "if
+  they're open to it", and "No fit" is one tap on the ask.
+- **Help given** counts a person meeting a company once, on the first day an
+  intro was made. A second introduction to someone else there is not counted.

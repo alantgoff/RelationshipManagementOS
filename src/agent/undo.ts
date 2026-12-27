@@ -1,6 +1,7 @@
 import { and, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { agentActions, agentTurns, askCandidates, channelMessages, companies, interactions, memoryFacts, pendingActions, people, reminders } from "@/db/schema";
+import { agentActions, agentTurns, askCandidates, asks, channelMessages, companies, interactions, memoryFacts, pendingActions, people, reminders } from "@/db/schema";
+import { CANDIDATE_STATE_LABELS } from "@/domain/enums";
 import { clearDeal, setDealSource } from "@/server/actions/companies";
 import { deleteInteraction, setFollowUpDone } from "@/server/actions/interactions";
 import { archivePerson, updatePerson } from "@/server/actions/people";
@@ -50,6 +51,22 @@ async function unsource(s: NonNullable<Extract<UndoOp, { kind: "delete_interacti
   return moved ? `left ${company.name} in your deal flow because the deal has moved since` : null;
 }
 
+/**
+ * Someone an undone intro had moved, who has moved on since: their state is the
+ * owner's own word and stays, and so does the intro in Help given. Said, so it
+ * is not a surprise there. Empty when no intro is counted for them any more.
+ */
+async function stillIntroduced(candidateId: string, userId: string): Promise<string[]> {
+  const [c] = await getDb()
+    .select({ name: people.fullName, state: askCandidates.state, title: asks.title, company: companies.name })
+    .from(askCandidates)
+    .innerJoin(people, and(eq(people.id, askCandidates.personId), eq(people.userId, userId)))
+    .innerJoin(asks, and(eq(asks.id, askCandidates.askId), eq(asks.userId, userId)))
+    .innerJoin(companies, and(eq(companies.id, asks.companyId), eq(companies.userId, userId)))
+    .where(and(eq(askCandidates.id, candidateId), eq(askCandidates.userId, userId), isNotNull(askCandidates.introducedAt)));
+  return c ? [`left ${c.name} at ${CANDIDATE_STATE_LABELS[c.state]} on "${c.title}" because that changed since, so the intro to ${c.company} still counts`] : [];
+}
+
 /** Apply one undo op. Returns a note when part of it was skipped. */
 async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
   const db = getDb();
@@ -59,13 +76,17 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
         if (!notFound(err)) throw err;
       });
       // Whoever it showed as introduced goes back to where they were, unless they have moved on since.
+      const stayed: string[] = [];
       for (const i of op.introduced ?? []) {
-        await db
+        const back = await db
           .update(askCandidates)
           .set({ state: i.from, stateSince: new Date(i.since), introducedAt: null, updatedAt: new Date() })
-          .where(and(eq(askCandidates.id, i.candidateId), eq(askCandidates.userId, userId), eq(askCandidates.state, "introduced")));
+          .where(and(eq(askCandidates.id, i.candidateId), eq(askCandidates.userId, userId), eq(askCandidates.state, "introduced")))
+          .returning({ id: askCandidates.id });
+        if (back.length === 0) stayed.push(...(await stillIntroduced(i.candidateId, userId)));
       }
-      return op.sourced ? unsource(op.sourced, userId) : null;
+      if (op.introduced?.length) revalidateApp(["/portfolio"]);
+      return [...stayed, ...(op.sourced ? [await unsource(op.sourced, userId)] : [])].filter(Boolean).join("; ") || null;
     case "delete_person": {
       const owned = and(eq(people.id, op.id), eq(people.userId, userId));
       // History is anything that would be lost with them: interactions (including intros

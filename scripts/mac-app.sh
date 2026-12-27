@@ -145,7 +145,7 @@ install() {
   # Homebrew's node@24 sits beside an older default Node without replacing it: use it when the default is too old.
   if ! node_ok; then
     PATH="$(brew --prefix)/opt/node@24/bin:$PATH"
-    node_ok || die "Node 22 or newer is needed. Run: brew install node@24 (your default Node stays as it is)."
+    node_ok || die "Node 22 or newer is needed. Run: brew install node@24 && brew unlink node@24 (unlinking keeps your current default Node)."
   fi
   node="$(command -v node)"
   if ! launchctl print "gui/$(id -u)/$SERVER" >/dev/null 2>&1 && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then

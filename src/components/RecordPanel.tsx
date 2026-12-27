@@ -120,7 +120,7 @@ export function RecordPanel({ id, onChoose, onClose }: { id: string; onChoose: (
 
           <dl className="grid grid-cols-2 gap-x-4 gap-y-4 border-b border-border pb-5 text-sm sm:grid-cols-3" data-testid="record-fields">
             {record.fields.map((f) => (
-              <div key={f.label} className={`min-w-0 ${f.cell.text.length > 40 ? "col-span-2" : ""}`}>
+              <div key={f.label} className={`min-w-0 ${isWide(f.cell.text) ? "col-span-2" : ""}`}>
                 <dt className="text-xs text-muted">{f.label}</dt>
                 <dd className="mt-1 break-words"><FieldValue cell={f.cell} /></dd>
               </div>
@@ -135,6 +135,9 @@ export function RecordPanel({ id, onChoose, onClose }: { id: string; onChoose: (
     </aside>
   );
 }
+
+/** Too long for one column: a sentence, or a word such as an email address that would break mid-way. */
+const isWide = (text: string) => text.length > 40 || /\S{21}/.test(text);
 
 function FieldValue({ cell }: { cell: Cell }): ReactNode {
   if (cell.health) return <HealthBadge health={cell.health} />;

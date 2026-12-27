@@ -10,6 +10,8 @@ export const DEFAULT_CADENCE_DAYS: Partial<Record<Role, number>> = {
   mentor: 60,
   friend: 45,
   family: 30,
+  operator: 90,
+  corporate: 90,
 };
 
 const MS_PER_DAY = 86_400_000;

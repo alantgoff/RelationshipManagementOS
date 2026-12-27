@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findDuplicates, mapRows, suggestMapping } from "@/domain/csv";
+import { ROLE_LABELS, ROLE_ORDER } from "@/domain/enums";
 
 describe("suggestMapping", () => {
   it("maps common header aliases", () => {
@@ -30,6 +31,23 @@ describe("mapRows", () => {
     expect(issues).toEqual([]);
     expect(people).toEqual([
       { fullName: "Ada", email: "ada@example.com", roles: ["prospective_lp", "founder"], tags: ["climate", "Boston"], cadenceDays: 14 },
+    ]);
+  });
+  it("reads every role by the label the app shows, and still by its old spelling", () => {
+    const shown = ROLE_ORDER.map((role) => ROLE_LABELS[role]);
+    const { people, issues } = mapRows(
+      [
+        { Name: "Ada", Roles: shown.join("; ") },
+        { Name: "Bo", Roles: "investor, ADVISOR" },
+        { Name: "Cy", Roles: "co-investor; coinvestor; co_investor; mentor" },
+      ],
+      mapping,
+    );
+    expect(issues).toEqual([]);
+    expect(people.map((p) => p.roles)).toEqual([
+      [...ROLE_ORDER],
+      ["co_investor", "mentor"],
+      ["co_investor", "co_investor", "co_investor", "mentor"],
     ]);
   });
   it("skips rows without a name and reports unknown roles and bad cadence", () => {

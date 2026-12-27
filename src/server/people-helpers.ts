@@ -1,6 +1,6 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import type { getDb } from "@/db/client";
-import { tags } from "@/db/schema";
+import { people, tags } from "@/db/schema";
 import type { LpStage, Role } from "@/domain/enums";
 import { defaultCadenceForRoles } from "@/domain/health";
 
@@ -32,4 +32,14 @@ export function normalizePerson<T extends { roles: Role[]; cadenceDays?: number 
   if (input.lpStage === "committed" && !roles.includes("committed_lp")) roles.push("committed_lp");
   const cadenceDays = input.cadenceDays ?? defaultCadenceForRoles(roles, overrides);
   return { ...input, roles, cadenceDays };
+}
+
+/**
+ * `cadence_set_at` for a write that stores `days` as the schedule (spec 0005
+ * section 5): now only when the schedule really changes. Decided in SQL against
+ * the schedule the row holds, so fixing a name, adding an email or saving the
+ * same schedule again never restarts what the log has taught.
+ */
+export function cadenceClock(days: number | null) {
+  return sql`case when ${people.cadenceDays} is distinct from ${days}::int then now() else ${people.cadenceSetAt} end`;
 }

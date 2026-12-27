@@ -65,6 +65,22 @@ describe("dashboard", () => {
     expect(d.followUps).toEqual([]);
   });
 
+  it("overdue counts calendar days where the owner is: due today is not late until the day ends", async () => {
+    await updateSettings({ timezone: "America/New_York", defaultCadences: {} });
+    const { id } = await createPerson({ fullName: "Raj" });
+    // Thursday 2026-09-24 in New York: a promise read as "tonight" is stored at noon, a reminder at 09:00.
+    await logInteraction({ personId: id, type: "call", summary: "Catch-up", occurredAt: new Date("2026-09-24T15:00:00Z"), followUps: [{ description: "send the memo tonight", dueAt: new Date("2026-09-24T16:00:00Z") }] });
+    await createReminder({ personId: id, dueAt: new Date("2026-09-24T13:00:00Z"), reason: "call back today" });
+    const overdue = async (now: string) => {
+      const d = await getDashboard(undefined, new Date(now));
+      return [d.timeZone, d.followUps[0].overdue, d.reminders[0].overdue];
+    };
+    expect(await overdue("2026-09-24T12:00:00Z")).toEqual(["America/New_York", false, false]); // 08:00, before either
+    expect(await overdue("2026-09-24T19:00:00Z")).toEqual(["America/New_York", false, false]); // 15:00, hours after both
+    expect(await overdue("2026-09-25T03:30:00Z")).toEqual(["America/New_York", false, false]); // 23:30, already Friday in UTC
+    expect(await overdue("2026-09-25T04:30:00Z")).toEqual(["America/New_York", true, true]); // 00:30 on Friday
+  });
+
   it("reminders: due within 7 days show, snooze hides, complete removes", async () => {
     const { id } = await createPerson({ fullName: "Ria" });
     const r1 = await createReminder({ personId: id, dueAt: daysFromNow(2), reason: "birthday" });

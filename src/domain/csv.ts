@@ -117,10 +117,16 @@ function normalizeRole(raw: string): Role | null {
     co_investor: "co_investor",
     deal_source: "deal_source",
     dealsource: "deal_source",
+    // The labels the app shows for these two (spec 0007), so a file written from the screen reads back.
+    investor: "co_investor",
+    advisor: "mentor",
   };
   const candidate = aliases[key] ?? key;
   return (ROLES as readonly string[]).includes(candidate) ? (candidate as Role) : null;
 }
+
+/** A cell as it was typed: an export leads text a spreadsheet would run as a formula with an apostrophe. */
+const plainCell = (raw: string): string => raw.trim().replace(/^'(?=[=+\-@])/, "");
 
 /** Apply a column mapping to parsed rows. Rows without a name are reported, not imported. */
 export function mapRows(
@@ -133,7 +139,7 @@ export function mapRows(
     const p: ImportedPerson = { fullName: "", roles: [], tags: [] };
     for (const [header, target] of Object.entries(mapping)) {
       if (!target) continue;
-      const raw = (row[header] ?? "").trim();
+      const raw = plainCell(row[header] ?? "");
       if (!raw) continue;
       switch (target) {
         case "roles":

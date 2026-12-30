@@ -1,0 +1,108 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { expect, test, type Page } from "@playwright/test";
+import { createPerson, e2eDb, uniq } from "./helpers";
+
+/** Spec 0010 section 1, against a stand-in for a model provider: it passes the check, then drafts, then answers. */
+
+interface Ask {
+  messages: { role: string; content: string | null }[];
+  tools?: { function: { name: string } }[];
+}
+let server: Server;
+let address = "";
+/** What the owner's person is called, so the stand-in can draft to them. */
+let person = { id: "", name: "" };
+
+const call = (name: string, args: object) => ({ role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name, arguments: JSON.stringify(args) } }] });
+
+function answer({ messages, tools }: Ask): object {
+  if (tools?.[0]?.function.name === "report_word") return call("report_word", { word: /The word is (\w+)/.exec(messages[0].content ?? "")?.[1] });
+  const last = messages.at(-1)!;
+  if (last.role === "tool") return { role: "assistant", content: "Here's a draft." };
+  const hello = /hello (\w+)/.exec(last.content ?? "");
+  if (hello) return { role: "assistant", content: `Hello from the stand-in, ${hello[1]}.` };
+  return call("draft_message", { person_id: person.id, channel: "email", intent: "Send the deck", body: `Hi ${person.name}, here is the deck.` });
+}
+
+test.beforeAll(async () => {
+  server = createServer(async (req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.headers.authorization !== "Bearer good-key") return void res.writeHead(401).end("{}");
+    if (req.url === "/v1/models") return void res.end(JSON.stringify({ data: [{ id: "stand-in-1", created: 1 }] }));
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    res.end(JSON.stringify({ model: "stand-in-1", choices: [{ message: answer(JSON.parse(body) as Ask), finish_reason: "stop" }] }));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  address = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+});
+test.afterAll(async () => {
+  server.close();
+  // Other specs share this owner: a model still connected would keep Settings in the menu at level 1.
+  const sql = e2eDb();
+  await sql`delete from model_settings`;
+  await sql.end();
+});
+
+const box = (page: Page) => page.getByRole("textbox", { name: "Message" });
+/** Something the assistant said, wherever it is in the thread: a text another test sent may land after it. */
+const said = (page: Page, words: string) => page.getByTestId("from-assistant").filter({ hasText: words }).last();
+
+test("LA-1 to LA-4: connect a model, ask, settle a draft, undo, disconnect", async ({ page }) => {
+  const name = uniq("Priya");
+  person = { id: await createPerson(page, name), name };
+
+  await page.goto("/assistant");
+  await page.getByLabel("Provider").selectOption({ label: "Another provider" });
+  await page.getByLabel("Address").fill(address);
+  await page.getByLabel("Key", { exact: true }).fill("bad-key");
+  await page.getByRole("button", { name: "Find models" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "refused that key" })).toBeVisible();
+  await page.getByLabel("Key", { exact: true }).fill("good-key");
+  await page.getByRole("button", { name: "Find models" }).click();
+  await expect(page.getByLabel("Model (newest first)")).toHaveValue("stand-in-1");
+  await page.getByRole("button", { name: "Connect" }).click();
+  await expect(page.getByRole("heading", { name: /Connect a model/ })).toHaveCount(0);
+  await expect(page.getByText("stand-in-1")).toBeVisible();
+
+  const token = uniq("token").replace(" ", "");
+  await box(page).fill(`hello ${token}`);
+  await box(page).press("Enter");
+  await expect(said(page, `Hello from the stand-in, ${token}.`)).toBeVisible();
+  await expect(box(page)).toHaveValue("");
+  await box(page).fill(`draft an email to ${name}`);
+  await page.getByRole("button", { name: "Send" }).click();
+  const draft = said(page, `Draft: an email to ${name}`);
+  await expect(draft).toContainText("here is the deck");
+  await draft.getByRole("button", { name: "I sent it" }).click();
+  await expect(draft).toContainText("Sent");
+  await expect(said(page, `Logged as sent to ${name}.`)).toBeVisible();
+  await page.goto(`/people/${person.id}`);
+  await expect(page.getByText(`Sent: Hi ${name}, here is the deck.`)).toBeVisible();
+
+  await page.goto("/assistant");
+  await box(page).fill("undo");
+  await box(page).press("Enter");
+  await expect(draft.getByRole("button", { name: "I sent it" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Change" }).click();
+  await expect(page.getByTestId("model-connected")).toContainText("stand-in-1");
+  expect(await page.content()).not.toContain("good-key");
+  await page.getByRole("button", { name: "Disconnect" }).first().click();
+  await expect(page.getByRole("button", { name: "Find models" })).toBeVisible();
+});
+
+test("LA-7: what the box can't read goes to the assistant, unsent", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "What happened?" }).fill("who should meet whom at the dinner?");
+  await page.getByRole("textbox", { name: "What happened?" }).press("Enter");
+  await page.getByRole("link", { name: "Ask your assistant" }).click();
+  await expect(box(page)).toHaveValue("who should meet whom at the dinner?");
+  await expect(page.getByText("Working on it…")).toHaveCount(0);
+});
+
+test("the conversation needs the app's own page: another site's request is refused", async ({ request }) => {
+  const res = await request.get("/api/assistant", { headers: { host: "evil.test" } });
+  expect(res.status()).toBe(403);
+});

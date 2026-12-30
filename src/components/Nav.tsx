@@ -38,7 +38,7 @@ export function Nav({ clerkEnabled, features, assistant, phoneConnected }: NavPr
             <Link
               key={l.href}
               href={l.href}
-              className="shrink-0 rounded-md px-2 py-2 text-sm text-muted hover:text-foreground hover:bg-background sm:px-3"
+              className="shrink-0 rounded-md px-2 py-2 text-sm text-muted hover:text-foreground hover:bg-background sm:px-2.5"
             >
               {l.label}
             </Link>

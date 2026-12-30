@@ -478,7 +478,7 @@ test.describe("deal flow on a phone", () => {
       await page.setViewportSize({ width, height: 800 });
       await page.goto("/");
       const links = nav.getByRole("link");
-      await expect(links).toHaveText(["Relationship OS", "This week", "Deals", "Portfolio", "People", "Companies", "Intelligence", "Import", "Settings"]);
+      await expect(links).toHaveText(["Relationship OS", "This week", "Deals", "Portfolio", "People", "Companies", "Intelligence", "Assistant", "Import", "Settings"]);
       // Nothing is off the edge of the menu or cut by it: each entry is whole on the screen as the page opens.
       for (const link of await links.all()) await expect(link, `${await link.textContent()} at ${width}px`).toBeInViewport({ ratio: 1 });
       expect(await scrollsSideways(page), `the page scrolls sideways at ${width}px`).toBe(false);

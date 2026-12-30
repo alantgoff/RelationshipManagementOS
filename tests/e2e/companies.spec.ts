@@ -240,6 +240,8 @@ test.describe("a company page", () => {
     await page.goto(`/companies?q=${encodeURIComponent(renamed)}`);
     await expect(page.getByTestId("company-row")).toHaveCount(0);
     await page.getByRole("link", { name: "Show archived" }).click();
+    // Typed any sooner, the search would still be the page's before, which leaves archived companies out.
+    await expect(page.getByRole("link", { name: "Hide archived" })).toBeVisible();
     await page.getByLabel("Search").fill(renamed);
     await page.getByRole("button", { name: "Apply" }).click();
     await expect(page.getByTestId("company-row")).toContainText("Archived");

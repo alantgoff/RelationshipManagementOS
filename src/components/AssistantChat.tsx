@@ -33,11 +33,15 @@ export function AssistantChat({ initial, opening }: { initial: Thread; opening: 
   // One request at a time: the next is set off by the answer to the last.
   useEffect(() => {
     if (!waiting) return;
+    let stopped = false;
     let timer = setTimeout(async function ask() {
       await load();
-      timer = setTimeout(ask, ASK_EVERY_MS);
+      if (!stopped) timer = setTimeout(ask, ASK_EVERY_MS);
     }, ASK_EVERY_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [waiting, load]);
 
   // The brief, or a text from the phone, may have arrived while the owner was elsewhere.
@@ -47,7 +51,10 @@ export function AssistantChat({ initial, opening }: { initial: Thread; opening: 
   }, [load]);
 
   const latest = thread.messages.at(-1)?.id;
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [latest, waiting]);
+  useEffect(() => {
+    // Newer browsers return a promise here, which must not become the effect's clean-up.
+    void end.current?.scrollIntoView({ block: "end" });
+  }, [latest, waiting]);
 
   const run = (work: () => Promise<Thread>) =>
     start(async () => {
@@ -75,7 +82,7 @@ export function AssistantChat({ initial, opening }: { initial: Thread; opening: 
         {thread.messages.map((m, i) => (
           <div key={m.id} className="grid gap-3">
             {m.day !== thread.messages[i - 1]?.day && <p className="text-center text-xs text-muted">{m.day}</p>}
-            <Bubble m={m} busy={sending} onSettle={(how) => run(() => act(settleDraft, m.draft!.id, how))} />
+            <Bubble m={m} timed={m.from !== thread.messages[i + 1]?.from || m.time !== thread.messages[i + 1]?.time} busy={sending} onSettle={(how) => run(() => act(settleDraft, m.draft!.id, how))} />
           </div>
         ))}
         {thread.messages.length === 0 && !waiting && (
@@ -100,7 +107,7 @@ export function AssistantChat({ initial, opening }: { initial: Thread; opening: 
           <label className="sr-only" htmlFor="say">Message</label>
           <textarea
             id="say"
-            className="input max-h-48 [field-sizing:content]"
+            className="input max-h-48 resize-none [field-sizing:content]"
             rows={1}
             value={text}
             maxLength={20_000}
@@ -122,19 +129,24 @@ export function AssistantChat({ initial, opening }: { initial: Thread; opening: 
   );
 }
 
-function Bubble({ m, busy, onSettle }: { m: ThreadMessage; busy: boolean; onSettle: (how: "sent" | "skip") => void }) {
+interface BubbleProps {
+  m: ThreadMessage;
+  /** Whether to give its time: once for several said together. */
+  timed: boolean;
+  busy: boolean;
+  onSettle: (how: "sent" | "skip") => void;
+}
+
+function Bubble({ m, timed, busy, onSettle }: BubbleProps) {
   const mine = m.from === "you";
+  const footer = [timed && m.time, m.byPhone && "by text", m.undelivered && "not delivered"].filter(Boolean).join(" · ");
   const label = m.draft ? `Draft: ${DRAFT_BY[m.draft.channel] ?? "a message"} to ${m.draft.to}` : m.kind === "brief" ? "Morning brief" : null;
   return (
     <div className={`grid max-w-[85%] gap-1 ${mine ? "justify-self-end" : "justify-self-start"}`} data-testid={`from-${m.from}`}>
       {label && <p className="text-xs font-medium text-muted">{label}</p>}
       <p className={`whitespace-pre-wrap break-words rounded-lg px-3 py-2 text-sm ${mine ? "bg-accent text-accent-foreground" : "border border-border bg-card"}`}>{m.body}</p>
       {m.draft && <DraftButtons draft={m.draft} body={m.body} busy={busy} onSettle={onSettle} />}
-      <p className={`text-xs text-muted ${mine ? "text-right" : ""}`}>
-        {m.time}
-        {m.byPhone && " · by text"}
-        {m.undelivered && " · not delivered"}
-      </p>
+      {footer && <p className={`text-xs text-muted ${mine ? "text-right" : ""}`}>{footer}</p>}
     </div>
   );
 }

@@ -120,11 +120,19 @@ async function serverDied(): Promise<void> {
 
 const reason = (err: unknown) => (err instanceof Error ? err.message.trim() : String(err));
 
+function hardlyAnyRoom(): boolean {
+  try {
+    const { bavail, bsize } = statfsSync(home.root);
+    return bavail * bsize < HARDLY_ANY_ROOM;
+  } catch {
+    return false;
+  }
+}
+
 async function cannotStart(err: unknown): Promise<void> {
   log(`Could not start, ${doing}: ${err instanceof Error ? (err.stack ?? err.message) : err}`);
   if (quitting) return;
-  const { bavail, bsize } = statfsSync(home.root);
-  const full = bavail * bsize < HARDLY_ANY_ROOM ? "There is hardly any room left on the disk. Make some, then open this app again. " : "";
+  const full = hardlyAnyRoom() ? "There is hardly any room left on the disk. Make some, then open this app again. " : "";
   const why = err instanceof Plain ? err.message : `${full}It stopped while ${doing}: ${reason(err)}`;
   await stopAll().catch((e) => log(`Did not stop cleanly: ${reason(e)}`));
   const choice = await ask({ type: "error", message: `${TITLE} could not start`, detail: `${why}\n\nIf this keeps happening, you can go back to a backup. The log is in ${home.logs}.`, buttons: ["Quit", "Restore from Backup…", "Show Log"] });
@@ -252,6 +260,12 @@ function lockDown(): void {
 
 const makeBackup = (why: string) => inTurn(() => backUp(database.connect, records(), why));
 
+/** What a failed backup says about the records. A backup reads all of them, so it is often the first to meet damage, which Postgres gives these two codes. */
+const afterFailing = (err: unknown): string =>
+  ["XX001", "XX002"].includes((err as { code?: string }).code ?? "")
+    ? "Part of your records is damaged. To go back to a backup, choose Restore from Backup in the File menu."
+    : "Your records are not affected.";
+
 async function backUpNow(): Promise<void> {
   if (!server) return;
   try {
@@ -261,7 +275,7 @@ async function backUpNow(): Promise<void> {
     if (choice === 1) shell.showItemInFolder(file);
   } catch (err) {
     log(`Backup failed: ${reason(err)}`);
-    await ask({ type: "error", message: "The backup did not work", detail: `${reason(err)}\n\nYour records are not affected.`, buttons: ["OK"] });
+    await ask({ type: "error", message: "The backup did not work", detail: `${reason(err)}\n\n${afterFailing(err)}`, buttons: ["OK"] });
   }
 }
 
@@ -362,7 +376,7 @@ async function tick(): Promise<void> {
         log(`Daily backup failed: ${reason(err)}`);
         if (toldOfBackup || !win?.isVisible()) return; // Said in the window, as notifications can be off.
         toldOfBackup = true;
-        void ask({ type: "warning", message: "Today's backup did not work", detail: `${reason(err)}\n\nYour records are not affected. The app keeps trying.`, buttons: ["OK"] });
+        void ask({ type: "warning", message: "Today's backup did not work", detail: `${reason(err)}\n\n${afterFailing(err)}`, buttons: ["OK"] });
       });
     }
     if (!server) return;
@@ -462,7 +476,8 @@ else {
       .catch((err) => log(`Did not stop cleanly: ${reason(err)}`))
       .finally(() => app.exit(0));
   });
-  process.on("unhandledRejection", (err) => log(`Unexpected: ${err instanceof Error ? err.stack : err}`));
+  // postgres-js throws out of turn when its database goes away. Left alone, Electron stops everything to show the owner the code.
+  for (const event of ["unhandledRejection", "uncaughtException"]) process.on(event, (err) => log(`Unexpected: ${err instanceof Error ? err.stack : err}`));
   void app.whenReady().then(async () => {
     lockDown();
     buildMenu();
@@ -472,7 +487,7 @@ else {
       app.quit();
     });
     await inTurn(startAll).catch(cannotStart);
-    // macOS asks whether the app may notify when it first does. Better now, with the owner looking, than with the first brief, which that would swallow.
+    // The first notification only makes macOS ask whether the app may show them, so it must not be the first brief.
     if (server && !existsSync(placeFile)) notify(`${TITLE} is ready`, "Your morning brief will come like this, on weekdays.");
     setTimeout(() => void tick(), FIRST_TICK);
     setInterval(() => void tick(), TICK);

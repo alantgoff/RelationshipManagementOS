@@ -366,6 +366,10 @@ try {
     }
     const file = path.join(home, "backups", backups(home, "by hand")[0]);
     running = await launch(home, { damaged: true });
+    await answerDialogs(running.app);
+    await choose(running.app, "back-up");
+    await waitFor("the backup to fail", async () => (await asked(running.app)).length > 0);
+    must((await asked(running.app))[0].includes("Part of your records is damaged"), String(await asked(running.app)));
     await restore(running, file);
     must((await people(running.page)).includes("Priya Before"), "the person did not come back");
     must((await asked(running.app))[1]?.startsWith("What you have now could not be backed up: invalid page"), String(await asked(running.app)));

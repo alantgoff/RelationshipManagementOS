@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -337,5 +337,6 @@ try {
   running?.app.process().kill("SIGKILL");
 } finally {
   if (existsSync(path.join(home, "logs"))) cpSync(path.join(home, "logs"), path.join(results, "logs"), { recursive: true });
+  if (!process.exitCode) rmSync(scratch, { recursive: true, force: true }); // After a failure the records are worth a look.
   process.exit();
 }

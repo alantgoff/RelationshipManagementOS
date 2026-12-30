@@ -13,10 +13,6 @@ export interface NetworkNode {
   id: string;
   type: NodeType;
   label: string;
-  /** One line of facts: "CEO at Halcyon". */
-  detail: string;
-  /** The page it is edited on. */
-  href: string;
   /** The day it appears. */
   day: number;
 }
@@ -35,14 +31,8 @@ export interface Network {
 
 export interface NetworkInput {
   today: number;
-  people: { id: string; name: string; detail: string; companyId: string | null; day: number }[];
-  companies: {
-    id: string;
-    name: string;
-    detail: string;
-    day: number;
-    deal: { detail: string; isNew: boolean; sinceDay: number | null; sourcePersonId: string | null } | null;
-  }[];
+  people: { id: string; name: string; companyId: string | null; day: number }[];
+  companies: { id: string; name: string; day: number; deal: { isNew: boolean; sinceDay: number | null; sourcePersonId: string | null } | null }[];
   intros: { personId: string; introducedId: string; byOwner: boolean; day: number }[];
   /** People the owner introduced to a company, for something it asked for. */
   helpers: { personId: string; companyId: string; day: number }[];
@@ -68,16 +58,15 @@ export function buildNetwork(input: NetworkInput): Network {
 
   const firstPersonDay = new Map<string, number>();
   for (const p of people) {
-    add({ id: personNode(p.id), type: "person", label: p.name, detail: p.detail, href: `/people/${p.id}`, day: p.day });
+    add({ id: personNode(p.id), type: "person", label: p.name, day: p.day });
     if (p.companyId) firstPersonDay.set(p.companyId, Math.min(p.day, firstPersonDay.get(p.companyId) ?? p.day));
   }
   for (const c of companies) {
-    const href = `/companies/${c.id}`;
     const day = Math.min(c.day, firstPersonDay.get(c.id) ?? c.day, c.deal?.sinceDay ?? c.day);
-    add({ id: companyNode(c.id), type: "company", label: c.name, detail: c.detail, href, day });
+    add({ id: companyNode(c.id), type: "company", label: c.name, day });
     if (c.deal) {
       const dealDay = c.deal.isNew ? (c.deal.sinceDay ?? day) : day;
-      add({ id: dealNode(c.id), type: "deal", label: `${c.name} deal`, detail: c.deal.detail, href, day: dealDay });
+      add({ id: dealNode(c.id), type: "deal", label: `${c.name} deal`, day: dealDay });
     }
   }
 

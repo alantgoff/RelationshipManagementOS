@@ -1,4 +1,4 @@
-import { BOARD_STAGES, dealNeed, ownerDay, roundAndSector, stageAge, usd } from "@/components/deal-display";
+import { BOARD_STAGES, dealNeed, ownerDay, stageAge, usd } from "@/components/deal-display";
 import { shortDay } from "@/domain/calendar-days";
 import {
   COMPANY_KINDS,
@@ -19,7 +19,7 @@ import { plural } from "@/domain/phrases";
 import type { FeatureFlags } from "@/domain/progression";
 import type { Cell, Column, Row, Sort, Table } from "@/domain/table-view";
 import { daysAgo } from "@/lib/format";
-import { localDate } from "@/lib/time";
+import { localDayNumber } from "@/lib/time";
 import type { IntelligenceData } from "@/server/queries/intelligence";
 import type { PersonRow } from "@/server/queries/people";
 
@@ -118,42 +118,21 @@ export function dealsTable({ deals }: IntelligenceData): Table {
   ]);
 }
 
-const list = (...parts: (string | null | undefined | false)[]) => parts.filter(Boolean).join(" · ");
-
 /** The network, and today as the day number its days are counted in. */
 export function networkOf(data: IntelligenceData, now: Date): { network: Network; today: number } {
-  const dayOf = (d: Date) => Date.parse(`${localDate(d, data.timeZone)}T00:00:00Z`) / 86_400_000;
+  const dayOf = (d: Date) => localDayNumber(d, data.timeZone);
   const today = dayOf(now);
   const deals = new Map(data.deals.map((d) => [d.companyId, d]));
   const network = buildNetwork({
     today,
     people: data.people.map((p) => {
       const first = data.firstSpoke.get(p.id);
-      const job = p.title && p.company ? `${p.title} at ${p.company}` : (p.title ?? p.company);
-      return {
-        id: p.id,
-        name: p.fullName,
-        detail: list(job, HEALTH_LABELS[p.health], p.lastInteractionAt && `last contact ${daysAgo(p.lastInteractionAt, data.timeZone, now)}`),
-        companyId: p.companyId,
-        day: Math.min(dayOf(p.createdAt), first ? dayOf(first) : Infinity),
-      };
+      return { id: p.id, name: p.fullName, companyId: p.companyId, day: Math.min(dayOf(p.createdAt), first ? dayOf(first) : Infinity) };
     }),
     companies: data.companies.map((c) => {
       const d = deals.get(c.id);
-      return {
-        id: c.id,
-        name: c.name,
-        detail: list(COMPANY_KIND_LABELS[c.kind], roundAndSector(c), c.location),
-        day: dayOf(c.createdAt),
-        deal: d
-          ? {
-              detail: list(d.daysAtStage == null ? DEAL_STAGE_LABELS[d.stage] : `${DEAL_STAGE_LABELS[d.stage]} ${stageAge(d.stage, d.daysAtStage)}`, d.raisingUsd != null && `raising ${usd(d.raisingUsd)}`),
-              isNew: d.stage === "new",
-              sinceDay: d.stageSince ? dayOf(d.stageSince) : null,
-              sourcePersonId: d.source?.id ?? null,
-            }
-          : null,
-      };
+      const deal = d ? { isNew: d.stage === "new", sinceDay: d.stageSince && dayOf(d.stageSince), sourcePersonId: d.source?.id ?? null } : null;
+      return { id: c.id, name: c.name, day: dayOf(c.createdAt), deal };
     }),
     intros: data.intros.map((i) => ({ ...i, day: dayOf(i.at) })),
     helpers: data.helpers.map((h) => ({ ...h, day: dayOf(h.at) })),

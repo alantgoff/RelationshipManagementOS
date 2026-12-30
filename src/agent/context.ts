@@ -1,16 +1,17 @@
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { memoryFacts, pendingActions, people, threadSummaries } from "@/db/schema";
+import { memoryFacts, threadSummaries } from "@/db/schema";
 import { decrypt } from "@/lib/crypto";
-import { localDate, localMinutes, weekdayName } from "@/lib/time";
+import { localDate, weekdayName, zonedParts } from "@/lib/time";
 import { getDashboard } from "@/server/queries/dashboard";
 import { thisWeek } from "@/server/queries/next-steps";
 import { listPeople, type PersonRow } from "@/server/queries/people";
 import { ownerFeatures } from "@/server/queries/progress";
 import type { ChatMessage } from "./llm";
 import { AGENT_SYSTEM_PROMPT } from "./prompt";
-import { isCompanyStep } from "./read-tools";
-import type { StoredMessage } from "./store";
+import { factsAbout, isCompanyStep } from "./read-tools";
+import { pendingDrafts, type StoredMessage } from "./store";
+import { openingLine } from "./text";
 import { personLine, shortId } from "./tools";
 
 /**
@@ -58,6 +59,12 @@ export function messageTokens(m: ChatMessage): number {
   return estimateTokens(content) + estimateTokens(JSON.stringify(m.tool_calls ?? "")) + 4;
 }
 
+/** Local clock time, HH:MM. */
+export function localTime(date: Date, tz: string): string {
+  const { hour, minute } = zonedParts(date, tz);
+  return [hour, minute].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
@@ -83,8 +90,7 @@ export interface MentionText {
   fromOwner: boolean;
 }
 
-const wordRe = (alias: string, caseSensitive: boolean) =>
-  new RegExp(`(^|[^\\p{L}])${escapeRe(alias)}($|[^\\p{L}])`, caseSensitive ? "u" : "iu");
+const wordRe = (alias: string) => new RegExp(`(^|[^\\p{L}])${escapeRe(alias)}($|[^\\p{L}])`, "iu");
 
 /** Short aliases a person is called by in a text: preferred name and first name. */
 function shortAliases(p: Pick<PersonRow, "fullName" | "preferredName">): string[] {
@@ -113,7 +119,7 @@ function commonWordNameHit(name: string, text: string): boolean {
 function aliasHit(alias: string, text: string): boolean {
   const lower = alias.toLowerCase();
   if (COMMON_WORD_NAMES.has(lower)) return commonWordNameHit(lower[0].toUpperCase() + lower.slice(1), text);
-  return wordRe(alias, false).test(text);
+  return wordRe(alias).test(text);
 }
 
 /**
@@ -123,31 +129,25 @@ function aliasHit(alias: string, text: string): boolean {
  * can ask which.
  */
 export function findMentionedPeople(rows: PersonRow[], textsNewestFirst: MentionText[], max = MAX_PEOPLE_IN_PLAY): PersonRow[] {
-  const found: PersonRow[] = [];
-  const seen = new Set<string>();
-  const add = (p: PersonRow) => {
-    if (seen.has(p.id)) return;
-    seen.add(p.id);
-    found.push(p);
-  };
+  const found = new Set<PersonRow>();
   for (const { text, fromOwner } of textsNewestFirst) {
     let rest = text;
     for (const p of rows) {
       const full = p.fullName.trim();
-      if (full.includes(" ") && wordRe(full, false).test(rest)) {
-        add(p);
+      if (full.includes(" ") && wordRe(full).test(rest)) {
+        found.add(p);
         rest = rest.replace(new RegExp(escapeRe(full), "giu"), " ");
       }
     }
     if (fromOwner) {
       for (const p of rows) {
-        if (seen.has(p.id)) continue;
-        if (shortAliases(p).some((a) => aliasHit(a, rest)) || (!p.fullName.trim().includes(" ") && aliasHit(p.fullName.trim(), rest))) add(p);
+        if (found.has(p)) continue;
+        if (shortAliases(p).some((a) => aliasHit(a, rest)) || (!p.fullName.trim().includes(" ") && aliasHit(p.fullName.trim(), rest))) found.add(p);
       }
     }
-    if (found.length >= max) break;
+    if (found.size >= max) break;
   }
-  return found.slice(0, max);
+  return [...found].slice(0, max);
 }
 
 export interface WorkingSetInput {
@@ -160,31 +160,20 @@ export interface WorkingSetInput {
 
 export async function buildWorkingSet(input: WorkingSetInput): Promise<{ text: string; peopleInPlay: PersonRow[] }> {
   const { userId, now, tz } = input;
-  const db = getDb();
   const all = await listPeople({ sort: "name" }, now);
   const inPlay = findMentionedPeople(all, input.recentTexts);
 
   const sections: string[] = [];
 
   if (inPlay.length) {
-    const facts = await db
-      .select()
-      .from(memoryFacts)
-      .where(and(eq(memoryFacts.userId, userId), inArray(memoryFacts.personId, inPlay.map((p) => p.id)), isNull(memoryFacts.validTo)))
-      .orderBy(desc(memoryFacts.createdAt));
-    const byPerson = new Map<string, string[]>();
-    for (const f of facts) {
-      const list = byPerson.get(f.personId!) ?? [];
-      if (list.length < MAX_FACTS_PER_PERSON) list.push(f.fact);
-      byPerson.set(f.personId!, list);
-    }
+    const facts = await factsAbout(userId, inPlay, MAX_FACTS_PER_PERSON);
     sections.push(
       "People in play (mentioned recently):\n" +
         inPlay
           .map((p) => {
-            const f = byPerson.get(p.id);
+            const known = facts(p.id);
             const last = p.lastSummary ? `\n  last: ${p.lastSummary}` : "";
-            return `- ${personLine(p, tz)}${last}${f?.length ? `\n  facts: ${f.join("; ")}` : ""}`;
+            return `- ${personLine(p, tz)}${last}${known.length ? `\n  facts: ${known.join("; ")}` : ""}`;
           })
           .join("\n"),
     );
@@ -214,28 +203,13 @@ export async function buildWorkingSet(input: WorkingSetInput): Promise<{ text: s
   }
   if (dueLines.length) sections.push(`Due:\n${dueLines.map((l) => `- ${l}`).join("\n")}`);
 
-  const drafts = await db
-    .select({ id: pendingActions.id, channel: pendingActions.channel, createdAt: pendingActions.createdAt, bodyEnc: pendingActions.bodyEnc, name: people.fullName })
-    .from(pendingActions)
-    .innerJoin(people, eq(people.id, pendingActions.personId))
-    .where(and(eq(pendingActions.userId, userId), eq(pendingActions.status, "pending")))
-    .orderBy(desc(pendingActions.createdAt))
-    .limit(MAX_DRAFTS_LISTED + 1);
+  const drafts = await pendingDrafts(userId);
   if (drafts.length) {
-    const opening = (enc: string) => {
-      try {
-        const body = decrypt(enc);
-        const line = body.split("\n").find((l) => l.trim() && !/^subject:/i.test(l)) ?? body;
-        return line.trim().slice(0, 60);
-      } catch {
-        return "";
-      }
-    };
     const more = drafts.length > MAX_DRAFTS_LISTED ? "\n- …and more; ask the owner which one they mean." : "";
     sections.push(
       `Drafts waiting for the owner to send (draft id, newest first):\n${drafts
         .slice(0, MAX_DRAFTS_LISTED)
-        .map((x) => `- [${shortId(x.id)}] ${x.channel} to ${x.name} (${localDate(x.createdAt, tz)}): "${opening(x.bodyEnc)}…"`)
+        .map((x) => `- [${shortId(x.id)}] ${x.channel} to ${x.name} (${localDate(x.createdAt, tz)}): "${openingLine(x.body, 60)}…"`)
         .join("\n")}${more}`,
     );
   }
@@ -320,9 +294,7 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
     threadSummary(userId),
   ]);
 
-  const minutes = localMinutes(now, tz);
-  const time = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-  const ctxParts = [`Today is ${weekdayName(now, tz)}, ${localDate(now, tz)}; local time ${time} (${tz}).`];
+  const ctxParts = [`Today is ${weekdayName(now, tz)}, ${localDate(now, tz)}; local time ${localTime(now, tz)} (${tz}).`];
   if (summary?.summary) ctxParts.push(`Earlier in this conversation (summary):\n${summary.summary}`);
   if (facts.length) ctxParts.push(`About the owner (newest; use recall for older facts):\n${facts.map((f) => `- ${f}`).join("\n")}`);
   if (working.text) ctxParts.push(working.text);
@@ -335,18 +307,17 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
   let kept = input.history.slice(-HISTORY_MAX);
   const fixed = messageTokens(system) + messageTokens(final) + TOOL_SCHEMA_TOKENS;
   let history = historyToMessages(kept);
-  let historyTokens = history.reduce((n, m) => n + messageTokens(m), 0);
-  while (kept.length && fixed + historyTokens > CONTEXT_BUDGET_TOKENS) {
+  const historyTokens = () => history.reduce((n, m) => n + messageTokens(m), 0);
+  while (kept.length && fixed + historyTokens() > CONTEXT_BUDGET_TOKENS) {
     kept = kept.slice(1);
     history = historyToMessages(kept);
-    historyTokens = history.reduce((n, m) => n + messageTokens(m), 0);
   }
   // The newest history message must not be a user turn directly before the new user turn.
   if (history.at(-1)?.role === "user") history.push({ role: "assistant", content: "(no reply)" });
 
   return {
     messages: [system, ...history, final],
-    contextTokens: fixed + history.reduce((n, m) => n + messageTokens(m), 0),
+    contextTokens: fixed + historyTokens(),
     peopleInPlay: working.peopleInPlay,
   };
 }

@@ -54,6 +54,17 @@ export function sliceWhole(text: string, max: number): string {
   return text.slice(0, end);
 }
 
+/** The first line of a drafted message that says something, past an email's subject, cut to `max`. */
+export function openingLine(body: string, max: number): string {
+  const line = body.split("\n").find((l) => l.trim() && !/^subject:/i.test(l)) ?? body;
+  return line.trim().slice(0, max);
+}
+
+/** Whether text cut from a message leaves an <attachment> block open. */
+export function leavesAttachmentOpen(text: string): boolean {
+  return (text.match(/<attachment\b/g) ?? []).length > (text.match(/<\/attachment>/g) ?? []).length;
+}
+
 /** Escape text placed inside an XML-ish delimiter so it can't close or forge tags. */
 export function escapeTagText(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

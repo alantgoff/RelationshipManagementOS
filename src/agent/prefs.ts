@@ -1,19 +1,14 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { notificationLog, userSettings } from "@/db/schema";
 import { localDate, safeTimeZone } from "@/lib/time";
 
 /** Agent preferences (brief time, quiet hours, pause) and the unprompted-message budget (HA-8). */
 
-export interface AgentPrefs {
-  timezone: string;
-  proactiveEnabled: boolean;
-  pausedUntil: Date | null;
-  briefTime: string;
-  quietStart: string;
-  quietEnd: string;
-  dailyUnpromptedLimit: number;
-}
+export type AgentPrefs = Pick<
+  typeof userSettings.$inferSelect,
+  "timezone" | "proactiveEnabled" | "pausedUntil" | "briefTime" | "quietStart" | "quietEnd" | "dailyUnpromptedLimit"
+>;
 
 export async function getAgentPrefs(userId: string): Promise<AgentPrefs> {
   const [row] = await getDb().select().from(userSettings).where(eq(userSettings.userId, userId));
@@ -28,10 +23,7 @@ export async function getAgentPrefs(userId: string): Promise<AgentPrefs> {
   };
 }
 
-export async function updateAgentPrefs(
-  userId: string,
-  patch: Partial<Pick<AgentPrefs, "proactiveEnabled" | "pausedUntil" | "briefTime" | "quietStart" | "quietEnd" | "dailyUnpromptedLimit">>,
-): Promise<void> {
+export async function updateAgentPrefs(userId: string, patch: Partial<Omit<AgentPrefs, "timezone">>): Promise<void> {
   await getDb()
     .insert(userSettings)
     .values({ userId, ...patch })
@@ -40,11 +32,7 @@ export async function updateAgentPrefs(
 
 /** Unprompted messages already sent on the owner's local date. */
 export async function unpromptedCountToday(userId: string, now: Date, tz: string): Promise<number> {
-  const [row] = await getDb()
-    .select({ n: sql<number>`count(*)` })
-    .from(notificationLog)
-    .where(and(eq(notificationLog.userId, userId), eq(notificationLog.localDate, localDate(now, tz))));
-  return Number(row?.n ?? 0);
+  return getDb().$count(notificationLog, and(eq(notificationLog.userId, userId), eq(notificationLog.localDate, localDate(now, tz))));
 }
 
 /**

@@ -35,7 +35,6 @@ export interface ChannelAdapter {
   /** Parse a webhook body. Returns null for events that are not new inbound messages. */
   parseInbound(body: unknown): InboundMessage | null;
   sendText(to: string, text: string): Promise<SendResult>;
-  sendMedia?(to: string, mediaUrl: string, caption?: string): Promise<SendResult>;
   sendTyping?(to: string): Promise<void>;
 }
 

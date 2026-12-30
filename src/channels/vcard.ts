@@ -31,13 +31,10 @@ export function parseVCards(text: string): VCardContact[] {
       nameFromN = undefined;
       continue;
     }
-    if (/^END:VCARD$/i.test(line)) {
-      if (cur) {
-        if (!cur.fullName && nameFromN) cur.fullName = nameFromN;
-        if (cur.fullName || cur.emails.length || cur.phones.length) cards.push(cur);
-      }
+    if (cur && /^END:VCARD$/i.test(line)) {
+      cur.fullName ||= nameFromN ?? "";
+      if (cur.fullName || cur.emails.length || cur.phones.length) cards.push(cur);
       cur = null;
-      continue;
     }
     if (!cur) continue;
     const colon = line.indexOf(":");

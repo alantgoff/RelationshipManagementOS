@@ -60,15 +60,12 @@ async function redeliver(deps: AgentDeps, userId: string, phone: string): Promis
     let n = 0;
     for (const m of missed) {
       if (!(await claimForResend(m.id))) continue;
-      let res: { providerMessageId?: string };
-      try {
-        res = await deps.adapter.sendText(phone, m.body);
-      } catch (err) {
+      const res = await deps.adapter.sendText(phone, m.body).catch((err) => {
         console.error("[agent] re-send failed", err);
-        await finishResend(m, userId, deps.adapter.name, "failed");
-        break; // the rest stay queued, in order, for the next tick
-      }
+        return "failed" as const;
+      });
       await finishResend(m, userId, deps.adapter.name, res);
+      if (res === "failed") break; // the rest stay queued, in order, for the next tick
       n++;
     }
     return n;

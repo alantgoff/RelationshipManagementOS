@@ -1,3 +1,6 @@
+import { and, eq } from "drizzle-orm";
+import { getDb } from "@/db/client";
+import { pendingActions } from "@/db/schema";
 import { HEALTH_LABELS } from "@/domain/enums";
 import type { NextStepKind } from "@/domain/next-steps";
 import { inWindow, localDate, localMinutes, parseHM, weekdayName, zonedParts } from "@/lib/time";
@@ -6,13 +9,10 @@ import { thisWeek, type ThisWeek } from "@/server/queries/next-steps";
 import type { PersonRow } from "@/server/queries/people";
 import { ownerFeatures } from "@/server/queries/progress";
 import type { ChatRequest, ChatResult } from "./llm";
-import { isCompanyStep } from "./read-tools";
+import { factsAbout, isCompanyStep, specificTitle } from "./read-tools";
 import type { AgentPrefs } from "./store";
 import { stripReasoning } from "./text";
 import { shortId } from "./tools";
-import { and, eq, isNull, desc, inArray } from "drizzle-orm";
-import { getDb } from "@/db/client";
-import { memoryFacts, pendingActions } from "@/db/schema";
 
 /** How long after the brief time a late cron tick may still send it. */
 export const BRIEF_WINDOW_MINUTES = 150;
@@ -106,22 +106,9 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
   const week = await thisWeek(d, await ownerFeatures(userId), now);
   const open = week.rows.filter((p) => !OWN_LINE.has(week.steps.get(p.id)?.[0]?.kind as NextStepKind));
   const reach = open.slice(0, MAX_NAMED);
-  const facts = reach.length
-    ? await getDb()
-        .select({ personId: memoryFacts.personId, fact: memoryFacts.fact })
-        .from(memoryFacts)
-        .where(and(eq(memoryFacts.userId, userId), inArray(memoryFacts.personId, reach.map((p) => p.id)), isNull(memoryFacts.validTo)))
-        .orderBy(desc(memoryFacts.createdAt))
-    : [];
-  const drafts = await getDb()
-    .select({ id: pendingActions.id })
-    .from(pendingActions)
-    .where(and(eq(pendingActions.userId, userId), eq(pendingActions.status, "pending")));
+  const facts = await factsAbout(userId, reach, 2);
+  const draftsWaiting = await getDb().$count(pendingActions, and(eq(pendingActions.userId, userId), eq(pendingActions.status, "pending")));
   const top = (id: string) => week.steps.get(id)?.[0];
-  const nextFor = (id: string) => {
-    const s = top(id);
-    return s && !s.generic && s.kind !== "all_good" ? s.title : null;
-  };
   return {
     today,
     weekday: weekdayName(now, tz),
@@ -132,8 +119,8 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
       lastContact: p.lastInteractionAt ? localDate(p.lastInteractionAt, tz) : null,
       lastSummary: p.lastSummary,
       cadenceDays: p.cadenceDays,
-      facts: facts.filter((f) => f.personId === p.id).slice(0, 2).map((f) => f.fact),
-      nextStep: nextFor(p.id),
+      facts: facts(p.id),
+      nextStep: specificTitle(top(p.id)),
       // A deal's reason names the company and quotes its clock, so nobody has to guess why now from health.
       why: isCompanyStep(top(p.id)) ? top(p.id)?.why : top(p.id)?.learnedNote,
     })),
@@ -144,7 +131,7 @@ export async function gatherBriefData(userId: string, now: Date, tz: string): Pr
         .map((f) => ({ text: f.description, person: f.personName, overdue: f.overdue })),
       ...d.reminders.filter((r) => localDate(r.dueAt, tz) <= today).map((r) => ({ text: r.reason, person: r.personName, overdue: r.overdue })),
     ].slice(0, 6),
-    draftsWaiting: drafts.length,
+    draftsWaiting,
     needAttentionTotal: week.rows.length,
     // Left out when there is nobody else to count, so the model is handed no empty field.
     closing: closingLine(week, open.slice(MAX_NAMED)),

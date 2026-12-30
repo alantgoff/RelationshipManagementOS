@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { agentActions, agentTurns, askCandidates, asks, channelMessages, companies, interactions, memoryFacts, pendingActions, people, reminders } from "@/db/schema";
 import { CANDIDATE_STATE_LABELS } from "@/domain/enums";
@@ -26,7 +26,18 @@ export const UNDO_WINDOW_MS = 24 * 60 * 60_000;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-const notFound = (err: unknown) => err instanceof Error && /not found/i.test(err.message);
+/** Something already gone needs no taking back; any other failure stands. */
+const unlessGone = (err: unknown) => {
+  if (!(err instanceof Error && /not found/i.test(err.message))) throw err;
+};
+
+/** Put a draft at `to`, if it is still at `from`. */
+async function moveDraft(id: string, userId: string, from: string, to: "pending" | "rejected"): Promise<void> {
+  await getDb()
+    .update(pendingActions)
+    .set({ status: to, resolvedAt: to === "pending" ? null : new Date() })
+    .where(and(eq(pendingActions.id, id), eq(pendingActions.userId, userId), eq(pendingActions.status, from)));
+}
 
 /**
  * Take back what logging an intro gave a company (spec 0007 section 2): who
@@ -72,9 +83,7 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
   const db = getDb();
   switch (op.kind) {
     case "delete_interaction":
-      await deleteInteraction(op.id).catch((err) => {
-        if (!notFound(err)) throw err;
-      });
+      await deleteInteraction(op.id).catch(unlessGone);
       // Whoever it showed as introduced goes back to where they were, unless they have moved on since.
       const stayed: string[] = [];
       for (const i of op.introduced ?? []) {
@@ -88,34 +97,25 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
       if (op.introduced?.length) revalidateApp(["/portfolio"]);
       return [...stayed, ...(op.sourced ? [await unsource(op.sourced, userId)] : [])].filter(Boolean).join("; ") || null;
     case "delete_person": {
-      const owned = and(eq(people.id, op.id), eq(people.userId, userId));
       // History is anything that would be lost with them: interactions (including intros
       // naming them), reminders, live facts and live drafts. Facts and drafts this same
       // turn added were already reverted by the newer steps, so they don't count.
-      const [[i], [r], [f], [d]] = await Promise.all([
-        db
-          .select({ n: count() })
-          .from(interactions)
-          .where(and(eq(interactions.userId, userId), or(eq(interactions.personId, op.id), eq(interactions.introducedPersonId, op.id)))),
-        db.select({ n: count() }).from(reminders).where(and(eq(reminders.personId, op.id), eq(reminders.userId, userId))),
-        db.select({ n: count() }).from(memoryFacts).where(and(eq(memoryFacts.personId, op.id), eq(memoryFacts.userId, userId), isNull(memoryFacts.validTo))),
-        db
-          .select({ n: count() })
-          .from(pendingActions)
-          .where(and(eq(pendingActions.personId, op.id), eq(pendingActions.userId, userId), inArray(pendingActions.status, ["pending", "approved"]))),
+      const history = await Promise.all([
+        db.$count(interactions, and(eq(interactions.userId, userId), or(eq(interactions.personId, op.id), eq(interactions.introducedPersonId, op.id)))),
+        db.$count(reminders, and(eq(reminders.personId, op.id), eq(reminders.userId, userId))),
+        db.$count(memoryFacts, and(eq(memoryFacts.personId, op.id), eq(memoryFacts.userId, userId), isNull(memoryFacts.validTo))),
+        db.$count(pendingActions, and(eq(pendingActions.personId, op.id), eq(pendingActions.userId, userId), inArray(pendingActions.status, ["pending", "approved"]))),
       ]);
-      if (Number(i.n) + Number(r.n) + Number(f.n) + Number(d.n) > 0) {
+      if (history.some((n) => n > 0)) {
         await archivePerson(op.id);
         return "archived them instead of deleting, since they have history now";
       }
-      await db.delete(people).where(owned);
+      await db.delete(people).where(and(eq(people.id, op.id), eq(people.userId, userId)));
       revalidateApp();
       return null;
     }
     case "delete_reminder":
-      await deleteReminder(op.id).catch((err) => {
-        if (!notFound(err)) throw err;
-      });
+      await deleteReminder(op.id).catch(unlessGone);
       return null;
     case "reopen_follow_up":
       await setFollowUpDone(op.id, false);
@@ -176,25 +176,14 @@ async function applyUndo(op: UndoOp, userId: string): Promise<string | null> {
       await db.update(memoryFacts).set({ validTo: new Date() }).where(and(eq(memoryFacts.id, op.id), eq(memoryFacts.userId, userId)));
       return null;
     case "discard_draft":
-      await db
-        .update(pendingActions)
-        .set({ status: "rejected", resolvedAt: new Date() })
-        .where(and(eq(pendingActions.id, op.id), eq(pendingActions.userId, userId), eq(pendingActions.status, "pending")));
+      await moveDraft(op.id, userId, "pending", "rejected");
       return null;
     case "unapprove_draft":
-      await deleteInteraction(op.interactionId).catch((err) => {
-        if (!notFound(err)) throw err;
-      });
-      await db
-        .update(pendingActions)
-        .set({ status: "pending", resolvedAt: null })
-        .where(and(eq(pendingActions.id, op.id), eq(pendingActions.userId, userId), eq(pendingActions.status, "approved")));
+      await deleteInteraction(op.interactionId).catch(unlessGone);
+      await moveDraft(op.id, userId, "approved", "pending");
       return null;
     case "restore_draft":
-      await db
-        .update(pendingActions)
-        .set({ status: "pending", resolvedAt: null })
-        .where(and(eq(pendingActions.id, op.id), eq(pendingActions.userId, userId), eq(pendingActions.status, "rejected")));
+      await moveDraft(op.id, userId, "rejected", "pending");
       return null;
   }
 }
@@ -243,15 +232,13 @@ export async function undoTurn(userId: string, turnId: string, now = new Date())
     .where(and(stillDone(userId), eq(agentActions.turnId, turnId), gte(agentActions.createdAt, new Date(now.getTime() - UNDO_WINDOW_MS))))
     .orderBy(desc(agentActions.createdAt));
 
-  const reverted: string[] = [];
-  const revertedIds: string[] = [];
+  const reverted: typeof undoable = [];
   const notes: string[] = [];
   const failed: string[] = [];
   for (const a of undoable) {
     try {
       const note = await applyUndo(a.undo as unknown as UndoOp, userId);
-      reverted.push(a.summary);
-      revertedIds.push(a.id);
+      reverted.push(a);
       if (note) notes.push(`${a.summary}: ${note}`);
     } catch (err) {
       console.error("[agent] undo failed", a.id, err);
@@ -259,8 +246,8 @@ export async function undoTurn(userId: string, turnId: string, now = new Date())
     }
   }
   // Only what was actually reverted is marked; a failed step stays undoable and is retried next time.
-  if (revertedIds.length) await db.update(agentActions).set({ undoneAt: now }).where(inArray(agentActions.id, revertedIds));
-  return { reverted, notes, failed };
+  if (reverted.length) await db.update(agentActions).set({ undoneAt: now }).where(inArray(agentActions.id, reverted.map((a) => a.id)));
+  return { reverted: reverted.map((a) => a.summary), notes, failed };
 }
 
 /** Explain the most recent turn: the tools it used and what each returned. */
@@ -283,7 +270,7 @@ export async function explainLastTurn(userId: string): Promise<string> {
   }
   if (!turn) return "I haven't answered anything yet.";
   const actions = await db
-    .select({ tool: agentActions.tool, summary: agentActions.summary, ok: agentActions.ok, undoneAt: agentActions.undoneAt })
+    .select({ summary: agentActions.summary, ok: agentActions.ok, undoneAt: agentActions.undoneAt })
     .from(agentActions)
     .where(eq(agentActions.turnId, turn.id))
     .orderBy(agentActions.createdAt);

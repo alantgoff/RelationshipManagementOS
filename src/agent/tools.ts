@@ -20,6 +20,7 @@ import { parseToolArguments, type ToolCall } from "./llm";
 import { findPeople, getPersonTool, recallTool, whatsDueTool } from "./read-tools";
 import {
   capToolText,
+  given,
   money,
   noonOn,
   personLine,
@@ -36,7 +37,6 @@ import {
 } from "./tool-kit";
 import { isToolName, TOOL_NAMES, validateToolInput, type ToolName } from "./tool-specs";
 
-export { personDossier } from "./read-tools";
 export { personLine, shortId, ToolUserError, type ToolContext, type ToolOutcome, type UndoOp } from "./tool-kit";
 
 /**
@@ -64,7 +64,7 @@ async function createPersonTool(a: Args<"create_person">, ctx: ToolContext): Pro
     tags: a.tags ?? [],
     notes: a.notes,
   });
-  const [row] = await listPeople({ q: a.full_name, includeArchived: false }, ctx.now).then((r) => r.filter((p) => p.id === id));
+  const row = (await listPeople({ q: a.full_name, includeArchived: false }, ctx.now)).find((p) => p.id === id);
   return {
     ok: true,
     text: `Created: ${row ? personLine(row, ctx.tz) : `${a.full_name} [${shortId(id)}]`}`,
@@ -128,16 +128,16 @@ async function updatePersonTool(a: Args<"update_person">, ctx: ToolContext): Pro
   const current = await getPerson(id, ctx.now);
   if (!current) throw new ToolUserError("Person not found.");
   const full = toPersonInput(current);
-  const patch: PersonFields = {
-    ...(a.company !== undefined ? { company: a.company } : {}),
-    ...(a.title !== undefined ? { title: a.title } : {}),
-    ...(a.email !== undefined ? { email: a.email } : {}),
-    ...(a.location !== undefined ? { location: a.location } : {}),
-    ...(a.roles !== undefined ? { roles: a.roles } : {}),
-    ...(a.add_tags?.length ? { tags: [...new Set([...(full.tags ?? []), ...a.add_tags])] } : {}),
-    ...(a.cadence_days !== undefined ? { cadenceDays: a.cadence_days } : {}),
-    ...(a.deal_source_quality !== undefined ? { dealSourceQuality: a.deal_source_quality } : {}),
-  };
+  const patch: PersonFields = given({
+    company: a.company,
+    title: a.title,
+    email: a.email,
+    location: a.location,
+    roles: a.roles,
+    tags: a.add_tags?.length ? [...new Set([...(full.tags ?? []), ...a.add_tags])] : undefined,
+    cadenceDays: a.cadence_days,
+    dealSourceQuality: a.deal_source_quality,
+  });
   if (Object.keys(patch).length === 0) throw new ToolUserError("Nothing to update; pass at least one field.");
   const change = await companyChangeFor(a, current.fullName, current.companyRef?.name ?? null);
   const companyChange = change === "same" ? undefined : change;
@@ -158,12 +158,9 @@ async function updatePersonTool(a: Args<"update_person">, ctx: ToolContext): Pro
   // Record only what changed, read back after validation normalized it.
   const updated = await getPerson(id, ctx.now);
   const afterFull = updated ? toPersonInput(updated) : { ...full, ...patch };
-  const before: PersonFields = {};
-  const after: PersonFields = {};
-  for (const f of fields) {
-    (before as Record<string, unknown>)[f] = full[f] ?? null;
-    (after as Record<string, unknown>)[f] = afterFull[f] ?? null;
-  }
+  const pick = (from: PersonInput): PersonFields => Object.fromEntries(fields.map((f) => [f, from[f] ?? null]));
+  const before = pick(full);
+  const after = pick(afterFull);
   const renamed = companyChange === "rename" && afterFull.company !== full.company ? `${full.company} to ${afterFull.company}` : null;
   // Undo puts fields back through updatePerson: told "rename", it gives the company its old name back instead of making a second one.
   if (renamed) before.companyChange = "rename";
@@ -354,12 +351,7 @@ async function resolveDraftTool(a: Args<"resolve_draft">, ctx: ToolContext): Pro
   const id = await resolveId(pendingActions, a.draft_id, ctx.userId, "draft");
   const done = a.action === "sent" ? await approveDraft(ctx.userId, id, ctx.now) : await rejectDraft(ctx.userId, id, ctx.now);
   if (!done) throw new ToolUserError("That draft is no longer waiting (already logged or discarded).");
-  return {
-    ok: true,
-    text: a.action === "sent" ? `Logged as sent to ${done.name}.` : `Discarded the draft to ${done.name}.`,
-    summary: done.summary,
-    undo: done.undo,
-  };
+  return { ok: true, ...done };
 }
 
 const IMPLEMENTATIONS: { [N in ToolName]: (a: Args<N>, ctx: ToolContext) => Promise<ToolOutcome> } = {
@@ -380,9 +372,6 @@ const IMPLEMENTATIONS: { [N in ToolName]: (a: Args<N>, ctx: ToolContext) => Prom
   draft_message: draftMessageTool,
   resolve_draft: resolveDraftTool,
 };
-
-/** Read-only tools are not recorded as undoable actions but still appear in `why`. */
-export const READ_ONLY_TOOLS: ReadonlySet<ToolName> = new Set(["find_people", "get_person", "whats_due", "recall"]);
 
 /** Longest free text (a draft's intent) kept in plaintext audit rows: the input and the summary. */
 const AUDIT_TEXT_MAX = 80;

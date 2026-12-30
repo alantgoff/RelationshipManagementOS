@@ -1,9 +1,11 @@
-import { and, count, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { cache } from "react";
+import { and, eq, isNotNull, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { asks, channelBindings, companies, followUps, interactions, people, personTags, reminders, userSettings } from "@/db/schema";
+import { asks, channelBindings, companies, followUps, interactions, people, personTags, reminders } from "@/db/schema";
 import { clampLevel, featuresAt, levelInfo, MAX_LEVEL, nextLevel, type FeatureFlags, type Level, type NextLevel, type ProgressStats } from "@/domain/progression";
 import type { ProgressCardProps } from "@/components/ProgressCard";
 import { requireUserId } from "@/server/auth";
+import { settingsOf } from "./settings";
 
 /** Where the owner is on the guided ramp (spec 0003), and what they can see. */
 export interface Progress {
@@ -27,76 +29,46 @@ export interface Progress {
 /** Counts the ramp's goals are measured against, for one owner. */
 export async function progressStats(userId: string): Promise<ProgressStats> {
   const db = getDb();
-  const live = and(eq(people.userId, userId), isNull(people.archivedAt));
-  const n = (rows: { n: number }[]) => Number(rows[0]?.n ?? 0);
-  const [tzRow] = await db.select({ tz: userSettings.timezone }).from(userSettings).where(eq(userSettings.userId, userId));
-  const tz = tzRow?.tz || "UTC";
-  const [all, withCadence, contacted, withRoles, withDetails, logged, days, fu, fuDone, rem, remDone, fund, deals, taken] = await Promise.all([
-    db.select({ n: count() }).from(people).where(live),
-    db.select({ n: count() }).from(people).where(and(live, isNotNull(people.cadenceDays))),
-    db.select({ n: count() }).from(people).where(and(live, sql`exists (select 1 from ${interactions} i where i.person_id = ${people.id})`)),
-    db.select({ n: count() }).from(people).where(and(live, sql`cardinality(${people.roles}) > 0`)),
-    // A company is asked for from level 1 (spec 0007), so it is not a detail.
+  const { timezone } = await settingsOf(userId);
+  const n = (where?: SQL) => sql<number>`count(*) filter (where ${where ?? sql`true`})`.mapWith(Number);
+  const live = (where?: SQL) => n(and(isNull(people.archivedAt), where));
+  const filled = (column: AnyColumn) => sql`coalesce(${column}, '') <> ''`;
+  const [[who], [logged], [promised], [reminded], [firms], [asked]] = await Promise.all([
     db
-      .select({ n: count() })
-      .from(people)
-      .where(
-        and(
-          live,
+      .select({
+        people: live(),
+        peopleWithCadence: live(isNotNull(people.cadenceDays)),
+        peopleContacted: live(sql`exists (select 1 from ${interactions} i where i.user_id = ${userId} and i.person_id = ${people.id})`),
+        peopleWithRoles: live(sql`cardinality(${people.roles}) > 0`),
+        // A company is asked for from level 1 (spec 0007), so it is not a detail.
+        peopleWithDetails: live(
           or(
-            sql`coalesce(${people.preferredName}, '') <> ''`,
-            sql`coalesce(${people.email}, '') <> ''`,
-            sql`coalesce(${people.phone}, '') <> ''`,
-            sql`coalesce(${people.title}, '') <> ''`,
-            sql`coalesce(${people.location}, '') <> ''`,
-            sql`coalesce(${people.howWeMet}, '') <> ''`,
-            sql`coalesce(${people.notes}, '') <> ''`,
+            ...[people.preferredName, people.email, people.phone, people.title, people.location, people.howWeMet, people.notes].map(filled),
             sql`exists (select 1 from ${personTags} pt where pt.person_id = ${people.id})`,
           ),
         ),
-      ),
-    db.select({ n: count() }).from(interactions).where(eq(interactions.userId, userId)),
-    db
-      .select({ n: sql<number>`count(distinct (${interactions.occurredAt} at time zone ${tz})::date)` })
-      .from(interactions)
-      .where(eq(interactions.userId, userId)),
-    db.select({ n: count() }).from(followUps).where(eq(followUps.userId, userId)),
-    db.select({ n: count() }).from(followUps).where(and(eq(followUps.userId, userId), isNotNull(followUps.completedAt))),
-    db.select({ n: count() }).from(reminders).where(eq(reminders.userId, userId)),
-    db.select({ n: count() }).from(reminders).where(and(eq(reminders.userId, userId), isNotNull(reminders.completedAt))),
-    db
-      .select({ n: count() })
-      .from(people)
-      .where(
-        and(
-          eq(people.userId, userId),
+        fund: n(
           or(
             isNotNull(people.lpStage),
             isNotNull(people.dealSourceQuality),
             sql`exists (select 1 from ${interactions} i where i.user_id = ${userId} and (i.introduced_person_id = ${people.id} or (i.person_id = ${people.id} and i.type = 'intro')))`,
           ),
         ),
-      ),
+      })
+      .from(people)
+      .where(eq(people.userId, userId)),
     db
-      .select({ n: count() })
-      .from(companies)
-      .where(and(eq(companies.userId, userId), isNull(companies.archivedAt), isNotNull(companies.dealStage))),
+      .select({ interactions: n(), activeDays: sql<number>`count(distinct (${interactions.occurredAt} at time zone ${timezone || "UTC"})::date)`.mapWith(Number) })
+      .from(interactions)
+      .where(eq(interactions.userId, userId)),
+    db.select({ all: n(), kept: n(isNotNull(followUps.completedAt)) }).from(followUps).where(eq(followUps.userId, userId)),
+    db.select({ all: n(), kept: n(isNotNull(reminders.completedAt)) }).from(reminders).where(eq(reminders.userId, userId)),
+    db.select({ deals: n(and(isNull(companies.archivedAt), isNotNull(companies.dealStage))) }).from(companies).where(eq(companies.userId, userId)),
     // Something a company asked for, taken on (spec 0008): a fund signal like an LP stage or an intro.
-    db.select({ n: count() }).from(asks).where(eq(asks.userId, userId)),
+    db.select({ taken: n() }).from(asks).where(eq(asks.userId, userId)),
   ]);
-  return {
-    people: n(all),
-    peopleWithCadence: n(withCadence),
-    peopleContacted: n(contacted),
-    peopleWithRoles: n(withRoles),
-    peopleWithDetails: n(withDetails),
-    interactions: n(logged),
-    activeDays: n(days),
-    promises: n(fu) + n(rem),
-    promisesKept: n(fuDone) + n(remDone),
-    fundSignals: n(fund) + n(taken),
-    deals: n(deals),
-  };
+  const { fund, ...counts } = who;
+  return { ...counts, ...logged, ...firms, promises: promised.all + reminded.all, promisesKept: promised.kept + reminded.kept, fundSignals: fund + asked.taken };
 }
 
 /** The current owner's progress. */
@@ -106,26 +78,19 @@ export async function getProgress(): Promise<Progress> {
 
 /** Just the owner's unlocked features: one query, for callers that don't show progress (the agent). */
 export async function ownerFeatures(userId: string): Promise<FeatureFlags> {
-  const [row] = await getDb()
-    .select({ level: userSettings.level, showAll: userSettings.showAllFeatures })
-    .from(userSettings)
-    .where(eq(userSettings.userId, userId));
-  return featuresAt(clampLevel(row?.level ?? 1), row?.showAll ?? false);
+  const s = await settingsOf(userId);
+  return featuresAt(clampLevel(s.level), s.showAllFeatures);
 }
 
-export async function getProgressFor(userId: string): Promise<Progress> {
-  const db = getDb();
-  const [[row], [binding]] = await Promise.all([
-    db
-      .select({ level: userSettings.level, levelSeen: userSettings.levelSeen, showAll: userSettings.showAllFeatures })
-      .from(userSettings)
-      .where(eq(userSettings.userId, userId)),
-    db.select({ verifiedAt: channelBindings.verifiedAt }).from(channelBindings).where(eq(channelBindings.userId, userId)),
+/** Read once for each page: the layout and the page share it. */
+export const getProgressFor = cache(async (userId: string): Promise<Progress> => {
+  const [settings, [binding]] = await Promise.all([
+    settingsOf(userId),
+    getDb().select({ verifiedAt: channelBindings.verifiedAt }).from(channelBindings).where(eq(channelBindings.userId, userId)),
   ]);
-  const level = clampLevel(row?.level ?? 1);
-  const showAll = row?.showAll ?? false;
-  const seen = row?.levelSeen ?? 1;
-  const justUnlocked = !showAll && level > seen && level > 1 ? levelInfo(level) : null;
+  const level = clampLevel(settings.level);
+  const showAll = settings.showAllFeatures;
+  const justUnlocked = !showAll && level > settings.levelSeen && level > 1 ? levelInfo(level) : null;
   const needStats = !showAll && (level < MAX_LEVEL || justUnlocked != null);
   const stats = needStats ? await progressStats(userId) : null;
   return {
@@ -139,7 +104,7 @@ export async function getProgressFor(userId: string): Promise<Progress> {
     stats,
     phoneConnected: binding?.verifiedAt != null,
   };
-}
+});
 
 /** What the home screen's progress card shows, or null when there's nothing to show. */
 export function progressCardProps(p: Progress): ProgressCardProps | null {

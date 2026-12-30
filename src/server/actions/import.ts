@@ -163,14 +163,3 @@ export async function importPeople(raw: ImportRequest): Promise<ImportResult> {
   revalidateApp(["/import"]);
   return result;
 }
-
-/** Used by the import wizard to validate `merge` targets belong to the owner. */
-export async function ownedPeopleIds(ids: string[]): Promise<string[]> {
-  const userId = await requireUserId();
-  if (ids.length === 0) return [];
-  const rows = await getDb()
-    .select({ id: people.id })
-    .from(people)
-    .where(and(eq(people.userId, userId), inArray(people.id, ids)));
-  return rows.map((r) => r.id);
-}

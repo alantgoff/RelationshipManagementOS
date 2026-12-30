@@ -68,6 +68,16 @@ export async function kindFromRoles(db: Executor, userId: string, personId: stri
     );
 }
 
+/** Names are unique per owner, compared without case; an archived company still holds its name. */
+export async function assertNameFree(db: Executor, userId: string, name: string, exceptId?: string): Promise<void> {
+  const [taken] = await db
+    .select({ name: companies.name, archivedAt: companies.archivedAt })
+    .from(companies)
+    .where(and(eq(companies.userId, userId), sql`lower(${companies.name}) = lower(${name})`, exceptId ? ne(companies.id, exceptId) : undefined));
+  if (!taken) return;
+  throw new UserError(`You already have a company called ${taken.name}.${taken.archivedAt ? " It is archived: restore it to use it again." : ""}`);
+}
+
 /**
  * Rename the company this person is linked to, for everyone there: the owner
  * said the company itself has a new name, so it keeps its deal, who sent it,
@@ -87,17 +97,7 @@ export async function renameLinkedCompany(db: Executor, userId: string, personId
   const owned = and(eq(companies.id, person.companyId), eq(companies.userId, userId));
   const [current] = await db.select({ name: companies.name }).from(companies).where(owned).for("update");
   if (!current || current.name === trimmed) return;
-  const [taken] = await db
-    .select({ name: companies.name, archivedAt: companies.archivedAt })
-    .from(companies)
-    .where(and(eq(companies.userId, userId), sql`lower(${companies.name}) = lower(${trimmed})`, ne(companies.id, person.companyId)));
-  if (taken) {
-    throw new UserError(
-      taken.archivedAt
-        ? `You already have a company called ${taken.name}. It is archived: restore it to use it again.`
-        : `You already have a company called ${taken.name}.`,
-    );
-  }
+  await assertNameFree(db, userId, trimmed, person.companyId);
   await db.update(companies).set({ name: trimmed, updatedAt: new Date() }).where(owned);
   // Everyone there carries the name too. Their own records were not edited, so `updated_at` stays.
   await db

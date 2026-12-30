@@ -1,5 +1,5 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { and, asc, count, desc, eq, gte, isNotNull, isNull, max, min, ne, sql } from "drizzle-orm";
+import { getDb, idIn } from "@/db/client";
 import { askCandidates, asks, companies, interactions, people } from "@/db/schema";
 import { calendarDaysBetween, quarterLabel, quarterOf } from "@/domain/calendar-days";
 import type { AskKind, AskStatus, CandidateState, CompanyKind, Health, Round } from "@/domain/enums";
@@ -74,7 +74,7 @@ async function asksOf(companyIds: string[], daysSince: (at: Date) => number, sta
   const rows = await db
     .select()
     .from(asks)
-    .where(and(eq(asks.userId, userId), inArray(asks.companyId, companyIds), status ? eq(asks.status, status) : undefined))
+    .where(and(eq(asks.userId, userId), idIn(asks.companyId, companyIds), status && eq(asks.status, status)))
     .orderBy(sql`(${asks.status} = 'open') desc`, sql`${asks.closedAt} desc nulls first`, asc(asks.openedAt), asc(asks.id));
   if (rows.length === 0) return [];
   const on = await db
@@ -91,53 +91,36 @@ async function asksOf(companyIds: string[], daysSince: (at: Date) => number, sta
     })
     .from(askCandidates)
     .innerJoin(people, and(eq(people.id, askCandidates.personId), eq(people.userId, userId)))
-    .where(and(eq(askCandidates.userId, userId), inArray(askCandidates.askId, rows.map((r) => r.id))))
+    .where(and(eq(askCandidates.userId, userId), idIn(askCandidates.askId, rows.map((r) => r.id))))
     .orderBy(asc(askCandidates.stateSince), asc(people.fullName), asc(askCandidates.id));
-  return rows.map((a) => ({
-    id: a.id,
-    companyId: a.companyId,
-    kind: a.kind,
-    title: a.title,
-    detail: a.detail,
-    status: a.status,
-    daysOpen: daysSince(a.openedAt),
-    closedAt: a.closedAt,
-    candidates: on
-      .filter((c) => c.askId === a.id)
+  const onAsk = Map.groupBy(on, (c) => c.askId);
+  return rows.map(({ id, companyId, kind, title, detail, status, openedAt, closedAt }) => ({
+    id,
+    companyId,
+    kind,
+    title,
+    detail,
+    status,
+    daysOpen: daysSince(openedAt),
+    closedAt,
+    candidates: (onAsk.get(id) ?? [])
       .map((c) => ({ id: c.id, personId: c.personId, name: c.name, archived: c.archivedAt != null, state: c.state, daysAtState: daysSince(c.stateSince), introduced: c.introducedAt != null, note: c.note }))
       .sort((x, y) => STATE_ORDER[x.state] - STATE_ORDER[y.state]),
   }));
 }
 
 /** The owner's people as matching reads them, with their names. */
-async function network(now: Date): Promise<{ toMatch: PersonToMatch[]; names: Map<string, string> }> {
+async function network(now: Date): Promise<(PersonToMatch & { fullName: string })[]> {
   const userId = await requireUserId();
   const [rows, firms] = await Promise.all([
     listPeople({}, now),
     getDb().select({ id: companies.id, kind: companies.kind, sector: companies.sector }).from(companies).where(eq(companies.userId, userId)),
   ]);
   const firm = new Map(firms.map((c) => [c.id, c]));
-  return {
-    names: new Map(rows.map((p) => [p.id, p.fullName])),
-    toMatch: rows.map((p) => {
-      const at = p.companyId ? firm.get(p.companyId) : undefined;
-      return {
-        id: p.id,
-        roles: p.roles,
-        title: p.title,
-        tags: p.tags,
-        companyId: p.companyId,
-        company: p.company,
-        companyKind: at?.kind ?? null,
-        companySector: at?.sector ?? null,
-        notes: p.notes,
-        howWeMet: p.howWeMet,
-        health: p.health,
-        lastContactAt: p.lastInteractionAt,
-        archived: false,
-      };
-    }),
-  };
+  return rows.map((p) => {
+    const at = p.companyId ? firm.get(p.companyId) : undefined;
+    return { ...p, companyKind: at?.kind ?? null, companySector: at?.sector ?? null, lastContactAt: p.lastInteractionAt, archived: false };
+  });
 }
 
 /** One company's asks: the open ones with people who might help, and the closed ones as the record. */
@@ -152,11 +135,12 @@ export async function companyAsks(companyId: string, now = new Date()): Promise<
   const all = await asksOf([companyId], daysSince);
   const open = all.filter((a) => a.status === "open");
   // The whole network is read only when there is something to match it with.
-  const net = open.length ? await network(now) : null;
+  const net = open.length ? await network(now) : [];
+  const names = new Map(net.map((p) => [p.id, p.fullName]));
   return {
     open: open.map((a) => ({
       ...a,
-      helpers: suggestCandidates(a, company, net!.toMatch, new Set(a.candidates.map((c) => c.personId))).map((s) => ({ personId: s.personId, name: net!.names.get(s.personId)!, reason: s.reason })),
+      helpers: suggestCandidates(a, company, net, new Set(a.candidates.map((c) => c.personId))).map(({ personId, reason }) => ({ personId, name: names.get(personId)!, reason })),
     })),
     closed: all.filter((a) => a.status !== "open"),
   };
@@ -169,9 +153,9 @@ export async function openAskCounts(companyIds: string[]): Promise<Map<string, n
   const rows = await getDb()
     .select({ companyId: asks.companyId, n: count() })
     .from(asks)
-    .where(and(eq(asks.userId, userId), eq(asks.status, "open"), inArray(asks.companyId, companyIds)))
+    .where(and(eq(asks.userId, userId), eq(asks.status, "open"), idIn(asks.companyId, companyIds)))
     .groupBy(asks.companyId);
-  return new Map(rows.map((r) => [r.companyId, Number(r.n)]));
+  return new Map(rows.map((r) => [r.companyId, r.n]));
 }
 
 export interface HelpingWith {
@@ -232,7 +216,7 @@ export async function helpGiven(now = new Date()): Promise<{ current: HelpGiven;
   const since = new Date(now.getTime() - 190 * 86_400_000);
   const [met, on, closed] = await Promise.all([
     db
-      .select({ at: sql<Date>`min(${askCandidates.introducedAt})`.mapWith((v) => new Date(v)) })
+      .select({ at: min(askCandidates.introducedAt) })
       .from(askCandidates)
       .innerJoin(asks, and(eq(asks.id, askCandidates.askId), eq(asks.userId, userId)))
       .where(and(eq(askCandidates.userId, userId), isNotNull(askCandidates.introducedAt)))
@@ -304,16 +288,16 @@ export async function portfolioBoard(now = new Date()): Promise<PortfolioBoard> 
     asksOf(ids, daysSince, "open"),
     listPeople({ companyIds: ids }, now),
     leadContacts(ids),
-    ids.length
-      ? db
-          .select({ personId: interactions.personId, at: sql<Date>`max(${interactions.occurredAt})`.mapWith((v) => new Date(v)) })
-          .from(interactions)
-          .innerJoin(people, and(eq(people.id, interactions.personId), eq(people.userId, userId), isNotNull(people.companyId), inArray(people.companyId, ids)))
-          .where(and(eq(interactions.userId, userId), ne(interactions.type, "note")))
-          .groupBy(interactions.personId)
-      : Promise.resolve([]),
+    db
+      .select({ personId: interactions.personId, at: max(interactions.occurredAt) })
+      .from(interactions)
+      .innerJoin(people, and(eq(people.id, interactions.personId), eq(people.userId, userId), idIn(people.companyId, ids)))
+      .where(and(eq(interactions.userId, userId), ne(interactions.type, "note")))
+      .groupBy(interactions.personId),
   ]);
   const lastSpoke = new Map(spoken.map((s) => [s.personId, s.at]));
+  const membersOf = Map.groupBy(members, (p) => p.companyId);
+  const asksAt = Map.groupBy(open, (a) => a.companyId);
 
   const rows = held
     .map((c): PortfolioCompany => {
@@ -321,10 +305,10 @@ export async function portfolioBoard(now = new Date()): Promise<PortfolioBoard> 
         const at = lastSpoke.get(p.id);
         return { id: p.id, name: p.fullName, founder: p.roles.includes("founder"), health: p.health, daysQuiet: at ? daysSince(at) : null };
       };
-      const here = members.filter((p) => p.companyId === c.id);
+      const here = membersOf.get(c.id) ?? [];
       const founders = here.filter((p) => p.roles.includes("founder"));
       const lead = here.filter((p) => p.id === leads.get(c.id)?.id);
-      return { ...c, contacts: (founders.length ? founders : lead).map(contact), asks: open.filter((a) => a.companyId === c.id) };
+      return { ...c, contacts: (founders.length ? founders : lead).map(contact), asks: asksAt.get(c.id) ?? [] };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 

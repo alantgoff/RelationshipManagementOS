@@ -8,12 +8,13 @@ import { ProgressCard } from "@/components/ProgressCard";
 import { askHref } from "@/components/deal-display";
 import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
-import { ROLES, ROLE_LABELS, ROLE_ORDER, type Role } from "@/domain/enums";
+import { LIST_OPENS_WITH, ShowAll } from "@/components/ShowAll";
+import { ROLES, ROLE_LABELS, ROLE_ORDER } from "@/domain/enums";
 import { captureHint } from "@/domain/language/hints";
 import type { NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
 import { daysAgo, relativeDue } from "@/lib/format";
-import { listCompanies } from "@/server/queries/companies";
+import { dealStagesOf } from "@/server/queries/companies";
 import { getDashboard } from "@/server/queries/dashboard";
 import { thisWeek } from "@/server/queries/next-steps";
 import type { PersonRow } from "@/server/queries/people";
@@ -21,19 +22,21 @@ import { getProgress, progressCardProps } from "@/server/queries/progress";
 
 export const dynamic = "force-dynamic";
 
-export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ role?: string }> }) {
-  const { role } = await searchParams;
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ role?: string; all?: string }> }) {
+  const { role, all } = await searchParams;
   const progress = await getProgress();
   const f = progress.features;
-  const roleFilter = f.roles && (ROLES as readonly string[]).includes(role ?? "") ? (role as Role) : undefined;
+  const roleFilter = f.roles ? ROLES.find((r) => r === role) : undefined;
   const d = await getDashboard(roleFilter);
   const card = progressCardProps(progress);
   // Who needs you, ranked by the next-step model (spec 0004); the agent lists the same rows.
   // The list is sized to the owner's week and the rest can wait (spec 0005); a role filter shows everyone.
   const { rows, steps, later, laterLabel, note } = await thisWeek(d, f, new Date(), { fold: !roleFilter });
   // "Move Acme to Met" moves a deal only from the stage it is at as this page loads, so a row that offers it needs that stage.
-  const offersMove = f.dealFlow && [...rows, ...later].some((p) => steps.get(p.id)?.[0]?.dealStageTo);
-  const dealStages = new Map(offersMove ? (await listCompanies()).map((c) => [c.id, c.dealStage]) : []);
+  const moves = f.dealFlow ? [...rows, ...later].flatMap((p) => steps.get(p.id)?.[0] ?? []).filter((s) => s.dealStageTo) : [];
+  const dealStages = await dealStagesOf(moves.flatMap((s) => s.companyId ?? []));
+  const listed = (people: PersonRow[]) => (all === "1" ? people : people.slice(0, LIST_OPENS_WITH)).map(row);
+  const showAll = (people: PersonRow[]) => all !== "1" && <ShowAll total={people.length} href={roleFilter ? `/?role=${roleFilter}&all=1` : "/?all=1"} />;
   const row = (p: PersonRow) => {
     const step = steps.get(p.id)?.[0];
     const stage = step?.companyId ? dealStages.get(step.companyId) : null;
@@ -91,17 +94,19 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             </p>
           ) : (
             <ul className="divide-y divide-border" data-testid="attention-list">
-              {rows.map(row)}
+              {listed(rows)}
             </ul>
           )}
+          {showAll(rows)}
           {later.length > 0 && (
             <details className="border-t border-border" data-testid="can-wait">
               <summary className="cursor-pointer px-4 py-3 text-sm text-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
                 {laterLabel}
               </summary>
               <ul className="divide-y divide-border border-t border-border">
-                {later.map(row)}
+                {listed(later)}
               </ul>
+              {showAll(later)}
             </details>
           )}
         </section>

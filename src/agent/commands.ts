@@ -16,15 +16,9 @@ import { splitMessage } from "./text";
  */
 
 export type Command =
-  | { kind: "help" }
-  | { kind: "stop" }
-  | { kind: "start" }
+  | { kind: "help" | "stop" | "start" | "brief" | "undo" | "why" }
   | { kind: "pause"; minutes: number }
-  | { kind: "brief" }
-  | { kind: "undo" }
-  | { kind: "why" }
-  | { kind: "approve"; draftId: string }
-  | { kind: "reject"; draftId: string }
+  | { kind: "approve" | "reject"; draftId: string }
   /** A tapback or emoji that needs no reply. */
   | { kind: "reaction" };
 

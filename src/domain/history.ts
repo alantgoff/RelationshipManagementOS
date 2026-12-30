@@ -1,4 +1,4 @@
-import { localDate, safeTimeZone } from "@/lib/time";
+import { localDayNumber as dayNumber, safeTimeZone } from "@/lib/time";
 import type { InteractionType } from "./enums";
 
 /**
@@ -63,8 +63,6 @@ export function suggestedCadence(rhythmDays: number, custom: boolean): number | 
   const ladder = custom ? CUSTOM_LADDER : PRESET_LADDER;
   return ladder.find((d) => d >= 0.8 * rhythmDays) ?? null;
 }
-
-const dayNumber = (d: Date, tz: string) => Date.parse(`${localDate(d, tz)}T00:00:00Z`) / 86_400_000;
 
 interface Episode {
   first: number;

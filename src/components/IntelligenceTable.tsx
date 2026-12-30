@@ -5,7 +5,7 @@ import { useMemo, useState, useSyncExternalStore, type FocusEvent, type Keyboard
 import { RecordPanel } from "@/components/RecordPanel";
 import type { NodeType } from "@/domain/network";
 import { HealthBadge } from "@/components/HealthBadge";
-import { filterChoices, viewRows, type Cell, type Column, type Filters, type Sort, type Table } from "@/domain/table-view";
+import { filterChoices, viewRows, type Cell, type Column, type Filters, type Table } from "@/domain/table-view";
 
 const PAGE_SIZES = [25, 50, 100];
 
@@ -29,17 +29,15 @@ function useChosenColumns(name: string, columns: Column[]): [ReadonlySet<string>
   // What was just picked, for a browser that will not store it.
   const [picked, setPicked] = useState<string[] | null>(null);
   const chosen = picked ?? saved?.split(",") ?? columns.filter((c) => c.shown).map((c) => c.key);
-  return [
-    new Set(chosen),
-    (keys) => {
-      setPicked(keys);
-      try {
-        window.localStorage.setItem(key, keys.join(","));
-      } catch {
-        // Not stored; it lasts until the page is left.
-      }
-    },
-  ];
+  const choose = (keys: string[]) => {
+    setPicked(keys);
+    try {
+      window.localStorage.setItem(key, keys.join(","));
+    } catch {
+      // Not stored; it lasts until the page is left.
+    }
+  };
+  return [new Set(chosen), choose];
 }
 
 /** Hung from the whole toolbar, so a menu stays on the screen wherever its button wraps to. */
@@ -58,11 +56,10 @@ const closing = {
 
 /** One database view: search, filter, choose columns, sort and page (spec 0009 section 2). The first column always shows, and opens the record beside the table. */
 export function IntelligenceTable({ name, type, table }: { name: string; type: NodeType; table: Table }) {
-  const [query, setQuery] = useState("");
-  const [filters, setFilters] = useState<Filters>({});
-  const [sort, setSort] = useState<Sort>(table.sort);
-  const [size, setSize] = useState(PAGE_SIZES[0]);
-  const [page, setPage] = useState(0);
+  const [view, setView] = useState({ query: "", filters: {} as Filters, sort: table.sort, size: PAGE_SIZES[0], page: 0 });
+  const { query, filters, sort, size, page } = view;
+  /** Every change but turning the page goes back to the first one. */
+  const change = (to: Partial<typeof view>) => setView((v) => ({ ...v, page: 0, ...to }));
   const [opened, setOpened] = useState<string | null>(null);
   const [chosen, choose] = useChosenColumns(name, table.columns);
 
@@ -76,15 +73,9 @@ export function IntelligenceTable({ name, type, table }: { name: string; type: N
 
   const toggleFilter = (key: string, value: string) => {
     const now = filters[key] ?? [];
-    setFilters({ ...filters, [key]: now.includes(value) ? now.filter((v) => v !== value) : [...now, value] });
-    setPage(0);
+    change({ filters: { ...filters, [key]: now.includes(value) ? now.filter((v) => v !== value) : [...now, value] } });
   };
   const toggleColumn = (key: string) => choose(others.filter((c) => (c.key === key ? !chosen.has(key) : chosen.has(c.key))).map((c) => c.key));
-  const clear = () => {
-    setQuery("");
-    setFilters({});
-    setPage(0);
-  };
 
   return (
     <section className="grid gap-3" aria-label={name}>
@@ -95,10 +86,7 @@ export function IntelligenceTable({ name, type, table }: { name: string; type: N
           placeholder="Search…"
           aria-label={`Search ${name}`}
           value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setPage(0);
-          }}
+          onChange={(e) => change({ query: e.target.value })}
         />
         <details name="table-menu" {...closing}>
           <summary className="btn cursor-pointer list-none">Columns</summary>
@@ -132,7 +120,7 @@ export function IntelligenceTable({ name, type, table }: { name: string; type: N
 
       {rows.length === 0 ? (
         <p className="card text-sm text-muted" data-testid="table-empty">
-          {table.rows.length === 0 ? `No ${name} yet.` : <>No {name} match. <button type="button" className="underline hover:text-foreground" onClick={clear}>Show them all</button></>}
+          {table.rows.length === 0 ? `No ${name} yet.` : <>No {name} match. <button type="button" className="underline hover:text-foreground" onClick={() => change({ query: "", filters: {} })}>Show them all</button></>}
         </p>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border bg-card">
@@ -146,10 +134,7 @@ export function IntelligenceTable({ name, type, table }: { name: string; type: N
                       <button
                         type="button"
                         className={`flex min-h-11 items-center gap-1 hover:text-foreground ${on ? "text-foreground" : ""}`}
-                        onClick={() => {
-                          setSort({ key: c.key, desc: on && !sort.desc });
-                          setPage(0);
-                        }}
+                        onClick={() => change({ sort: { key: c.key, desc: on && !sort.desc } })}
                       >
                         {c.label} <span aria-hidden className={on ? "" : "opacity-40"}>{on ? (sort.desc ? "↓" : "↑") : "↕"}</span>
                       </button>
@@ -181,22 +166,15 @@ export function IntelligenceTable({ name, type, table }: { name: string; type: N
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted">
           <label className="flex items-center gap-2">
             Show
-            <select
-              className="input w-auto"
-              value={size}
-              onChange={(e) => {
-                setSize(Number(e.target.value));
-                setPage(0);
-              }}
-            >
+            <select className="input w-auto" value={size} onChange={(e) => change({ size: Number(e.target.value) })}>
               {PAGE_SIZES.map((n) => <option key={n}>{n}</option>)}
             </select>
             <span>of {rows.length}</span>
           </label>
           <div className="flex items-center gap-2">
             <span data-testid="table-page">Page {at + 1} of {pages}</span>
-            <button type="button" className="btn" aria-label="Previous page" disabled={at === 0} onClick={() => setPage(at - 1)}>‹</button>
-            <button type="button" className="btn" aria-label="Next page" disabled={at === pages - 1} onClick={() => setPage(at + 1)}>›</button>
+            <button type="button" className="btn" aria-label="Previous page" disabled={at === 0} onClick={() => change({ page: at - 1 })}>‹</button>
+            <button type="button" className="btn" aria-label="Next page" disabled={at === pages - 1} onClick={() => change({ page: at + 1 })}>›</button>
           </div>
         </div>
       )}

@@ -35,12 +35,7 @@ export interface DealSnapshot {
 }
 
 /** A deal this person sent the owner. */
-export interface SourcedDeal {
-  companyId: string;
-  company: string;
-  stage: DealStage;
-  stageSince: Date | null;
-}
+export type SourcedDeal = Pick<DealSnapshot, "companyId" | "company" | "stage" | "stageSince">;
 
 /** Where a one-tap move takes a deal next; null where a deal rests. */
 export const DEAL_NEXT: Record<DealStage, DealStage | null> = {
@@ -72,8 +67,6 @@ const CHECK_BACK_DAYS = 7;
 const FIRST_CALL_NUDGE = { cold: { soon: 7, now: 14 }, sent: { soon: 5, now: 10 } };
 /** Stages where the owner's own plan (`hasPlan`, spec 0005) speaks instead of the deal. */
 const PLAN_SPEAKS: DealStage[] = ["met", "diligence", "tracking"];
-/** What whoever sent a deal hears about: it moved past New, it was parked, or it ended. */
-const REPORTED: DealStage[] = ["met", "diligence", "partner_meeting", "term_sheet", "won", "passed", "lost", "tracking"];
 
 type Proposal = Pick<NextStep, "title" | "why" | "urgency" | "score" | "dealStageTo" | "dealOffer">;
 
@@ -191,7 +184,8 @@ export function sourceLoopSteps(c: ContactSnapshot, now: Date, timeZone: string,
   // An intro they made is not hearing back, so the last contact that wasn't one decides (as closing an intro loop does).
   const heard = c.lastNonIntroContactAt;
   const owed = c.sourced
-    .flatMap((d) => (d.stageSince && REPORTED.includes(d.stage) ? [{ ...d, stageSince: d.stageSince, moved: calendarDaysBetween(d.stageSince, now, tz) }] : []))
+    // They hear that it moved past New, was parked, or ended.
+    .flatMap((d) => (d.stageSince && d.stage !== "new" ? [{ ...d, stageSince: d.stageSince, moved: calendarDaysBetween(d.stageSince, now, tz) }] : []))
     .filter((d) => d.moved <= SOURCE_LOOP_DAYS && !(heard && calendarDaysBetween(d.stageSince, heard, tz) >= 0))
     // One step per source, for the deal that matters most: an investment, else the most recent move.
     .sort((a, b) => Number(b.stage === "won") - Number(a.stage === "won") || b.stageSince.getTime() - a.stageSince.getTime());
@@ -202,12 +196,10 @@ export function sourceLoopSteps(c: ContactSnapshot, now: Date, timeZone: string,
   if (d.stage === "won") {
     return [{ ...about, title: `Thank ${c.name}: ${co} became an investment`, why: `You invested in ${co}, which ${c.name} sent you.`, urgency: "now", score: 80 }];
   }
-  if (d.stage === "passed" || d.stage === "lost") {
-    const title = d.stage === "lost" ? `Tell ${c.name} how ${co} ended` : `Tell ${c.name} you passed on ${co}, and what you're looking for`;
-    return [{ ...about, title, why: `${co}, which they sent you, ended ${ago(d.moved)}.`, urgency: "soon", score: 62 }];
-  }
-  if (d.stage === "tracking") {
-    return [{ ...about, title: `Tell ${c.name} it's too early for ${co}, and when you'll look again`, why: `You parked ${co}, which they sent you, ${ago(d.moved)}.`, urgency: "soon", score: 62 }];
-  }
-  return [{ ...about, title: `Tell ${c.name} how it's going with ${co}`, why: `${co}, which they sent you, moved to ${DEAL_STAGE_LABELS[d.stage]} ${ago(d.moved)}.`, urgency: "soon", score: 62 }];
+  const tell = (what: string, why: string): NextStep[] => [{ ...about, title: `Tell ${c.name} ${what}`, why, urgency: "soon", score: 62 }];
+  const ended = `${co}, which they sent you, ended ${ago(d.moved)}.`;
+  if (d.stage === "lost") return tell(`how ${co} ended`, ended);
+  if (d.stage === "passed") return tell(`you passed on ${co}, and what you're looking for`, ended);
+  if (d.stage === "tracking") return tell(`it's too early for ${co}, and when you'll look again`, `You parked ${co}, which they sent you, ${ago(d.moved)}.`);
+  return tell(`how it's going with ${co}`, `${co}, which they sent you, moved to ${DEAL_STAGE_LABELS[d.stage]} ${ago(d.moved)}.`);
 }

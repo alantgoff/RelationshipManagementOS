@@ -4,7 +4,7 @@ import { companies, people, type Company } from "@/db/schema";
 import { DEAL_STAGE_LABELS } from "@/domain/enums";
 import { createCompany, setDealSource, setDealStage, updateCompany } from "@/server/actions/companies";
 import { UserError } from "@/server/user-error";
-import { money, requireNotPast, resolvePerson, ToolUserError, type Args, type CompanyFields, type DealState, type ToolContext, type ToolOutcome } from "./tool-kit";
+import { given, money, requireNotPast, resolvePerson, ToolUserError, type Args, type CompanyFields, type DealState, type ToolContext, type ToolOutcome } from "./tool-kit";
 
 /**
  * Companies and their deals, by text or from a sentence (spec 0006 section 6).
@@ -35,12 +35,7 @@ function assertNotArchived(c: Company): void {
 }
 
 export async function saveCompanyTool(a: Args<"save_company">, ctx: ToolContext): Promise<ToolOutcome> {
-  const said: CompanyFields = {
-    ...(a.kind ? { kind: a.kind } : {}),
-    ...(a.round ? { round: a.round } : {}),
-    ...(a.sector ? { sector: a.sector } : {}),
-    ...(a.raising_usd !== undefined ? { raisingUsd: a.raising_usd } : {}),
-  };
+  const said: CompanyFields = given({ kind: a.kind, round: a.round, sector: a.sector, raisingUsd: a.raising_usd });
   const facts = [a.kind, a.round?.replace("_", " "), a.sector, a.raising_usd !== undefined ? `raising ${money(a.raising_usd)}` : undefined].filter(Boolean).join(", ");
   const current = await companyNamed(ctx.userId, a.company);
   if (!current) {

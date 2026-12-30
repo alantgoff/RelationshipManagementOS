@@ -2,7 +2,7 @@ import type { StoredMedia } from "@/db/schema";
 import type { InboundMedia } from "@/channels/types";
 import { describeContact, parseVCards } from "@/channels/vcard";
 import { chat, providersFromEnv, type ChatResult, type ProviderConfig } from "./llm";
-import { escapeTagText, stripReasoning } from "./text";
+import { escapeTagText, leavesAttachmentOpen, stripReasoning } from "./text";
 
 /**
  * Turns inbound attachments into text the agent can read. Provider media URLs
@@ -182,8 +182,7 @@ export function composeInboundText(text: string, media: ProcessedMedia[], maxCha
   let cut = full.slice(0, Math.max(0, maxChars - close.length));
   const partial = partialTagAt(cut);
   if (partial >= 0) cut = cut.slice(0, partial);
-  const open = (cut.match(/<attachment\b/g) ?? []).length - (cut.match(/<\/attachment>/g) ?? []).length;
-  return open > 0 ? `${cut.trimEnd()}${close}` : `${cut.trimEnd()}…`;
+  return leavesAttachmentOpen(cut) ? `${cut.trimEnd()}${close}` : `${cut.trimEnd()}…`;
 }
 
 /**

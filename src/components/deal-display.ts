@@ -2,7 +2,7 @@ import { calendarDaysBetween, shortDay } from "@/domain/calendar-days";
 import { CANDIDATE_STATE_LABELS, DEAL_STAGE_LABELS, OPEN_DEAL_STAGES, ROUND_LABELS, type CandidateState, type DealStage, type Round } from "@/domain/enums";
 import type { NextStep } from "@/domain/next-steps";
 import { ago, plural } from "@/domain/phrases";
-import { localDate } from "@/lib/time";
+import { dayWriter, localDate } from "@/lib/time";
 
 /**
  * How a deal reads on a page (spec 0007 section 4). Plain functions, so server
@@ -62,10 +62,13 @@ export function lastSpoke(at: Date | null, now: Date, tz: string): string {
   return at ? `last spoke ${ago(daysSince(at, now, tz))}` : "nothing logged yet";
 }
 
+const dayAndYear = dayWriter({ month: "short", day: "numeric", year: "numeric" });
+
 /** The owner's calendar day a moment fell on, as "Mar 3, 2026". */
-export function ownerDay(at: Date, tz: string): string {
-  return new Date(`${localDate(at, tz)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-}
+export const ownerDay = (at: Date, tz: string): string => dayAndYear(localDate(at, tz));
+
+/** A link out to a company's site, whether or not the owner typed the scheme. */
+export const siteHref = (domain: string) => (/^https?:\/\//i.test(domain) ? domain : `https://${domain}`);
 
 /** Whole dollars as an investor says them: "$3M", "$750k", "$1.25B". */
 export function usd(n: number): string {

@@ -1,24 +1,7 @@
-import type { Role } from "./enums";
-import { ROLES } from "./enums";
+import { keysOf, ROLES, type Role } from "./enums";
 
 /** Person fields a CSV column can map to. */
-export const CSV_TARGETS = [
-  "fullName",
-  "preferredName",
-  "email",
-  "phone",
-  "company",
-  "title",
-  "location",
-  "howWeMet",
-  "notes",
-  "roles",
-  "tags",
-  "cadenceDays",
-] as const;
-export type CsvTarget = (typeof CSV_TARGETS)[number];
-
-export const CSV_TARGET_LABELS: Record<CsvTarget, string> = {
+export const CSV_TARGET_LABELS = {
   fullName: "Full name",
   preferredName: "Preferred name",
   email: "Email",
@@ -32,20 +15,15 @@ export const CSV_TARGET_LABELS: Record<CsvTarget, string> = {
   tags: "Tags",
   cadenceDays: "Cadence (days)",
 };
+export type CsvTarget = keyof typeof CSV_TARGET_LABELS;
+export const CSV_TARGETS = keysOf(CSV_TARGET_LABELS);
 
 /** header -> target, or null to skip the column */
 export type ColumnMapping = Record<string, CsvTarget | null>;
 
-export interface ImportedPerson {
+/** Every field is the cell's text, but for the three that are read into something else. */
+export interface ImportedPerson extends Partial<Record<Exclude<CsvTarget, "roles" | "tags" | "cadenceDays">, string>> {
   fullName: string;
-  preferredName?: string;
-  email?: string;
-  phone?: string;
-  company?: string;
-  title?: string;
-  location?: string;
-  howWeMet?: string;
-  notes?: string;
   roles: Role[];
   tags: string[];
   cadenceDays?: number;
@@ -56,28 +34,20 @@ export interface RowIssue {
   message: string;
 }
 
+/** Other headers a field goes by; its own name needs no entry. */
 const HEADER_ALIASES: Record<string, CsvTarget> = {
   name: "fullName",
-  fullname: "fullName",
   "full name": "fullName",
   "first name": "fullName",
   preferred: "preferredName",
   nickname: "preferredName",
-  email: "email",
   "e-mail": "email",
-  phone: "phone",
   mobile: "phone",
-  company: "company",
   organisation: "company",
   organization: "company",
   firm: "company",
-  title: "title",
   role: "roles",
-  roles: "roles",
-  tags: "tags",
-  location: "location",
   city: "location",
-  notes: "notes",
   "how we met": "howWeMet",
   cadence: "cadenceDays",
   "cadence days": "cadenceDays",
@@ -89,13 +59,9 @@ export function suggestMapping(headers: string[]): ColumnMapping {
   const used = new Set<CsvTarget>();
   for (const h of headers) {
     const key = h.trim().toLowerCase();
-    const target = HEADER_ALIASES[key] ?? (CSV_TARGETS as readonly string[]).find((t) => t.toLowerCase() === key);
-    if (target && !used.has(target as CsvTarget)) {
-      mapping[h] = target as CsvTarget;
-      used.add(target as CsvTarget);
-    } else {
-      mapping[h] = null;
-    }
+    const target = HEADER_ALIASES[key] ?? CSV_TARGETS.find((t) => t.toLowerCase() === key);
+    mapping[h] = target && !used.has(target) ? target : null;
+    if (target) used.add(target);
   }
   return mapping;
 }
@@ -111,18 +77,14 @@ function normalizeRole(raw: string): Role | null {
   const key = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
   const aliases: Record<string, Role> = {
     lp: "prospective_lp",
-    prospective_lp: "prospective_lp",
-    committed_lp: "committed_lp",
     coinvestor: "co_investor",
-    co_investor: "co_investor",
-    deal_source: "deal_source",
     dealsource: "deal_source",
     // The labels the app shows for these two (spec 0007), so a file written from the screen reads back.
     investor: "co_investor",
     advisor: "mentor",
   };
-  const candidate = aliases[key] ?? key;
-  return (ROLES as readonly string[]).includes(candidate) ? (candidate as Role) : null;
+  const named = aliases[key] ?? key;
+  return ROLES.find((r) => r === named) ?? null;
 }
 
 /** A cell as it was typed: an export leads text a spreadsheet would run as a formula with an apostrophe. */
@@ -165,11 +127,8 @@ export function mapRows(
           p[target] = raw;
       }
     }
-    if (!p.fullName) {
-      issues.push({ row: i + 1, message: "Missing name; row skipped" });
-      return;
-    }
-    people.push(p);
+    if (p.fullName) people.push(p);
+    else issues.push({ row: i + 1, message: "Missing name; row skipped" });
   });
   return { people, issues };
 }

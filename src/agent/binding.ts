@@ -19,19 +19,14 @@ export const MAX_FAILURES_GLOBAL = 30;
 
 type Tx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
-function pepper(): string {
+function pepperedHash(text: string): string {
   const key = process.env.RMOS_ENCRYPTION_KEY;
   if (!key) throw new Error("RMOS_ENCRYPTION_KEY is not set");
-  return key;
+  return createHmac("sha256", key).update(text).digest("hex");
 }
 
-function codeHash(code: string): string {
-  return createHmac("sha256", pepper()).update(`bind:${code}`).digest("hex");
-}
-
-function phoneHash(phone: string): string {
-  return createHmac("sha256", pepper()).update(`phone:${phone}`).digest("hex");
-}
+const codeHash = (code: string) => pepperedHash(`bind:${code}`);
+const phoneHash = (phone: string) => pepperedHash(`phone:${phone}`);
 
 const liveCode = (hash: string, now: Date) =>
   and(eq(channelBindings.pendingCodeHash, hash), sql`${channelBindings.codeExpiresAt} > ${now.toISOString()}::timestamptz`);
@@ -64,23 +59,20 @@ export async function createBindingCode(userId: string, provider: string, now = 
   });
 }
 
+/** Failed codes in the current window: from one number, or across the whole line when no number is given. */
+function recentFailures(tx: Tx, now: Date, phone?: string): Promise<number> {
+  const recent = gte(bindingFailures.createdAt, new Date(now.getTime() - FAILURE_WINDOW_MS));
+  return tx.$count(bindingFailures, phone === undefined ? recent : and(eq(bindingFailures.phoneHash, phoneHash(phone)), recent));
+}
+
 /** True when this unknown number, or the line as a whole, has failed too many codes recently. */
 async function bindingThrottled(tx: Tx, phone: string, now: Date): Promise<boolean> {
-  const since = new Date(now.getTime() - FAILURE_WINDOW_MS);
-  const [mine] = await tx
-    .select({ n: sql<number>`count(*)` })
-    .from(bindingFailures)
-    .where(and(eq(bindingFailures.phoneHash, phoneHash(phone)), gte(bindingFailures.createdAt, since)));
-  if (Number(mine?.n ?? 0) >= MAX_FAILURES_PER_PHONE) return true;
-  const [all] = await tx.select({ n: sql<number>`count(*)` }).from(bindingFailures).where(gte(bindingFailures.createdAt, since));
-  return Number(all?.n ?? 0) >= MAX_FAILURES_GLOBAL;
+  return (await recentFailures(tx, now, phone)) >= MAX_FAILURES_PER_PHONE || (await recentFailures(tx, now)) >= MAX_FAILURES_GLOBAL;
 }
 
 async function recordBindingFailure(tx: Tx, phone: string, now: Date): Promise<void> {
   await tx.insert(bindingFailures).values({ phoneHash: phoneHash(phone), createdAt: now });
-  const since = new Date(now.getTime() - FAILURE_WINDOW_MS);
-  const [all] = await tx.select({ n: sql<number>`count(*)` }).from(bindingFailures).where(gte(bindingFailures.createdAt, since));
-  if (Number(all?.n ?? 0) >= MAX_FAILURES_GLOBAL) {
+  if ((await recentFailures(tx, now)) >= MAX_FAILURES_GLOBAL) {
     // Someone is guessing: revoke every live code; owners generate a new one in Settings.
     await tx.update(channelBindings).set({ pendingCodeHash: null, codeExpiresAt: null }).where(isNotNull(channelBindings.pendingCodeHash));
   }

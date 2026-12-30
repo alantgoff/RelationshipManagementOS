@@ -1,6 +1,7 @@
-import { and, eq, gte, inArray, isNotNull, isNull, notInArray, or, sql } from "drizzle-orm";
-import { getDb } from "@/db/client";
-import { followUps, interactions, pendingActions, people, reminders, userSettings } from "@/db/schema";
+import { and, asc, desc, eq, gte, isNull, max, notInArray, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+import { getDb, idIn } from "@/db/client";
+import { followUps, interactions, pendingActions, people, reminders } from "@/db/schema";
 import { capacityLine, splitFocus } from "@/domain/capacity";
 import { compareForDashboard } from "@/domain/health";
 import { calendarDaysBetween, INTRO_GRACE_DAYS, INTRO_LOOKBACK_DAYS, isSlipping, nextSteps, type ContactSnapshot, type NextStep, type NextStepKind } from "@/domain/next-steps";
@@ -9,9 +10,10 @@ import { safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
 import { asksFor } from "./ask-snapshots";
 import type { Dashboard } from "./dashboard";
-import { dealsFor } from "./deal-snapshots";
+import { dealsFor, nameColumns } from "./deal-snapshots";
 import { learnedFor, ownerCapacity } from "./history";
 import type { PersonRow } from "./people";
+import { getSettings } from "./settings";
 
 /** The fields of a person the decision model reads (a PersonRow, or a person page's record). */
 export type NextStepBase = Pick<
@@ -46,82 +48,79 @@ export function shortName(p: { fullName: string; preferredName: string | null })
 export async function loadSnapshots(base: NextStepBase[], now = new Date()): Promise<{ snapshots: Map<string, ContactSnapshot>; timeZone: string }> {
   const userId = await requireUserId();
   const db = getDb();
-  const ids = base.map((p) => p.id);
   const out = new Map<string, ContactSnapshot>();
-  if (ids.length === 0) return { snapshots: out, timeZone: "UTC" };
+  if (base.length === 0) return { snapshots: out, timeZone: "UTC" };
+  const ids = base.map((p) => p.id);
+  const timeZone = safeTimeZone((await getSettings()).timezone);
   const introSince = new Date(now.getTime() - INTRO_LOOKBACK_DAYS * 86_400_000);
   // The grace is in calendar days; load two extra days so any timezone's boundary is covered.
   const touchesSince = new Date(introSince.getTime() - (INTRO_GRACE_DAYS + 2) * 86_400_000);
+  const introducer = alias(people, "introducer");
+  const introducee = alias(people, "introducee");
 
-  const [fus, rems, drafts, intros, nonIntro, [settings], deals, asked] = await Promise.all([
+  const [fus, rems, drafts, intros, nonIntro, deals, asked, learned] = await Promise.all([
     db
       .select({ id: followUps.id, description: followUps.description, dueAt: followUps.dueAt, madeAt: interactions.occurredAt, personId: interactions.personId })
       .from(followUps)
       .innerJoin(interactions, eq(interactions.id, followUps.interactionId))
-      .where(and(eq(followUps.userId, userId), isNull(followUps.completedAt), inArray(interactions.personId, ids))),
+      .where(and(eq(followUps.userId, userId), isNull(followUps.completedAt), idIn(interactions.personId, ids))),
     db
       .select({ id: reminders.id, reason: reminders.reason, dueAt: reminders.dueAt, snoozedUntil: reminders.snoozedUntil, personId: reminders.personId })
       .from(reminders)
-      .where(and(eq(reminders.userId, userId), isNull(reminders.completedAt), inArray(reminders.personId, ids))),
+      .where(and(eq(reminders.userId, userId), isNull(reminders.completedAt), idIn(reminders.personId, ids))),
     db
       .select({ personId: pendingActions.personId })
       .from(pendingActions)
-      .where(and(eq(pendingActions.userId, userId), eq(pendingActions.status, "pending"), inArray(pendingActions.personId, ids))),
+      .where(and(eq(pendingActions.userId, userId), eq(pendingActions.status, "pending"), idIn(pendingActions.personId, ids))),
     db
-      .select({ introducer: interactions.personId, introducee: interactions.introducedPersonId, at: interactions.occurredAt })
+      .select({ by: nameColumns(introducer), to: nameColumns(introducee), at: interactions.occurredAt })
       .from(interactions)
+      .innerJoin(introducer, and(eq(introducer.id, interactions.personId), eq(introducer.userId, userId)))
+      .innerJoin(introducee, and(eq(introducee.id, interactions.introducedPersonId), eq(introducee.userId, userId)))
       .where(
         and(
           eq(interactions.userId, userId),
-          isNotNull(interactions.introducedPersonId),
           // An intro the owner made for an ask introduced nobody to the owner; the ask's own steps follow it up.
           eq(interactions.byOwner, false),
           gte(interactions.occurredAt, introSince),
-          or(inArray(interactions.personId, ids), inArray(interactions.introducedPersonId, ids)),
+          or(idIn(interactions.personId, ids), idIn(interactions.introducedPersonId, ids)),
         ),
-      ),
+      )
+      .orderBy(desc(interactions.occurredAt)),
     db
-      .select({ personId: interactions.personId, at: sql<Date>`max(${interactions.occurredAt})`.mapWith((v: string | Date) => new Date(v)) })
+      .select({ personId: interactions.personId, at: max(interactions.occurredAt) })
       .from(interactions)
       // Hearing back is a conversation: neither an intro they made nor a note the owner jotted is one.
-      .where(and(eq(interactions.userId, userId), notInArray(interactions.type, ["intro", "note"]), inArray(interactions.personId, ids)))
+      .where(and(eq(interactions.userId, userId), notInArray(interactions.type, ["intro", "note"]), idIn(interactions.personId, ids)))
       .groupBy(interactions.personId),
-    db.select({ timezone: userSettings.timezone }).from(userSettings).where(eq(userSettings.userId, userId)),
     dealsFor(ids),
     asksFor(ids, shortName),
-  ]);
-  const timeZone = safeTimeZone(settings?.timezone);
-
-  // Names of everyone on either side of an intro, and when the owner first met each introducee around or after it.
-  const involved = [...new Set(intros.flatMap((i) => [i.introducer, i.introducee!]))];
-  const [names, introduceeTouches, learned] = await Promise.all([
-    involved.length
-      ? db.select({ id: people.id, fullName: people.fullName, preferredName: people.preferredName }).from(people).where(and(eq(people.userId, userId), inArray(people.id, involved)))
-      : Promise.resolve([]),
-    involved.length
-      ? db
-          .select({ personId: interactions.personId, at: interactions.occurredAt })
-          .from(interactions)
-          .where(
-            and(
-              eq(interactions.userId, userId),
-              gte(interactions.occurredAt, touchesSince),
-              inArray(interactions.personId, [...new Set(intros.map((i) => i.introducee!))]),
-            ),
-          )
-      : Promise.resolve([]),
     learnedFor(base, now, timeZone),
   ]);
-  const nameOf = new Map(names.map((n) => [n.id, shortName(n)]));
+
+  // When the owner first met each introducee around or after the intro.
+  const met = [...new Set(intros.map((i) => i.to.id))];
+  const touches = met.length
+    ? await db
+        .select({ personId: interactions.personId, at: interactions.occurredAt })
+        .from(interactions)
+        .where(and(eq(interactions.userId, userId), gte(interactions.occurredAt, touchesSince), idIn(interactions.personId, met)))
+        .orderBy(asc(interactions.occurredAt))
+    : [];
+  const touchesOf = Map.groupBy(touches, (t) => t.personId);
   // Intros are often logged after the first meeting: a touch up to a few calendar days before counts (as in the model).
-  const firstMeetingAround = (personId: string, at: Date) =>
-    introduceeTouches
-      .filter((t) => t.personId === personId && calendarDaysBetween(at, t.at, timeZone) >= -INTRO_GRACE_DAYS)
-      .reduce<Date | null>((min, t) => (!min || t.at < min ? t.at : min), null);
+  const firstMeetingAround = (personId: string, at: Date) => touchesOf.get(personId)?.find((t) => calendarDaysBetween(at, t.at, timeZone) >= -INTRO_GRACE_DAYS)?.at ?? null;
+
   const lastNonIntro = new Map(nonIntro.map((r) => [r.personId, r.at]));
+  const promisesOf = Map.groupBy(fus, (f) => f.personId);
+  const remindersOf = Map.groupBy(rems, (r) => r.personId);
+  const draftsOf = Map.groupBy(drafts, (d) => d.personId);
+  // Latest first, as they were read.
+  const introsBy = Map.groupBy(intros, (i) => i.by.id);
+  const introsTo = Map.groupBy(intros, (i) => i.to.id);
 
   for (const p of base) {
-    const introducedBy = intros.filter((i) => i.introducee === p.id && nameOf.has(i.introducer)).sort((a, b) => b.at.getTime() - a.at.getTime())[0];
+    const introducedBy = introsTo.get(p.id)?.[0];
     const led = deals.led.get(p.id);
     out.set(p.id, {
       id: p.id,
@@ -135,16 +134,11 @@ export async function loadSnapshots(base: NextStepBase[], now = new Date()): Pro
       lpStageSince: p.lpStageSince,
       dealSourceQuality: p.dealSourceQuality,
       learned: learned.get(p.id),
-      openFollowUps: fus.filter((f) => f.personId === p.id).map(({ id, description, dueAt, madeAt }) => ({ id, description, dueAt, madeAt })),
-      openReminders: rems
-        .filter((r) => r.personId === p.id)
-        .map((r) => ({ id: r.id, reason: r.reason, dueAt: r.snoozedUntil && r.snoozedUntil > r.dueAt ? r.snoozedUntil : r.dueAt })),
-      pendingDrafts: drafts.filter((d) => d.personId === p.id).length,
-      introducedBy: introducedBy ? { name: nameOf.get(introducedBy.introducer)!, at: introducedBy.at } : null,
-      introsGiven: intros
-        .filter((i) => i.introducer === p.id && nameOf.has(i.introducee!))
-        .sort((a, b) => b.at.getTime() - a.at.getTime())
-        .map((i) => ({ toName: nameOf.get(i.introducee!)!, at: i.at, metAt: firstMeetingAround(i.introducee!, i.at) })),
+      openFollowUps: (promisesOf.get(p.id) ?? []).map(({ id, description, dueAt, madeAt }) => ({ id, description, dueAt, madeAt })),
+      openReminders: (remindersOf.get(p.id) ?? []).map((r) => ({ id: r.id, reason: r.reason, dueAt: r.snoozedUntil && r.snoozedUntil > r.dueAt ? r.snoozedUntil : r.dueAt })),
+      pendingDrafts: draftsOf.get(p.id)?.length ?? 0,
+      introducedBy: introducedBy ? { name: shortName(introducedBy.by), at: introducedBy.at } : null,
+      introsGiven: (introsBy.get(p.id) ?? []).map((i) => ({ toName: shortName(i.to), at: i.at, metAt: firstMeetingAround(i.to.id, i.at) })),
       deal: led ? { ...led.deal, sourceName: led.source ? shortName(led.source) : null } : null,
       sourced: deals.sourced.get(p.id) ?? [],
       asks: asked.led.get(p.id) ?? [],
@@ -215,8 +209,8 @@ const FIRST_DAY = { foldAbove: 7, keep: 5 };
  * wait. Until that pace is measured, only a long run of never-contacted people
  * is folded.
  */
-export async function thisWeek(d: Pick<Dashboard, "all" | "attention">, features: FeatureFlags, now = new Date(), opts: { fold?: boolean } = {}): Promise<ThisWeek> {
-  const { steps, timeZone } = await stepsIn(d.all, features, now);
+export async function thisWeek(d: Pick<Dashboard, "all" | "attention" | "timeZone">, features: FeatureFlags, now = new Date(), opts: { fold?: boolean } = {}): Promise<ThisWeek> {
+  const [{ steps }, capacity] = await Promise.all([stepsIn(d.all, features, now), opts.fold === false ? null : ownerCapacity(now, d.timeZone)]);
   const due = new Set(d.attention.map((p) => p.id));
   const top = (id: string) => steps.get(id)?.[0];
   const rows = d.all
@@ -231,7 +225,6 @@ export async function thisWeek(d: Pick<Dashboard, "all" | "attention">, features
   const isMustDo = (p: PersonRow) => isMustDoStep(top(p.id));
   const isNew = (p: PersonRow) => p.lastInteractionAt == null && !isMustDo(p);
 
-  const capacity = await ownerCapacity(now, timeZone);
   if (capacity) {
     const { focus, later } = splitFocus(rows, isMustDo, isNew, capacity);
     if (later.length === 0) return everyone;

@@ -2,13 +2,13 @@ import { eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { agentTurns, pendingActions, threadSummaries } from "@/db/schema";
 import { decrypt, encrypt } from "@/lib/crypto";
-import { localDate, localMinutes } from "@/lib/time";
-import { assembleContext, estimateTokens, HISTORY_KEEP, HISTORY_MAX, messageTokens, threadSummary } from "./context";
+import { localDate } from "@/lib/time";
+import { assembleContext, estimateTokens, HISTORY_KEEP, HISTORY_MAX, localTime, messageTokens, threadSummary } from "./context";
 import type { ChatMessage, ChatResult } from "./llm";
 import { answerWithoutModel } from "./plain";
 import type { AgentDeps } from "./runtime";
 import { conversationSince, countConversationSince, getAgentPrefs, insertOutbound, NOT_DELIVERED, oldestQueuedInbound, type StoredMessage } from "./store";
-import { cleanReply, sliceWhole, splitMessage, stripReasoning } from "./text";
+import { cleanReply, leavesAttachmentOpen, sliceWhole, splitMessage, stripReasoning } from "./text";
 import { toolSpecs } from "./tool-specs";
 import { executeToolCall, type ToolContext } from "./tools";
 
@@ -354,10 +354,8 @@ const SUMMARY_SYSTEM =
 /** Cut a message for the summarizer without leaving an attachment block open. */
 function clipForFold(body: string): string {
   if (body.length <= FOLD_MESSAGE_CHARS) return body;
-  let cut = `${body.slice(0, FOLD_MESSAGE_CHARS)}…`;
-  const open = (cut.match(/<attachment\b/g) ?? []).length - (cut.match(/<\/attachment>/g) ?? []).length;
-  if (open > 0) cut += "\n</attachment>";
-  return cut;
+  const cut = `${body.slice(0, FOLD_MESSAGE_CHARS)}…`;
+  return leavesAttachmentOpen(cut) ? `${cut}\n</attachment>` : cut;
 }
 
 /**
@@ -394,10 +392,7 @@ export async function maybeUpdateThreadSummary(deps: AgentDeps, userId: string, 
   if (older.length === 0) return false;
 
   const { timezone } = await getAgentPrefs(userId);
-  const stamp = (d: Date) => {
-    const m = localMinutes(d, timezone);
-    return `${localDate(d, timezone)} ${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  };
+  const stamp = (d: Date) => `${localDate(d, timezone)} ${localTime(d, timezone)}`;
   const who = (m: StoredMessage) => (m.direction === "in" ? "Owner" : m.error ? "Agent [NOT delivered]" : "Agent");
   const transcript = older.map((m) => `${who(m)} (${stamp(m.createdAt)}): ${clipForFold(m.body)}`).join("\n");
   const res = await deps.llm({
@@ -413,10 +408,10 @@ export async function maybeUpdateThreadSummary(deps: AgentDeps, userId: string, 
   if (res.finishReason === "length") return false;
   const summary = stripReasoning(textOf(res.message)).slice(0, 1500);
   if (!summary) return false;
-  const coversThrough = older[older.length - 1].createdAt;
+  const row = { summaryEnc: encrypt(summary), coversThrough: older[older.length - 1].createdAt, updatedAt: now };
   await getDb()
     .insert(threadSummaries)
-    .values({ userId, summaryEnc: encrypt(summary), coversThrough, updatedAt: now })
-    .onConflictDoUpdate({ target: threadSummaries.userId, set: { summaryEnc: encrypt(summary), coversThrough, updatedAt: now } });
+    .values({ userId, ...row })
+    .onConflictDoUpdate({ target: threadSummaries.userId, set: row });
   return true;
 }

@@ -1,4 +1,4 @@
-import { and, count, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { asks, companies, people } from "@/db/schema";
 import { forgetDealStage } from "@/server/company-helpers";
@@ -24,12 +24,12 @@ export async function undoCompany(op: CompanyOp, userId: string): Promise<string
     if (!row) return op.kind === "delete_company" ? null : "it no longer exists";
 
     if (op.kind === "delete_company") {
-      const [[there], [asked]] = await Promise.all([
-        tx.select({ n: count() }).from(people).where(and(eq(people.userId, userId), eq(people.companyId, op.id))),
-        tx.select({ n: count() }).from(asks).where(and(eq(asks.userId, userId), eq(asks.companyId, op.id))),
+      const [there, asked] = await Promise.all([
+        tx.$count(people, and(eq(people.userId, userId), eq(people.companyId, op.id))),
+        tx.$count(asks, and(eq(asks.userId, userId), eq(asks.companyId, op.id))),
       ]);
       const touched = FIELDS.some((f) => row[f] !== (op.after[f] ?? null)) || row.dealStage || row.sourcePersonId || row.notes || row.domain || row.location;
-      if (Number(there.n) + Number(asked.n) > 0 || touched) return `kept ${row.name}, since something has been added to it`;
+      if (there > 0 || asked > 0 || touched) return `kept ${row.name}, since something has been added to it`;
       await tx.delete(companies).where(owned);
       return null;
     }
@@ -42,14 +42,14 @@ export async function undoCompany(op: CompanyOp, userId: string): Promise<string
     }
 
     const now = dealState(row);
-    const sender = now.sourcePersonId === op.after.sourcePersonId ? { sourcePersonId: op.before.sourcePersonId } : {};
+    const sourcePersonId = now.sourcePersonId === op.after.sourcePersonId ? op.before.sourcePersonId : now.sourcePersonId;
     // A deal is one thing: its stage, day and reason go back together or not at all.
     const same = (Object.keys(op.after) as (keyof DealState)[]).every((k) => k === "sourcePersonId" || k === "passToldAt" || now[k] === op.after[k]);
     if (!same) return `left ${row.name}'s deal alone because it changed since`;
     const { dealStageSince, revisitSetAt, passToldAt, ...rest } = op.before;
     await tx
       .update(companies)
-      .set({ ...rest, sourcePersonId: now.sourcePersonId, ...sender, dealStageSince: date(dealStageSince), revisitSetAt: date(revisitSetAt), passToldAt: date(passToldAt), updatedAt: new Date() })
+      .set({ ...rest, sourcePersonId, dealStageSince: date(dealStageSince), revisitSetAt: date(revisitSetAt), passToldAt: date(passToldAt), updatedAt: new Date() })
       .where(owned);
     if (op.after.dealStageSince && op.after.dealStageSince !== dealStageSince) await forgetDealStage(tx, userId, op.id, new Date(op.after.dealStageSince));
     return null;

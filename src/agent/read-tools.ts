@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, isNull, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, or, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { memoryFacts, people } from "@/db/schema";
 import { CANDIDATE_STATE_LABELS, COMPANY_KIND_LABELS, DEAL_STAGE_LABELS } from "@/domain/enums";
@@ -28,6 +28,20 @@ const MAX_ON_ASK = 5;
 /** A step that comes from a company: what its deal asks (spec 0007), the word owed to whoever sent it, or what it needs (spec 0008). */
 export const isCompanyStep = (s: NextStep | undefined): boolean => s?.kind === "deal" || s?.kind === "source_loop" || s?.kind === "ask";
 
+/** What a step suggests, when it says more than "reach out" (spec 0004). */
+export const specificTitle = (s: NextStep | undefined): string | null => (s && !s.generic && s.kind !== "all_good" ? s.title : null);
+
+/** The newest `max` things remembered about each of these people, looked up by person id. */
+export async function factsAbout(userId: string, who: { id: string }[], max: number): Promise<(personId: string) => string[]> {
+  if (!who.length) return () => [];
+  const facts = await getDb()
+    .select({ personId: memoryFacts.personId, fact: memoryFacts.fact })
+    .from(memoryFacts)
+    .where(and(eq(memoryFacts.userId, userId), inArray(memoryFacts.personId, who.map((p) => p.id)), isNull(memoryFacts.validTo)))
+    .orderBy(desc(memoryFacts.createdAt));
+  return (personId) => facts.filter((f) => f.personId === personId).slice(0, max).map((f) => f.fact);
+}
+
 /** Words of a search text: letters and digits, so "priya@acme.com" yields priya, acme, com. */
 const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
@@ -44,7 +58,7 @@ export async function findPeople(a: Args<"find_people">, ctx: ToolContext): Prom
     return terms.every((t) => hay.some((w) => w.startsWith(t)));
   });
   const partial = rows.length === 0;
-  if (rows.length === 0) rows = candidates;
+  if (partial) rows = candidates;
   if (a.health) rows = rows.filter((p) => p.health === a.health);
   if (rows.length === 0) {
     return {
@@ -63,11 +77,8 @@ export async function findPeople(a: Args<"find_people">, ctx: ToolContext): Prom
       summary: `Searched "${a.query}": no exact match, ${rows.length} partial`,
     };
   }
-  return {
-    ok: true,
-    text: `${rows.length} match${rows.length === 1 ? "" : "es"}:\n${list}${more}`,
-    summary: `Searched "${a.query}": ${rows.length} match${rows.length === 1 ? "" : "es"}`,
-  };
+  const found = `${rows.length} match${rows.length === 1 ? "" : "es"}`;
+  return { ok: true, text: `${found}:\n${list}${more}`, summary: `Searched "${a.query}": ${found}` };
 }
 
 /** A step as the person's page words it. A suggested schedule adds the days its one-tap button sets ("every 6 weeks" is 45). */
@@ -130,11 +141,11 @@ export async function personDossier(id: string, ctx: ToolContext): Promise<strin
   if (p.introsGiven || p.introsReceived) lines.push(`Intros: ${p.introsGiven} given, ${p.introsReceived} received`);
   if (p.notes) lines.push(`Notes: ${p.notes.slice(0, 600)}`);
   if (facts.length) lines.push("Known facts:", ...facts.map((f) => `- ${f.fact} (noted ${localDate(f.createdAt, ctx.tz)})`));
-  const open = p.timeline.flatMap((i) => i.followUps.filter((f) => !f.completedAt).map((f) => ({ f, i })));
+  const open = p.timeline.flatMap((i) => i.followUps).filter((f) => !f.completedAt);
   if (open.length) {
     lines.push(
       "Open follow-ups:",
-      ...open.map(({ f }) => `- [${shortId(f.id)}] ${f.description}${f.dueAt ? ` (due ${localDate(f.dueAt, ctx.tz)})` : ""}`),
+      ...open.map((f) => `- [${shortId(f.id)}] ${f.description}${f.dueAt ? ` (due ${localDate(f.dueAt, ctx.tz)})` : ""}`),
     );
   }
   const rems = p.reminders.filter((r) => !r.completedAt);
@@ -170,14 +181,11 @@ export async function whatsDueTool(a: Args<"whats_due">, ctx: ToolContext): Prom
   const d = await getDashboard(a.role, ctx.now);
   // The same people, in the same order, as This week (HAC-3). An answer about one role lists everyone (spec 0005 §6).
   const { rows, steps, later, laterLabel, note } = await thisWeek(d, await ownerFeatures(ctx.userId), ctx.now, { fold: !a.role });
-  const nextFor = (id: string) => {
-    const s = steps.get(id)?.[0];
-    return s && !s.generic && s.kind !== "all_good" ? ` · next: ${s.title}` : "";
-  };
-  // What the log has taught about the two of them, as the row shows it on the web.
-  const whyFor = (id: string) => {
-    const learned = steps.get(id)?.[0]?.learnedNote;
-    return learned ? ` · ${learned}` : "";
+  const attentionLine = (p: PersonRow) => {
+    const step = steps.get(p.id)?.[0];
+    const next = specificTitle(step);
+    // The learned note is what the log has taught about the two of them, as the row shows it on the web.
+    return [`- ${personLine(p, ctx.tz)}`, next && `next: ${next}`, p.lastSummary && `last: ${p.lastSummary}`, step?.learnedNote].filter(Boolean).join(" · ");
   };
   const today = localDate(ctx.now, ctx.tz);
   const inScope = (date: Date | null) => a.scope !== "today" || !date || localDate(date, ctx.tz) <= today;
@@ -185,7 +193,7 @@ export async function whatsDueTool(a: Args<"whats_due">, ctx: ToolContext): Prom
   const rems = d.reminders.filter((r) => inScope(r.dueAt));
   const attention = [
     rows.length
-      ? `Needs attention (${rows.length}, most urgent first):\n${capped(rows, (p) => `- ${personLine(p, ctx.tz)}${nextFor(p.id)}${p.lastSummary ? ` · last: ${p.lastSummary}` : ""}${whyFor(p.id)}`)}`
+      ? `Needs attention (${rows.length}, most urgent first):\n${capped(rows, attentionLine)}`
       : "Nobody needs attention right now.",
   ];
   if (laterLabel) {

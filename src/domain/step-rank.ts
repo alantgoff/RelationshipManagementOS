@@ -16,15 +16,13 @@ export const moreUrgent = (a: NextStep["urgency"], b: NextStep["urgency"]) => (U
  * intro keeps its own step: it moves their stage.
  */
 export function standInForFirstTouch(steps: NextStep[], deal: NextStep, isNew: boolean): void {
-  const same = (s: NextStep) => s.kind === "first_contact" || (isNew && s.kind === "meet_intro" && s.nextStage == null);
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const s = steps[i];
-    if (!same(s)) continue;
+  const same = steps.filter((s) => s.kind === "first_contact" || (isNew && s.kind === "meet_intro" && s.nextStage == null));
+  for (const s of same) {
     if (isNew) {
       deal.score = Math.max(deal.score, s.score);
       deal.urgency = moreUrgent(deal.urgency, s.urgency);
     }
-    steps.splice(i, 1);
+    steps.splice(steps.indexOf(s), 1);
   }
 }
 
@@ -60,19 +58,15 @@ export function rank(steps: NextStep[]): NextStep[] {
   }
   if (out.some((s) => s.kind !== "all_good" && s.kind !== "set_cadence" && s.urgency !== "later")) out = out.filter((s) => s.kind !== "all_good");
   out.sort((a, b) => b.score - a.score);
-  const kept: NextStep[] = [];
-  const at = new Map<string, number>();
+  const byTitle = new Map<string, NextStep>();
   for (const s of out) {
     const key = s.title.trim().toLowerCase();
-    const i = at.get(key);
-    if (i === undefined) {
-      at.set(key, kept.length);
-      kept.push(s);
-    } else if (!hasTarget(kept[i]) && hasTarget(s)) {
-      // Same words twice: keep the higher rank, but as the promise or reminder it is.
-      kept[i] = { ...s, score: kept[i].score, urgency: moreUrgent(kept[i].urgency, s.urgency) };
-    }
+    const above = byTitle.get(key);
+    if (!above) byTitle.set(key, s);
+    // Same words twice: keep the higher rank, but as the promise or reminder it is.
+    else if (!hasTarget(above) && hasTarget(s)) byTitle.set(key, { ...s, score: above.score, urgency: moreUrgent(above.urgency, s.urgency) });
   }
+  const kept = [...byTitle.values()];
   // When a promise or thank-you leads instead, it says they are slipping and why, so This week still lists them.
   if (slip && kept[0] && kept[0] !== slip) kept[0] = { ...kept[0], slipping: true, learnedNote: kept[0].learnedNote ?? slip.learnedNote };
   return kept;

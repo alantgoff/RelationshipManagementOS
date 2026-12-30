@@ -28,7 +28,6 @@ function formatter(tz: string): Intl.DateTimeFormat {
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
-      weekday: "short",
     });
     formatters.set(tz, f);
   }
@@ -49,25 +48,54 @@ export function safeTimeZone(tz: string | null | undefined): string {
   return tz && isValidTimeZone(tz) ? tz : "UTC";
 }
 
-export function zonedParts(date: Date, tz: string): ZonedParts {
-  const parts = Object.fromEntries(formatter(tz).formatToParts(date).map((p) => [p.type, p.value]));
-  const weekdayShort = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday);
-  return {
-    year: Number(parts.year),
-    month: Number(parts.month),
-    day: Number(parts.day),
-    hour: Number(parts.hour),
-    minute: Number(parts.minute),
-    weekday: weekdayShort,
-  };
+/** The zone's clock at `t`, as the same reading in UTC. Asking Intl is slow, so prefer `localClock`. */
+function readClock(t: number, tz: string): number {
+  const p = Object.fromEntries(formatter(tz).formatToParts(t).map(({ type, value }) => [type, Number(value)]));
+  const at = new Date(0);
+  at.setUTCFullYear(p.year, p.month - 1, p.day);
+  return at.setUTCHours(p.hour, p.minute);
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
+const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
+/** How far each zone's clock is from UTC on a UTC day, or null on a day it changes. */
+const dayOffsets = new Map<string, Map<number, number | null>>();
+
+/**
+ * `readClock`, remembering the offset of each UTC day: a page asks about
+ * thousands of moments on a few hundred days. A day the clocks change, and
+ * anything before 1980 (some offsets then had seconds), is read each time.
+ */
+function localClock(date: Date, tz: string): number {
+  const t = Math.floor(date.getTime() / MINUTE_MS) * MINUTE_MS;
+  const day = Math.floor(t / DAY_MS);
+  if (!(day >= 3652)) return readClock(date.getTime(), tz);
+  let offsets = dayOffsets.get(tz);
+  if (!offsets) dayOffsets.set(tz, (offsets = new Map()));
+  let offset = offsets.get(day);
+  if (offset === undefined) {
+    const start = readClock(day * DAY_MS, tz) - day * DAY_MS;
+    offset = readClock((day + 1) * DAY_MS, tz) - (day + 1) * DAY_MS === start ? start : null;
+    offsets.set(day, offset);
+  }
+  return offset === null ? readClock(t, tz) : t + offset;
+}
+
+export function zonedParts(date: Date, tz: string): ZonedParts {
+  const at = new Date(localClock(date, tz));
+  return { year: at.getUTCFullYear(), month: at.getUTCMonth() + 1, day: at.getUTCDate(), hour: at.getUTCHours(), minute: at.getUTCMinutes(), weekday: at.getUTCDay() };
+}
+
+/** The local calendar day as a count of days, so two of them subtract. */
+export const localDayNumber = (date: Date, tz: string): number => Math.floor(localClock(date, tz) / DAY_MS);
 
 /** Local calendar date, YYYY-MM-DD. */
-export function localDate(date: Date, tz: string): string {
-  const p = zonedParts(date, tz);
-  return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+export const localDate = (date: Date, tz: string): string => new Date(localClock(date, tz)).toISOString().slice(0, 10);
+
+/** Words a YYYY-MM-DD day the way `options` ask. Make one per wording and keep it: making it is the slow part. */
+export function dayWriter(options: Intl.DateTimeFormatOptions): (day: string) => string {
+  const { format } = new Intl.DateTimeFormat("en-US", { ...options, timeZone: "UTC" });
+  return (day) => format(new Date(`${day}T12:00:00Z`));
 }
 
 export function weekdayName(date: Date, tz: string): string {
@@ -112,10 +140,7 @@ export function zonedTimeToUtc(dateStr: string, hour: number, minute: number, tz
     throw new Error(`Invalid time ${hour}:${minute}`);
   }
   const guess = Date.UTC(y, mo - 1, d, hour, minute);
-  const offsetAt = (t: number) => {
-    const p = zonedParts(new Date(t), tz);
-    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - t;
-  };
+  const offsetAt = (t: number) => localClock(new Date(t), tz) - t;
   const first = guess - offsetAt(guess);
   return new Date(guess - offsetAt(first));
 }
@@ -123,6 +148,5 @@ export function zonedTimeToUtc(dateStr: string, hour: number, minute: number, tz
 /** Add whole days to a YYYY-MM-DD date. */
 export function addDays(dateStr: string, days: number): string {
   const [y, mo, d] = dateStr.split("-").map(Number);
-  const t = new Date(Date.UTC(y, mo - 1, d + days));
-  return `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())}`;
+  return new Date(Date.UTC(y, mo - 1, d + days)).toISOString().slice(0, 10);
 }

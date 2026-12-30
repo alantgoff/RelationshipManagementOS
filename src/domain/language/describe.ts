@@ -43,13 +43,10 @@ export function describePlan(plan: CapturePlan, today: string, text = ""): Previ
     lines.push({ text: `New person: ${fullName}${does}${rhythm}`, from: p.mention, ...(fullName.includes(" ") ? {} : { ask: { key: p.key, kind: "new_name", options: [], name: fullName } }) });
   }
   for (const c of plan.companies) {
-    if (c.status === "maybe") {
-      lines.push({
-        text: `Did you mean ${c.candidate!.label}?`,
-        from: c.mention,
-        ask: { key: c.label.toLowerCase(), kind: "company", options: [{ id: c.candidate!.id, label: c.candidate!.label }, { id: "new", label: `No, ${c.label} is new` }] },
-      });
-    }
+    if (c.status !== "maybe") continue;
+    const near = c.candidate!;
+    const options = [{ id: near.id, label: near.label }, { id: "new", label: `No, ${c.label} is new` }];
+    lines.push({ text: `Did you mean ${near.label}?`, from: c.mention, ask: { key: c.label.toLowerCase(), kind: "company", options } });
   }
   const order: Record<PlanItem["kind"], number> = { company: 0, employer: 1, interaction: 2, reminder: 2, complete: 2, fact: 2, deal: 3 };
   for (const i of [...plan.items].sort((a, b) => order[a.kind] - order[b.kind])) lines.push(...itemLines(i));

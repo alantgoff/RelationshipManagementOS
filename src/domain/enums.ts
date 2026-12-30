@@ -1,23 +1,12 @@
-/** Shared enum definitions used by the DB schema, zod validators, and UI. */
+/**
+ * Shared enum definitions used by the DB schema, zod validators, and UI. A
+ * list with labels is read off them, in the order they are written. A Postgres
+ * enum only grows at the end, so a new value goes last.
+ */
 
-export const ROLES = [
-  "friend",
-  "family",
-  "mentor",
-  "prospective_lp",
-  "committed_lp",
-  "deal_source",
-  "founder",
-  "co_investor",
-  "service_provider",
-  "other",
-  // Added by spec 0007; a Postgres enum only grows at the end, so display order is ROLE_ORDER.
-  "operator",
-  "corporate",
-] as const;
-export type Role = (typeof ROLES)[number];
+export const keysOf = <T extends string>(labels: Record<T, string>) => Object.keys(labels) as [T, ...T[]];
 
-export const ROLE_LABELS: Record<Role, string> = {
+export const ROLE_LABELS = {
   friend: "Friend",
   family: "Family",
   mentor: "Advisor",
@@ -28,9 +17,12 @@ export const ROLE_LABELS: Record<Role, string> = {
   co_investor: "Investor",
   service_provider: "Service provider",
   other: "Other",
+  // Added by spec 0007, so last here; the order shown is ROLE_ORDER.
   operator: "Operator",
   corporate: "Corporate",
 };
+export type Role = keyof typeof ROLE_LABELS;
+export const ROLES = keysOf(ROLE_LABELS);
 
 /** The order every role list and picker uses: the job first, personal ties last (spec 0007). */
 export const ROLE_ORDER: readonly Role[] = [
@@ -48,18 +40,7 @@ export const ROLE_ORDER: readonly Role[] = [
   "other",
 ];
 
-export const LP_STAGES = [
-  "identified",
-  "intro_made",
-  "first_meeting",
-  "data_room",
-  "soft_commit",
-  "committed",
-  "passed",
-] as const;
-export type LpStage = (typeof LP_STAGES)[number];
-
-export const LP_STAGE_LABELS: Record<LpStage, string> = {
+export const LP_STAGE_LABELS = {
   identified: "Identified",
   intro_made: "Intro made",
   first_meeting: "First meeting",
@@ -68,45 +49,32 @@ export const LP_STAGE_LABELS: Record<LpStage, string> = {
   committed: "Committed",
   passed: "Passed",
 };
+export type LpStage = keyof typeof LP_STAGE_LABELS;
+export const LP_STAGES = keysOf(LP_STAGE_LABELS);
 
 /** What a company is to the owner (spec 0007). */
-export const COMPANY_KINDS = ["startup", "portfolio", "investor", "lp", "other"] as const;
-export type CompanyKind = (typeof COMPANY_KINDS)[number];
-
-export const COMPANY_KIND_LABELS: Record<CompanyKind, string> = {
+export const COMPANY_KIND_LABELS = {
   startup: "Startup",
   portfolio: "Portfolio",
   investor: "Investor",
   lp: "LP",
   other: "Other",
 };
+export type CompanyKind = keyof typeof COMPANY_KIND_LABELS;
+export const COMPANY_KINDS = keysOf(COMPANY_KIND_LABELS);
 
-export const ROUNDS = ["pre_seed", "seed", "series_a", "series_b", "growth"] as const;
-export type Round = (typeof ROUNDS)[number];
-
-export const ROUND_LABELS: Record<Round, string> = {
+export const ROUND_LABELS = {
   pre_seed: "Pre-seed",
   seed: "Seed",
   series_a: "Series A",
   series_b: "Series B",
   growth: "Growth",
 };
+export type Round = keyof typeof ROUND_LABELS;
+export const ROUNDS = keysOf(ROUND_LABELS);
 
 /** A startup's deal, in pipeline order; the last four are where a deal rests (spec 0007 section 2). */
-export const DEAL_STAGES = [
-  "new",
-  "met",
-  "diligence",
-  "partner_meeting",
-  "term_sheet",
-  "won",
-  "passed",
-  "lost",
-  "tracking",
-] as const;
-export type DealStage = (typeof DEAL_STAGES)[number];
-
-export const DEAL_STAGE_LABELS: Record<DealStage, string> = {
+export const DEAL_STAGE_LABELS = {
   new: "New",
   met: "Met",
   diligence: "Diligence",
@@ -117,6 +85,8 @@ export const DEAL_STAGE_LABELS: Record<DealStage, string> = {
   lost: "Lost",
   tracking: "Tracking",
 };
+export type DealStage = keyof typeof DEAL_STAGE_LABELS;
+export const DEAL_STAGES = keysOf(DEAL_STAGE_LABELS);
 
 /** Deals still being worked, in the order a deal moves through them. */
 export const OPEN_DEAL_STAGES: readonly DealStage[] = ["new", "met", "diligence", "partner_meeting", "term_sheet"];
@@ -124,18 +94,7 @@ export const OPEN_DEAL_STAGES: readonly DealStage[] = ["new", "met", "diligence"
 export const DEAL_SOURCE_QUALITIES = ["unknown", "low", "medium", "high"] as const;
 export type DealSourceQuality = (typeof DEAL_SOURCE_QUALITIES)[number];
 
-export const INTERACTION_TYPES = [
-  "call",
-  "meeting",
-  "email",
-  "message",
-  "intro",
-  "event",
-  "note",
-] as const;
-export type InteractionType = (typeof INTERACTION_TYPES)[number];
-
-export const INTERACTION_TYPE_LABELS: Record<InteractionType, string> = {
+export const INTERACTION_TYPE_LABELS = {
   call: "Call",
   meeting: "Meeting",
   email: "Email",
@@ -144,11 +103,10 @@ export const INTERACTION_TYPE_LABELS: Record<InteractionType, string> = {
   event: "Event",
   note: "Note",
 };
+export type InteractionType = keyof typeof INTERACTION_TYPE_LABELS;
+export const INTERACTION_TYPES = keysOf(INTERACTION_TYPE_LABELS);
 
-export const HEALTH_STATES = ["no_cadence", "never", "fresh", "warm", "due", "cold"] as const;
-export type Health = (typeof HEALTH_STATES)[number];
-
-export const HEALTH_LABELS: Record<Health, string> = {
+export const HEALTH_LABELS = {
   no_cadence: "No cadence",
   never: "Never contacted",
   fresh: "Fresh",
@@ -156,33 +114,33 @@ export const HEALTH_LABELS: Record<Health, string> = {
   due: "Due",
   cold: "Cold",
 };
+export type Health = keyof typeof HEALTH_LABELS;
+export const HEALTH_STATES = keysOf(HEALTH_LABELS);
 
 /** What a company needs (spec 0008): the kind decides who usually helps. */
-export const ASK_KINDS = ["hire", "customer", "investor", "advice", "other"] as const;
-export type AskKind = (typeof ASK_KINDS)[number];
-
-export const ASK_KIND_LABELS: Record<AskKind, string> = {
+export const ASK_KIND_LABELS = {
   hire: "A hire",
   customer: "A customer or partner",
   investor: "Investors",
   advice: "Advice",
   other: "Something else",
 };
+export type AskKind = keyof typeof ASK_KIND_LABELS;
+export const ASK_KINDS = keysOf(ASK_KIND_LABELS);
 
 export const ASK_STATUSES = ["open", "done", "dropped"] as const;
 export type AskStatus = (typeof ASK_STATUSES)[number];
 
 /** Where someone stands on an ask, in the order an intro moves (spec 0008). */
-export const CANDIDATE_STATES = ["idea", "asked", "introduced", "helped", "no_fit"] as const;
-export type CandidateState = (typeof CANDIDATE_STATES)[number];
-
-export const CANDIDATE_STATE_LABELS: Record<CandidateState, string> = {
+export const CANDIDATE_STATE_LABELS = {
   idea: "Idea",
   asked: "Asked",
   introduced: "Introduced",
   helped: "Helped",
   no_fit: "No fit",
 };
+export type CandidateState = keyof typeof CANDIDATE_STATE_LABELS;
+export const CANDIDATE_STATES = keysOf(CANDIDATE_STATE_LABELS);
 
 /** What the one-tap move to each state says: the thing the owner has just done, or just heard. */
 export const CANDIDATE_MOVE_LABELS: Record<CandidateState, string> = {

@@ -1,23 +1,24 @@
 import Link from "next/link";
 import { HealthBadge } from "@/components/HealthBadge";
 import { RoleChips } from "@/components/RoleChips";
-import { LP_STAGES, LP_STAGE_LABELS, ROLES, ROLE_LABELS, ROLE_ORDER, type LpStage, type Role } from "@/domain/enums";
+import { LIST_OPENS_WITH, ShowAll } from "@/components/ShowAll";
+import { LP_STAGES, LP_STAGE_LABELS, ROLES, ROLE_LABELS, ROLE_ORDER, type LpStage } from "@/domain/enums";
 import { daysAgo } from "@/lib/format";
 import type { FeatureFlags } from "@/domain/progression";
-import { listPeople, listTags, type PeopleSort } from "@/server/queries/people";
+import { listPeople, listTags } from "@/server/queries/people";
 import { getProgress } from "@/server/queries/progress";
 import { getTimezoneChoice } from "@/server/queries/settings";
 
 export const dynamic = "force-dynamic";
 
-type Params = { q?: string; role?: string; tag?: string; sort?: string; view?: string; archived?: string };
+type Params = { q?: string; role?: string; tag?: string; sort?: string; view?: string; archived?: string; all?: string };
 
 export default async function PeoplePage({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
   const { features: f } = await getProgress();
   // Search, filters, the LP board and the archive appear as the guided ramp unlocks them (spec 0003).
-  const role = f.peopleFilters && (ROLES as readonly string[]).includes(sp.role ?? "") ? (sp.role as Role) : undefined;
-  const sort = f.peopleFilters && (["health", "name", "lastContact", "dealSource"] as const).includes(sp.sort as PeopleSort) ? (sp.sort as PeopleSort) : "name";
+  const role = f.peopleFilters ? ROLES.find((r) => r === sp.role) : undefined;
+  const sort = (f.peopleFilters && (["health", "name", "lastContact", "dealSource"] as const).find((s) => s === sp.sort)) || "name";
   const view = f.lpPipeline && sp.view === "lp" ? "lp" : "list";
   const [rows, tags, { timezone }] = await Promise.all([
     listPeople({ q: f.peopleFilters ? sp.q : undefined, role, tag: f.peopleFilters ? sp.tag : undefined, sort, includeArchived: f.archive && sp.archived === "1" }),
@@ -61,7 +62,7 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
       </form>
       )}
 
-      {view === "lp" ? <LpBoard rows={rows} /> : <PeopleTable rows={rows} f={f} timeZone={timezone} />}
+      {view === "lp" ? <LpBoard rows={rows} /> : <PeopleTable rows={rows} f={f} timeZone={timezone} allHref={sp.all === "1" ? null : `/people?${new URLSearchParams({ ...sp, all: "1" }).toString()}`} />}
       {f.archive && (
         <p className="text-xs text-muted">
           {sp.archived === "1" ? <Link href="/people" className="hover:underline">Hide archived</Link> : <Link href="/people?archived=1" className="hover:underline">Show archived</Link>}
@@ -73,7 +74,8 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
 
 type Row = Awaited<ReturnType<typeof listPeople>>[number];
 
-function PeopleTable({ rows, f, timeZone }: { rows: Row[]; f: FeatureFlags; timeZone: string }) {
+/** `allHref` leads to the same list uncut; null when this is it. */
+function PeopleTable({ rows, f, timeZone, allHref }: { rows: Row[]; f: FeatureFlags; timeZone: string; allHref: string | null }) {
   if (rows.length === 0) {
     return (
       <p className="card text-sm text-muted">
@@ -96,7 +98,7 @@ function PeopleTable({ rows, f, timeZone }: { rows: Row[]; f: FeatureFlags; time
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
-          {rows.map((p) => (
+          {(allHref ? rows.slice(0, LIST_OPENS_WITH) : rows).map((p) => (
             <tr key={p.id} data-testid="person-row" className={p.archivedAt ? "opacity-60" : ""}>
               <td className="px-4 py-2">
                 <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
@@ -116,6 +118,7 @@ function PeopleTable({ rows, f, timeZone }: { rows: Row[]; f: FeatureFlags; time
           ))}
         </tbody>
       </table>
+      {allHref && <ShowAll total={rows.length} href={allHref} />}
     </div>
   );
 }

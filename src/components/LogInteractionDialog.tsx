@@ -1,11 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { dueDateHint, suggestDueDate } from "@/domain/due-dates";
 import { INTERACTION_TYPES, INTERACTION_TYPE_LABELS, type InteractionType } from "@/domain/enums";
 import type { FeatureFlags } from "@/domain/progression";
-import { toDateInput } from "@/lib/format";
+import { reportActionError } from "@/components/ActionError";
 import { logInteraction } from "@/server/actions/interactions";
 import { act } from "@/lib/act";
 
@@ -34,14 +34,27 @@ interface FollowUpRow {
   hint: string | null;
 }
 
-/** Today's calendar date where the owner is sitting, YYYY-MM-DD (toDateInput() gives the UTC day). */
+/** Today's calendar date where the owner is sitting, YYYY-MM-DD. */
 function localToday(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export function LogInteractionDialog({ personId, personName, people = [], label = "Log interaction", className = "btn", testId, features }: Props) {
+/** The form is made when it is opened, so each person in a long list costs one button, and every opening starts afresh. */
+export function LogInteractionDialog({ label = "Log interaction", className = "btn", testId, ...form }: Props) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={className} onClick={() => setOpen(true)} data-testid={testId ?? `log-${form.personId}`}>
+        {label}
+      </button>
+      {open && <LogDialog {...form} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function LogDialog({ personId, personName, people = [], features, onClose }: Omit<Props, "label" | "className" | "testId"> & { onClose: () => void }) {
   // An intro needs the picker to say who was introduced; rows without a people list don't offer it.
   const canIntro = features.intros && people.length > 0;
   const types = INTERACTION_TYPES.filter((t) => (t === "intro" ? canIntro : features.richLogging || BASIC_TYPES.includes(t)));
@@ -49,25 +62,21 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
   const uid = useId();
   const ids = { type: `${uid}-type`, date: `${uid}-date`, summary: `${uid}-summary`, intro: `${uid}-intro`, notes: `${uid}-notes`, dueHint: (i: number) => `${uid}-due-hint-${i}` };
   const ref = useRef<HTMLDialogElement>(null);
+  const summaryBox = useRef<HTMLInputElement>(null);
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [type, setType] = useState<InteractionType>("meeting");
   const [summary, setSummary] = useState("");
-  const [date, setDate] = useState(toDateInput());
+  const [date, setDate] = useState(localToday);
   const [notes, setNotes] = useState("");
   const [introduced, setIntroduced] = useState("");
   const [followUps, setFollowUps] = useState<FollowUpRow[]>([]);
 
-  function reset() {
-    setType("meeting");
-    setSummary("");
-    setDate(toDateInput());
-    setNotes("");
-    setIntroduced("");
-    setFollowUps([]);
-    setError(null);
-  }
+  useEffect(() => {
+    if (!ref.current?.open) ref.current?.showModal();
+    summaryBox.current?.focus();
+  }, []);
 
   const patchFollowUp = (i: number, patch: Partial<FollowUpRow>) => setFollowUps((rows) => rows.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
@@ -96,12 +105,6 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
     setFollowUps((rows) => rows.map((row) => readFollowUp(row, row.description, saidOn)));
   }
 
-  function open() {
-    // The owner's own calendar day; the first render can only know the server's.
-    setDate(localToday());
-    ref.current?.showModal();
-  }
-
   function submit(e: React.FormEvent) {
     e.preventDefault();
     start(async () => {
@@ -118,98 +121,94 @@ export function LogInteractionDialog({ personId, personName, people = [], label 
             .map((f) => ({ description: f.description, dueAt: f.dueAt ? new Date(`${f.dueAt}T12:00:00`) : null })),
         });
         ref.current?.close();
-        reset();
         router.refresh();
       } catch (err) {
+        // Closed while it was saving: the form is gone, so the page says it did not save.
+        if (!ref.current?.open) return reportActionError(err);
         setError(err instanceof Error ? err.message : "Could not save");
       }
     });
   }
 
   return (
-    <>
-      <button type="button" className={className} onClick={open} data-testid={testId ?? `log-${personId}`}>
-        {label}
-      </button>
-      <dialog
-        ref={ref}
-        className="m-auto w-[min(100vw-2rem,32rem)] rounded-lg border border-border bg-card p-0 text-foreground backdrop:bg-black/40"
-        onClose={reset}
-      >
-        <form onSubmit={submit} className="grid gap-3 p-4" aria-label={`Log interaction with ${personName}`}>
-          <h2 className="text-base font-semibold">Log interaction · {personName}</h2>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="label" htmlFor={ids.type}>Type</label>
-              <select id={ids.type} className="input" value={type} onChange={(e) => setType(e.target.value as InteractionType)}>
-                {types.map((t) => (
-                  <option key={t} value={t}>{INTERACTION_TYPE_LABELS[t]}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="label" htmlFor={ids.date}>Date</label>
-              <input id={ids.date} className="input" type="date" value={date} onChange={(e) => changeDate(e.target.value)} required />
-            </div>
+    <dialog
+      ref={ref}
+      className="m-auto w-[min(100vw-2rem,32rem)] rounded-lg border border-border bg-card p-0 text-foreground backdrop:bg-black/40"
+      onClose={onClose}
+    >
+      <form onSubmit={submit} className="grid gap-3 p-4" aria-label={`Log interaction with ${personName}`}>
+        <h2 className="text-base font-semibold">Log interaction · {personName}</h2>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="label" htmlFor={ids.type}>Type</label>
+            <select id={ids.type} className="input" value={type} onChange={(e) => setType(e.target.value as InteractionType)}>
+              {types.map((t) => (
+                <option key={t} value={t}>{INTERACTION_TYPE_LABELS[t]}</option>
+              ))}
+            </select>
           </div>
           <div>
-            <label className="label" htmlFor={ids.summary}>Summary</label>
-            <input id={ids.summary} className="input" value={summary} onChange={(e) => setSummary(e.target.value)} required maxLength={300} autoFocus />
+            <label className="label" htmlFor={ids.date}>Date</label>
+            <input id={ids.date} className="input" type="date" value={date} onChange={(e) => changeDate(e.target.value)} required />
           </div>
-          {type === "intro" && canIntro && (
-            <div>
-              <label className="label" htmlFor={ids.intro}>Introduced to</label>
-              <select id={ids.intro} className="input" value={introduced} onChange={(e) => setIntroduced(e.target.value)}>
-                <option value="">Someone not in the app</option>
-                {people.filter((p) => p.id !== personId).map((p) => (
-                  <option key={p.id} value={p.id}>{p.fullName}</option>
-                ))}
-              </select>
-            </div>
-          )}
-          {features.richLogging && (
+        </div>
+        <div>
+          <label className="label" htmlFor={ids.summary}>Summary</label>
+          <input id={ids.summary} className="input" value={summary} onChange={(e) => setSummary(e.target.value)} required maxLength={300} ref={summaryBox} />
+        </div>
+        {type === "intro" && canIntro && (
           <div>
-            <label className="label" htmlFor={ids.notes}>Notes</label>
-            <textarea id={ids.notes} className="input min-h-20" value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <label className="label" htmlFor={ids.intro}>Introduced to</label>
+            <select id={ids.intro} className="input" value={introduced} onChange={(e) => setIntroduced(e.target.value)}>
+              <option value="">Someone not in the app</option>
+              {people.filter((p) => p.id !== personId).map((p) => (
+                <option key={p.id} value={p.id}>{p.fullName}</option>
+              ))}
+            </select>
           </div>
-          )}
-          {features.followUps && (
-          <fieldset className="grid gap-2">
-            <legend className="label">Follow-ups (promises you made)</legend>
-            {followUps.map((f, i) => (
-              // Narrow screens: the promise gets the full width; its date and × go on the line below.
-              <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-                <input
-                  className="input col-span-2 sm:col-span-1"
-                  placeholder="Send the deck"
-                  aria-label={`Follow-up ${i + 1}`}
-                  value={f.description}
-                  onChange={(e) => describeFollowUp(i, e.target.value)}
-                />
-                <input
-                  className="input sm:w-36"
-                  type="date"
-                  aria-label={`Follow-up ${i + 1} due date`}
-                  aria-describedby={f.hint ? ids.dueHint(i) : undefined}
-                  value={f.dueAt}
-                  onChange={(e) => patchFollowUp(i, { dueAt: e.target.value, dateEdited: true, hint: null })}
-                />
-                <button type="button" className="btn" aria-label="Remove follow-up" onClick={() => setFollowUps(followUps.filter((_, j) => j !== i))}>×</button>
-                {f.hint && <p id={ids.dueHint(i)} className="col-span-full text-xs text-muted" data-testid="due-hint">{f.hint}</p>}
-              </div>
-            ))}
-            <button type="button" className="btn w-fit" onClick={() => setFollowUps([...followUps, { description: "", dueAt: "", dateEdited: false, hint: null }])}>
-              + Add follow-up
-            </button>
-          </fieldset>
-          )}
-          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-          <div className="flex justify-end gap-2">
-            <button type="button" className="btn" onClick={() => ref.current?.close()}>Cancel</button>
-            <button type="submit" className="btn btn-primary" disabled={pending}>{pending ? "Saving…" : "Save"}</button>
-          </div>
-        </form>
-      </dialog>
-    </>
+        )}
+        {features.richLogging && (
+        <div>
+          <label className="label" htmlFor={ids.notes}>Notes</label>
+          <textarea id={ids.notes} className="input min-h-20" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </div>
+        )}
+        {features.followUps && (
+        <fieldset className="grid gap-2">
+          <legend className="label">Follow-ups (promises you made)</legend>
+          {followUps.map((f, i) => (
+            // Narrow screens: the promise gets the full width; its date and × go on the line below.
+            <div key={i} className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+              <input
+                className="input col-span-2 sm:col-span-1"
+                placeholder="Send the deck"
+                aria-label={`Follow-up ${i + 1}`}
+                value={f.description}
+                onChange={(e) => describeFollowUp(i, e.target.value)}
+              />
+              <input
+                className="input sm:w-36"
+                type="date"
+                aria-label={`Follow-up ${i + 1} due date`}
+                aria-describedby={f.hint ? ids.dueHint(i) : undefined}
+                value={f.dueAt}
+                onChange={(e) => patchFollowUp(i, { dueAt: e.target.value, dateEdited: true, hint: null })}
+              />
+              <button type="button" className="btn" aria-label="Remove follow-up" onClick={() => setFollowUps(followUps.filter((_, j) => j !== i))}>×</button>
+              {f.hint && <p id={ids.dueHint(i)} className="col-span-full text-xs text-muted" data-testid="due-hint">{f.hint}</p>}
+            </div>
+          ))}
+          <button type="button" className="btn w-fit" onClick={() => setFollowUps([...followUps, { description: "", dueAt: "", dateEdited: false, hint: null }])}>
+            + Add follow-up
+          </button>
+        </fieldset>
+        )}
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={() => ref.current?.close()}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={pending}>{pending ? "Saving…" : "Save"}</button>
+        </div>
+      </form>
+    </dialog>
   );
 }

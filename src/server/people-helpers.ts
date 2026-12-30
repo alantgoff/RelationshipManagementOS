@@ -3,10 +3,21 @@ import type { getDb } from "@/db/client";
 import { people, tags } from "@/db/schema";
 import type { LpStage, Role } from "@/domain/enums";
 import { defaultCadenceForRoles } from "@/domain/health";
+import { UserError } from "@/server/user-error";
 
 type Db = ReturnType<typeof getDb>;
 /** A database handle or a transaction handle. */
 export type Executor = Db | Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/** The owner's own person, archived or not. Anyone else's is not found. */
+export async function ownedPerson(db: Executor, userId: string, id: string) {
+  const [row] = await db
+    .select({ id: people.id, fullName: people.fullName, companyId: people.companyId, archivedAt: people.archivedAt })
+    .from(people)
+    .where(and(eq(people.id, id), eq(people.userId, userId)));
+  if (!row) throw new UserError("Person not found");
+  return row;
+}
 
 /** Ensure tags exist for this owner and return their ids. */
 export async function upsertTags(db: Executor, userId: string, names: string[]): Promise<string[]> {

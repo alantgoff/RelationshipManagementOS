@@ -25,12 +25,6 @@ export async function POST(req: Request): Promise<Response> {
   }
   if (typeof userId !== "string" || !userId || userId.length > 200) return NextResponse.json({ error: "userId required" }, { status: 400 });
   const deps = defaultAgentDeps(getChannelAdapter());
-  after(async () => {
-    try {
-      await drainOwner(deps, userId);
-    } catch (err) {
-      console.error("[agent] drain failed", err);
-    }
-  });
+  after(() => drainOwner(deps, userId).catch((err) => console.error("[agent] drain failed", err)));
   return NextResponse.json({ ok: true }, { status: 202 });
 }

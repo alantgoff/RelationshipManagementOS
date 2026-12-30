@@ -2,38 +2,22 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from
 import { getDb, getLockClient } from "@/db/client";
 import { channelMessages, pendingActions, people, type StoredMedia } from "@/db/schema";
 import { decrypt, encrypt } from "@/lib/crypto";
+import type { Executor } from "@/server/people-helpers";
 
 /**
  * Persistence for the headless agent: the encrypted message log, per-owner
  * serialization, drafts, agent preferences and the unprompted-message budget.
  * Functions take an explicit userId because webhook code runs before the
- * owner is known. Phone binding lives in ./binding (re-exported here).
+ * owner is known. Phone binding lives in ./binding and preferences in ./prefs
+ * (both re-exported here).
  *
  * Inbound message lifecycle: received (row inserted) → ready (attachments
  * processed, body holds the full text) → processed (reply sent, or failed
  * with `error`). Anything stuck before "processed" is picked up by the tick.
  */
 
-export {
-  BINDING_CODE_TTL_MS,
-  MAX_FAILURES_GLOBAL,
-  MAX_FAILURES_PER_PHONE,
-  createBindingCode,
-  findOwnerByPhone,
-  getBinding,
-  listVerifiedBindings,
-  redeemBindingCode,
-  unbind,
-} from "./binding";
-export {
-  attachNotificationMessage,
-  claimBriefSlot,
-  getAgentPrefs,
-  releaseNotification,
-  unpromptedCountToday,
-  updateAgentPrefs,
-  type AgentPrefs,
-} from "./prefs";
+export * from "./binding";
+export * from "./prefs";
 
 /* ───────────── Per-owner serialization ───────────── */
 
@@ -126,16 +110,19 @@ export async function markReady(messageId: string, body: string, media: StoredMe
 }
 
 /** Record an outbound message. `error` marks one that never reached the owner (kept so history stays truthful). */
-export async function insertOutbound(args: {
-  userId: string;
-  provider: string;
-  providerMessageId?: string;
-  body: string;
-  kind: string;
-  error?: string;
-  refId?: string;
-}): Promise<string> {
-  const [row] = await getDb()
+export async function insertOutbound(
+  args: {
+    userId: string;
+    provider: string;
+    providerMessageId?: string;
+    body: string;
+    kind: string;
+    error?: string;
+    refId?: string | null;
+  },
+  db: Executor = getDb(),
+): Promise<string> {
+  const [row] = await db
     .insert(channelMessages)
     .values({
       userId: args.userId,
@@ -166,14 +153,18 @@ export async function markProcessed(messageIds: string[], update: { kind?: strin
     .where(inArray(channelMessages.id, messageIds));
 }
 
-function toStored(row: typeof channelMessages.$inferSelect): StoredMessage {
-  let body: string;
+/** A stored body, or `fallback` when it can't be decrypted. */
+function readBody(bodyEnc: string, fallback: string): string {
   try {
-    body = decrypt(row.bodyEnc);
+    return decrypt(bodyEnc);
   } catch {
-    body = "[unreadable message]";
+    return fallback;
   }
-  return { id: row.id, direction: row.direction, kind: row.kind, body, media: row.media, createdAt: row.createdAt, error: row.error, refId: row.refId };
+}
+
+function toStored(row: typeof channelMessages.$inferSelect): StoredMessage {
+  const { id, direction, kind, media, createdAt, error, refId } = row;
+  return { id, direction, kind, body: readBody(row.bodyEnc, "[unreadable message]"), media, createdAt, error, refId };
 }
 
 /**
@@ -184,6 +175,14 @@ function toStored(row: typeof channelMessages.$inferSelect): StoredMessage {
  */
 export const ATTACHMENT_HOLD_MS = 35_000;
 
+/** An owner's messages that are neither answered nor failed. */
+const queuedInbound = (userId: string) =>
+  and(eq(channelMessages.userId, userId), eq(channelMessages.direction, "in"), isNull(channelMessages.processedAt), isNull(channelMessages.error));
+
+/** The agent's messages that reached the owner before `before`. */
+const deliveredOutbound = (userId: string, before: Date) =>
+  and(eq(channelMessages.userId, userId), eq(channelMessages.direction, "out"), isNull(channelMessages.error), lt(channelMessages.createdAt, before));
+
 /**
  * Ready, unprocessed inbound messages for an owner, oldest first, stopping at
  * an attachment that is still being read (its own run answers it and the
@@ -193,14 +192,7 @@ export async function readyUnprocessed(userId: string): Promise<StoredMessage[]>
   const rows = await getDb()
     .select()
     .from(channelMessages)
-    .where(
-      and(
-        eq(channelMessages.userId, userId),
-        eq(channelMessages.direction, "in"),
-        isNull(channelMessages.processedAt),
-        isNull(channelMessages.error),
-      ),
-    )
+    .where(queuedInbound(userId))
     .orderBy(asc(channelMessages.createdAt), asc(channelMessages.id));
   const ready: StoredMessage[] = [];
   for (const row of rows) {
@@ -215,35 +207,10 @@ export async function stuckInbound(userId: string, olderThan: Date): Promise<(St
   const rows = await getDb()
     .select()
     .from(channelMessages)
-    .where(
-      and(
-        eq(channelMessages.userId, userId),
-        eq(channelMessages.direction, "in"),
-        isNull(channelMessages.processedAt),
-        isNull(channelMessages.error),
-        lt(channelMessages.createdAt, olderThan),
-      ),
-    )
+    .where(and(queuedInbound(userId), lt(channelMessages.createdAt, olderThan)))
     .orderBy(asc(channelMessages.createdAt));
   return rows.map((r) => ({ ...toStored(r), ready: r.readyAt !== null }));
 }
-
-/** The most recent messages, oldest first. */
-export async function recentMessages(userId: string, limit: number, opts: { before?: Date; kinds?: string[] } = {}): Promise<StoredMessage[]> {
-  const where = [eq(channelMessages.userId, userId)];
-  if (opts.before) where.push(lt(channelMessages.createdAt, opts.before));
-  if (opts.kinds?.length) where.push(inArray(channelMessages.kind, opts.kinds));
-  const rows = await getDb()
-    .select()
-    .from(channelMessages)
-    .where(and(...where))
-    .orderBy(desc(channelMessages.createdAt), desc(channelMessages.id))
-    .limit(limit);
-  return rows.reverse().map(toStored);
-}
-
-/** created_at has microseconds but JS Dates have milliseconds; compare at millisecond precision. */
-const afterCursor = (after: Date) => sql`date_trunc('milliseconds', ${channelMessages.createdAt}) > ${after.toISOString()}::timestamptz`;
 
 /**
  * The conversation: the agent's messages, and the owner's once answered.
@@ -251,15 +218,15 @@ const afterCursor = (after: Date) => sql`date_trunc('milliseconds', ${channelMes
  * so history never shows an owner message as unanswered that is about to be.
  */
 function conversationWhere(userId: string, after: Date | null, before: Date | null, kinds: string[]) {
-  const where = [
+  return and(
     eq(channelMessages.userId, userId),
     inArray(channelMessages.kind, kinds),
-    or(eq(channelMessages.direction, "out"), isNotNull(channelMessages.processedAt))!,
+    or(eq(channelMessages.direction, "out"), isNotNull(channelMessages.processedAt)),
     sql`${channelMessages.error} is distinct from ${RESENT}`,
-  ];
-  if (after) where.push(afterCursor(after));
-  if (before) where.push(lt(channelMessages.createdAt, before));
-  return and(...where);
+    // created_at has microseconds but JS Dates have milliseconds; compare at millisecond precision.
+    after ? sql`date_trunc('milliseconds', ${channelMessages.createdAt}) > ${after.toISOString()}::timestamptz` : undefined,
+    before ? lt(channelMessages.createdAt, before) : undefined,
+  );
 }
 
 /**
@@ -289,11 +256,7 @@ export async function conversationSince(
 }
 
 export async function countConversationSince(userId: string, after: Date | null, kinds: string[]): Promise<number> {
-  const [row] = await getDb()
-    .select({ n: sql<number>`count(*)` })
-    .from(channelMessages)
-    .where(conversationWhere(userId, after, null, kinds));
-  return Number(row?.n ?? 0);
+  return getDb().$count(channelMessages, conversationWhere(userId, after, null, kinds));
 }
 
 /**
@@ -304,15 +267,8 @@ export async function countConversationSince(userId: string, after: Date | null,
  */
 export async function lastAgentRun(userId: string, before: Date): Promise<StoredMessage[]> {
   const db = getDb();
-  const delivered = (from: Date | null) =>
-    and(
-      eq(channelMessages.userId, userId),
-      eq(channelMessages.direction, "out"),
-      isNull(channelMessages.error),
-      lt(channelMessages.createdAt, before),
-      ...(from ? [sql`${channelMessages.createdAt} > ${from.toISOString()}::timestamptz`] : []),
-    );
-  const [last] = await db.select({ createdAt: channelMessages.createdAt }).from(channelMessages).where(delivered(null)).orderBy(desc(channelMessages.createdAt)).limit(1);
+  const delivered = deliveredOutbound(userId, before);
+  const [last] = await db.select({ createdAt: channelMessages.createdAt }).from(channelMessages).where(delivered).orderBy(desc(channelMessages.createdAt)).limit(1);
   if (!last) return [];
   const [answered] = await db
     .select({ createdAt: channelMessages.createdAt })
@@ -330,7 +286,7 @@ export async function lastAgentRun(userId: string, before: Date): Promise<Stored
   const rows = await db
     .select()
     .from(channelMessages)
-    .where(delivered(answered?.createdAt ?? null))
+    .where(and(delivered, answered ? sql`${channelMessages.createdAt} > ${answered.createdAt.toISOString()}::timestamptz` : undefined))
     .orderBy(desc(channelMessages.createdAt), desc(channelMessages.id))
     .limit(20);
   return rows.map(toStored);
@@ -341,7 +297,7 @@ export async function deliveredOutboundBefore(userId: string, before: Date, limi
   const rows = await getDb()
     .select()
     .from(channelMessages)
-    .where(and(eq(channelMessages.userId, userId), eq(channelMessages.direction, "out"), isNull(channelMessages.error), lt(channelMessages.createdAt, before)))
+    .where(deliveredOutbound(userId, before))
     .orderBy(desc(channelMessages.createdAt), desc(channelMessages.id))
     .limit(limit);
   return rows.map((r) => toStored(r).body);
@@ -399,18 +355,7 @@ export async function finishResend(m: StoredMessage, userId: string, provider: s
   }
   await getDb().transaction(async (tx) => {
     await tx.update(channelMessages).set({ error: RESENT }).where(eq(channelMessages.id, m.id));
-    const now = new Date();
-    await tx.insert(channelMessages).values({
-      userId,
-      provider,
-      providerMessageId: outcome.providerMessageId ?? null,
-      direction: "out",
-      kind: m.kind,
-      bodyEnc: encrypt(m.body),
-      readyAt: now,
-      processedAt: now,
-      refId: m.refId,
-    });
+    await insertOutbound({ userId, provider, providerMessageId: outcome.providerMessageId, body: m.body, kind: m.kind, refId: m.refId }, tx);
   });
 }
 
@@ -419,7 +364,7 @@ export async function oldestQueuedInbound(userId: string): Promise<Date | null> 
   const [row] = await getDb()
     .select({ createdAt: channelMessages.createdAt })
     .from(channelMessages)
-    .where(and(eq(channelMessages.userId, userId), eq(channelMessages.direction, "in"), isNull(channelMessages.processedAt), isNull(channelMessages.error)))
+    .where(queuedInbound(userId))
     .orderBy(asc(channelMessages.createdAt))
     .limit(1);
   return row?.createdAt ?? null;
@@ -434,17 +379,8 @@ export async function getMessage(id: string): Promise<StoredMessage | null> {
 
 export const DRAFT_TTL_DAYS = 7;
 
-export interface PendingDraft {
-  id: string;
-  personId: string;
-  name: string;
-  channel: string;
-  body: string;
-  createdAt: Date;
-}
-
 /** Pending drafts, newest first. */
-export async function pendingDrafts(userId: string): Promise<PendingDraft[]> {
+export async function pendingDrafts(userId: string) {
   const rows = await getDb()
     .select({
       id: pendingActions.id,
@@ -458,15 +394,7 @@ export async function pendingDrafts(userId: string): Promise<PendingDraft[]> {
     .innerJoin(people, eq(people.id, pendingActions.personId))
     .where(and(eq(pendingActions.userId, userId), eq(pendingActions.status, "pending")))
     .orderBy(desc(pendingActions.createdAt), desc(pendingActions.id));
-  return rows.map((r) => {
-    let body = "";
-    try {
-      body = decrypt(r.bodyEnc);
-    } catch {
-      body = "";
-    }
-    return { id: r.id, personId: r.personId, name: r.name, channel: r.channel, body, createdAt: r.createdAt };
-  });
+  return rows.map(({ bodyEnc, ...r }) => ({ ...r, body: readBody(bodyEnc, "") }));
 }
 
 /** Expire drafts nobody acted on within DRAFT_TTL_DAYS. */

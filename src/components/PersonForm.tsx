@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
+import { useRef, useState } from "react";
 import {
   DEAL_SOURCE_QUALITIES,
   DEAL_STAGE_LABELS,
@@ -20,26 +20,9 @@ import { createPerson, updatePerson } from "@/server/actions/people";
 import type { PersonInput } from "@/server/validation";
 import { act } from "@/lib/act";
 import { companyEdit, type CompanyEdit } from "@/lib/company-name";
+import { Field, SelectField, useFormAction } from "./FormParts";
 
-export interface PersonFormValues {
-  id?: string;
-  fullName: string;
-  preferredName: string;
-  email: string;
-  phone: string;
-  company: string;
-  title: string;
-  location: string;
-  howWeMet: string;
-  notes: string;
-  roles: Role[];
-  tags: string;
-  cadenceDays: string;
-  lpStage: LpStage | "";
-  dealSourceQuality: DealSourceQuality | "";
-}
-
-export const emptyPerson: PersonFormValues = {
+export const emptyPerson = {
   fullName: "",
   preferredName: "",
   email: "",
@@ -49,29 +32,22 @@ export const emptyPerson: PersonFormValues = {
   location: "",
   howWeMet: "",
   notes: "",
-  roles: [],
+  roles: [] as Role[],
   tags: "",
   cadenceDays: "",
-  lpStage: "",
-  dealSourceQuality: "",
+  lpStage: "" as LpStage | "",
+  dealSourceQuality: "" as DealSourceQuality | "",
 };
+type PersonFormValues = typeof emptyPerson & { id?: string };
 
+/** The id goes along; the server's schema keeps only the fields it names. */
 function toInput(v: PersonFormValues): PersonInput {
   return {
-    fullName: v.fullName,
-    preferredName: v.preferredName,
-    email: v.email,
-    phone: v.phone,
-    company: v.company,
-    title: v.title,
-    location: v.location,
-    howWeMet: v.howWeMet,
-    notes: v.notes,
-    roles: v.roles,
+    ...v,
     tags: v.tags.split(",").map((t) => t.trim()).filter(Boolean),
     cadenceDays: v.cadenceDays === "" ? null : Number(v.cadenceDays),
-    lpStage: v.lpStage === "" ? null : v.lpStage,
-    dealSourceQuality: v.dealSourceQuality === "" ? null : v.dealSourceQuality,
+    lpStage: v.lpStage || null,
+    dealSourceQuality: v.dealSourceQuality || null,
   };
 }
 
@@ -104,12 +80,11 @@ export function PersonForm({
   const router = useRouter();
   // Before custom cadences unlock, a new person starts at "every month" so they show up on This week.
   const [v, setV] = useState(() => (!initial.id && !features.customCadence && initial.cadenceDays === "" ? { ...initial, cadenceDays: "30" } : initial));
-  const [error, setError] = useState<string | null>(null);
+  const { pending, error, setError, run } = useFormAction("Could not save");
   // The owner's answer when a changed company name could be a rename or a move. No default: only they know.
   const [companyChange, setCompanyChange] = useState<"rename" | "move" | null>(null);
   const [unanswered, setUnanswered] = useState(false);
   const firstChoice = useRef<HTMLInputElement>(null);
-  const [pending, start] = useTransition();
   const set = <K extends keyof PersonFormValues>(k: K, val: PersonFormValues[K]) => setV((s) => ({ ...s, [k]: val }));
   // On an edit, the company they are linked to is the one the form opened with.
   const linked = v.id ? initial.company.trim() : "";
@@ -121,7 +96,6 @@ export function PersonForm({
   const suggested = defaultCadenceForRoles(v.roles, cadenceOverrides);
   const isLp = features.lpPipeline && (v.roles.includes("prospective_lp") || v.roles.includes("committed_lp"));
   const isDealSource = features.dealSources && v.roles.includes("deal_source");
-  const f = features;
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -134,19 +108,11 @@ export function PersonForm({
     }
     // A change of case or spacing alone is a correction of the company's name, so it needs no question.
     const change = edit.kind === "new" ? companyChange : edit.kind === "respell" ? "rename" : null;
-    start(async () => {
-      try {
-        if (v.id) {
-          await act(updatePerson, v.id, { ...toInput(v), companyWas: initial.company, ...(change ? { companyChange: change } : {}) });
-          router.push(`/people/${v.id}`);
-        } else {
-          const { id } = await act(createPerson, toInput(v));
-          router.push(`/people/${id}`);
-        }
-        router.refresh();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not save");
-      }
+    run(async () => {
+      let id = v.id;
+      if (id) await act(updatePerson, id, { ...toInput(v), companyWas: initial.company, ...(change ? { companyChange: change } : {}) });
+      else ({ id } = await act(createPerson, toInput(v)));
+      router.push(`/people/${id}`);
     });
   }
 
@@ -202,7 +168,7 @@ export function PersonForm({
           </p>
         )}
       </div>
-      {f.details && (
+      {features.details && (
         <>
           <Field id="title" label="Title" placeholder="Founder and CEO" value={v.title} onChange={(x) => set("title", x)} />
           <Field id="preferredName" label="Preferred name" value={v.preferredName} onChange={(x) => set("preferredName", x)} />
@@ -211,7 +177,7 @@ export function PersonForm({
           <Field id="location" label="Location" value={v.location} onChange={(x) => set("location", x)} />
         </>
       )}
-      {f.roles && (
+      {features.roles && (
       <div className="md:col-span-2">
         <span className="label">Roles</span>
         <div className="flex flex-wrap gap-2">
@@ -229,58 +195,46 @@ export function PersonForm({
         </div>
       </div>
       )}
-      {f.details && <Field id="tags" label="Tags (comma separated)" placeholder="fintech, seed, Berlin" value={v.tags} onChange={(x) => set("tags", x)} />}
-      {f.customCadence ? (
-        <div>
-          <label className="label" htmlFor="cadenceDays">Cadence in days</label>
-          <input
-            id="cadenceDays"
-            className="input"
-            type="number"
-            min={1}
-            inputMode="numeric"
-            placeholder={suggested ? `Default ${suggested}` : "No cadence"}
-            value={v.cadenceDays}
-            onChange={(e) => set("cadenceDays", e.target.value)}
-          />
-        </div>
+      {features.details && <Field id="tags" label="Tags (comma separated)" placeholder="fintech, seed, Berlin" value={v.tags} onChange={(x) => set("tags", x)} />}
+      {features.customCadence ? (
+        <Field
+          id="cadenceDays"
+          label="Cadence in days"
+          type="number"
+          min={1}
+          inputMode="numeric"
+          placeholder={suggested ? `Default ${suggested}` : "No cadence"}
+          value={v.cadenceDays}
+          onChange={(x) => set("cadenceDays", x)}
+        />
       ) : (
-        <div>
-          <label className="label" htmlFor="cadenceDays">How often would you like to be in touch?</label>
-          <select id="cadenceDays" className="input" value={v.cadenceDays} onChange={(e) => set("cadenceDays", e.target.value)}>
-            {CADENCE_PRESETS.map((c) => (
-              <option key={c.days} value={String(c.days)}>{c.label}</option>
-            ))}
-            {v.cadenceDays && !CADENCE_PRESETS.some((c) => String(c.days) === v.cadenceDays) && (
-              <option value={v.cadenceDays}>Every {v.cadenceDays} days</option>
-            )}
-            <option value="">No schedule, just keep a record</option>
-          </select>
-        </div>
+        <SelectField id="cadenceDays" label="How often would you like to be in touch?" value={v.cadenceDays} onChange={(x) => set("cadenceDays", x)}>
+          {CADENCE_PRESETS.map((c) => (
+            <option key={c.days} value={String(c.days)}>{c.label}</option>
+          ))}
+          {v.cadenceDays && !CADENCE_PRESETS.some((c) => String(c.days) === v.cadenceDays) && (
+            <option value={v.cadenceDays}>Every {v.cadenceDays} days</option>
+          )}
+          <option value="">No schedule, just keep a record</option>
+        </SelectField>
       )}
       {isLp && (
-        <div>
-          <label className="label" htmlFor="lpStage">LP stage</label>
-          <select id="lpStage" className="input" value={v.lpStage} onChange={(e) => set("lpStage", e.target.value as LpStage | "")}>
-            <option value="">Not set</option>
-            {LP_STAGES.map((s) => (
-              <option key={s} value={s}>{LP_STAGE_LABELS[s]}</option>
-            ))}
-          </select>
-        </div>
+        <SelectField id="lpStage" label="LP stage" value={v.lpStage} onChange={(x) => set("lpStage", x as LpStage | "")}>
+          <option value="">Not set</option>
+          {LP_STAGES.map((s) => (
+            <option key={s} value={s}>{LP_STAGE_LABELS[s]}</option>
+          ))}
+        </SelectField>
       )}
       {isDealSource && (
-        <div>
-          <label className="label" htmlFor="dealSourceQuality">Deal-source quality</label>
-          <select id="dealSourceQuality" className="input" value={v.dealSourceQuality} onChange={(e) => set("dealSourceQuality", e.target.value as DealSourceQuality | "")}>
-            <option value="">Not set</option>
-            {DEAL_SOURCE_QUALITIES.map((q) => (
-              <option key={q} value={q}>{q}</option>
-            ))}
-          </select>
-        </div>
+        <SelectField id="dealSourceQuality" label="Deal-source quality" value={v.dealSourceQuality} onChange={(x) => set("dealSourceQuality", x as DealSourceQuality | "")}>
+          <option value="">Not set</option>
+          {DEAL_SOURCE_QUALITIES.map((q) => (
+            <option key={q} value={q}>{q}</option>
+          ))}
+        </SelectField>
       )}
-      {f.details && (
+      {features.details && (
         <>
           <Field id="howWeMet" label="How we met" placeholder="A warm intro, a demo day, a cold email" value={v.howWeMet} onChange={(x) => set("howWeMet", x)} />
           <div className="md:col-span-2">
@@ -303,28 +257,5 @@ export function PersonForm({
         <button type="button" className="btn" onClick={() => router.back()}>Cancel</button>
       </div>
     </form>
-  );
-}
-
-function Field({
-  id,
-  label,
-  value,
-  onChange,
-  type = "text",
-  placeholder,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  type?: string;
-  placeholder?: string;
-}) {
-  return (
-    <div>
-      <label className="label" htmlFor={id}>{label}</label>
-      <input id={id} className="input" type={type} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
-    </div>
   );
 }

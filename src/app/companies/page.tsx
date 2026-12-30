@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { lastSpoke, roundAndSector } from "@/components/deal-display";
-import { COMPANY_KINDS, COMPANY_KIND_LABELS, DEAL_STAGE_LABELS, type CompanyKind } from "@/domain/enums";
+import { COMPANY_KINDS, COMPANY_KIND_LABELS, DEAL_STAGE_LABELS } from "@/domain/enums";
 import { LEVELS } from "@/domain/progression";
 import { safeTimeZone } from "@/lib/time";
 import { listCompanies, type CompanyRow } from "@/server/queries/companies";
@@ -17,7 +17,7 @@ export default async function CompaniesPage({ searchParams }: { searchParams: Pr
   const sp = await searchParams;
   const [{ features: f }, settings] = await Promise.all([getProgress(), getSettings()]);
   // Search, the kind filter and the archive arrive with the deal-flow tools; the list itself always shows (spec 0003).
-  const kind = f.dealFlow && (COMPANY_KINDS as readonly string[]).includes(sp.kind ?? "") ? (sp.kind as CompanyKind) : undefined;
+  const kind = f.dealFlow ? COMPANY_KINDS.find((k) => k === sp.kind) : undefined;
   const q = f.dealFlow ? sp.q?.trim() || undefined : undefined;
   const archived = f.dealFlow && sp.archived === "1";
   const rows = await listCompanies({ kind, q, archived });

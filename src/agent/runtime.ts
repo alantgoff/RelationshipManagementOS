@@ -269,7 +269,7 @@ async function processNext(deps: AgentDeps, userId: string, to: string, ready: S
     await markProcessed([first.id], { kind: command.kind === "reaction" ? "reaction" : "command" });
     try {
       const reply = await runCommand(deps, userId, first, command, deadline);
-      if (reply) await sendOut(deps, userId, to, reply.text, reply.kind, deadline);
+      if (reply !== null) await sendOut(deps, userId, to, reply, command.kind === "brief" ? "brief" : "command", deadline);
     } catch (err) {
       console.error("[agent] command failed", err);
       await sendOut(deps, userId, to, "Sorry, something broke on my side while doing that. Text \"why\" to see what I last changed.", "system", deadline).catch(() => {});
@@ -324,50 +324,45 @@ async function recordDraftAction(userId: string, messageId: string, tool: string
     .values({ userId, turnId: turn.id, tool, input: { draft_id: draftId }, ok: true, summary: done.summary, undo: done.undo as unknown as Record<string, unknown> });
 }
 
-async function runCommand(deps: AgentDeps, userId: string, m: StoredMessage, command: Command, deadline: number): Promise<{ text: string; kind: string } | null> {
+/** Do what a command asks. Returns the reply, or null when it needs none. */
+async function runCommand(deps: AgentDeps, userId: string, m: StoredMessage, command: Command, deadline: number): Promise<string | null> {
   const now = deps.now();
   switch (command.kind) {
     case "reaction":
       return null;
     case "help":
-      return { text: HELP_TEXT, kind: "command" };
+      return HELP_TEXT;
     case "stop":
       await updateAgentPrefs(userId, { proactiveEnabled: false });
-      return { text: "Okay, I won't message you first until you text \"start\". You can still text me anytime.", kind: "command" };
+      return "Okay, I won't message you first until you text \"start\". You can still text me anytime.";
     case "start": {
       const prefs = await getAgentPrefs(userId);
       await updateAgentPrefs(userId, { proactiveEnabled: true, pausedUntil: null });
-      return { text: `Back on. Your brief comes weekdays at ${prefs.briefTime}.`, kind: "command" };
+      return `Back on. Your brief comes weekdays at ${prefs.briefTime}.`;
     }
     case "pause": {
       const until = new Date(now.getTime() + command.minutes * 60_000);
       await updateAgentPrefs(userId, { pausedUntil: until });
       const label = command.minutes < 120 ? `${command.minutes} minutes` : command.minutes < 2880 ? `${Math.round(command.minutes / 60)} hours` : `${Math.round(command.minutes / 1440)} days`;
-      return { text: `Paused for ${label}. I won't message you first until then; text "start" to resume early.`, kind: "command" };
+      return `Paused for ${label}. I won't message you first until then; text "start" to resume early.`;
     }
     case "undo":
-      return { text: await undoLastTurn(userId), kind: "command" };
+      return undoLastTurn(userId);
     case "why":
-      return { text: await explainLastTurn(userId), kind: "command" };
+      return explainLastTurn(userId);
     case "brief": {
       const prefs = await getAgentPrefs(userId);
       const data = await gatherBriefData(userId, now, prefs.timezone);
-      if (briefIsEmpty(data)) return { text: "Nothing due and nobody going cold. Enjoy the quiet.", kind: "brief" };
+      if (briefIsEmpty(data)) return "Nothing due and nobody going cold. Enjoy the quiet.";
       const timeoutMs = Math.min(30_000, deadline - Date.now() - SEND_RESERVE_MS);
-      const text = timeoutMs < 3_000 ? renderBriefFallback(data) : (await composeBrief(deps.llm, data, timeoutMs)).text;
-      return { text, kind: "brief" };
+      return timeoutMs < 3_000 ? renderBriefFallback(data) : (await composeBrief(deps.llm, data, timeoutMs)).text;
     }
-    case "approve": {
-      const done = await approveDraft(userId, command.draftId, now);
-      if (!done) return { text: "That draft was already logged or discarded.", kind: "command" };
-      await recordDraftAction(userId, m.id, "approve_draft", command.draftId, done);
-      return { text: `Logged as sent to ${done.name}.`, kind: "command" };
-    }
+    case "approve":
     case "reject": {
-      const done = await rejectDraft(userId, command.draftId, now);
-      if (!done) return { text: "That draft was already logged or discarded.", kind: "command" };
-      await recordDraftAction(userId, m.id, "reject_draft", command.draftId, done);
-      return { text: `Discarded the draft to ${done.name}.`, kind: "command" };
+      const done = await (command.kind === "approve" ? approveDraft : rejectDraft)(userId, command.draftId, now);
+      if (!done) return "That draft was already logged or discarded.";
+      await recordDraftAction(userId, m.id, `${command.kind}_draft`, command.draftId, done);
+      return done.text;
     }
   }
 }

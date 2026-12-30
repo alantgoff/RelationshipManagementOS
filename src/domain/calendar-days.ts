@@ -1,4 +1,4 @@
-import { localDate, zonedParts } from "@/lib/time";
+import { addDays, dayWriter, localDate, localDayNumber, zonedParts } from "@/lib/time";
 
 /**
  * Calendar days in the owner's timezone, shared by the decision model and the
@@ -13,23 +13,21 @@ const dayNumber = (day: string) => Date.parse(`${day}T00:00:00Z`) / DAY_MS;
 
 /** Calendar days from `from` to `to` in `tz` (positive when `to` is later). */
 export function calendarDaysBetween(from: Date, to: Date, tz: string): number {
-  return Math.round(dayNumber(localDate(to, tz)) - dayNumber(localDate(from, tz)));
+  return localDayNumber(to, tz) - localDayNumber(from, tz);
 }
 
 /** Calendar days from today in `tz` to `day` (YYYY-MM-DD): 0 today, negative once it has passed. */
 export function daysUntil(day: string, now: Date, tz: string): number {
-  return Math.round(dayNumber(day) - dayNumber(localDate(now, tz)));
+  return Math.round(dayNumber(day) - localDayNumber(now, tz));
 }
 
 /** The calendar day `n` days after `d` in `tz`, as YYYY-MM-DD. */
 export function dayAfter(d: Date, n: number, tz: string): string {
-  return new Date((dayNumber(localDate(d, tz)) + n) * DAY_MS).toISOString().slice(0, 10);
+  return addDays(localDate(d, tz), n);
 }
 
 /** A YYYY-MM-DD day as a person would write it: "Mar 3". */
-export function shortDay(day: string): string {
-  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-}
+export const shortDay = dayWriter({ month: "short", day: "numeric" });
 
 /** The calendar quarter a moment falls in, in `tz`, as a count of quarters: the one before is one less. */
 export function quarterOf(at: Date, tz: string): number {

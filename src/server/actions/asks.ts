@@ -2,9 +2,10 @@
 
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { askCandidates, asks, companies, people } from "@/db/schema";
+import { askCandidates, asks, companies } from "@/db/schema";
 import { COMPANY_KIND_LABELS, type CandidateState } from "@/domain/enums";
 import { requireUserId } from "@/server/auth";
+import { ownedPerson } from "@/server/people-helpers";
 import { revalidateApp } from "@/server/revalidate";
 import { askFields, askInput, candidateNote, candidateStateInput, uuid, type AskFields, type AskInput } from "@/server/validation";
 import { UserError } from "@/server/user-error";
@@ -102,11 +103,7 @@ export async function addCandidate(askId: string, personId: string, note?: strin
   const ask = await ownedAsk(userId, askId);
   if (ask.status !== "open") throw new UserError(`"${ask.title}" is closed. Reopen it to add someone.`);
   const db = getDb();
-  const [person] = await db
-    .select({ id: people.id, fullName: people.fullName, companyId: people.companyId, archivedAt: people.archivedAt })
-    .from(people)
-    .where(and(eq(people.id, personId), eq(people.userId, userId)));
-  if (!person) throw new UserError("Person not found");
+  const person = await ownedPerson(db, userId, personId);
   if (person.archivedAt) throw new UserError(`${person.fullName} is archived. Restore them to put them forward.`);
   if (person.companyId === ask.companyId) throw new UserError(`${person.fullName} works at ${ask.company}. An ask is for someone outside the company.`);
   await db.insert(askCandidates).values({ userId, askId, personId, note: said }).onConflictDoNothing();

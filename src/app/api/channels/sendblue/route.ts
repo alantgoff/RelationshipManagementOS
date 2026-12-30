@@ -27,15 +27,8 @@ export async function POST(req: Request): Promise<Response> {
 
   const deps = defaultAgentDeps(adapter);
   const result = await receiveInbound(deps, msg);
-  if (result.status === "accepted" || result.status === "bound") {
-    const work = result.work;
-    after(async () => {
-      try {
-        await work();
-      } catch (err) {
-        console.error("[agent] background work failed", err);
-      }
-    });
+  if ("work" in result) {
+    after(() => result.work().catch((err) => console.error("[agent] background work failed", err)));
   }
   // Same response whether or not the sender is known, so the endpoint reveals nothing.
   return NextResponse.json({ ok: true });

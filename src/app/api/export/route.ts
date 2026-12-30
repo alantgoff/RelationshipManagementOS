@@ -18,8 +18,8 @@ function csvCell(v: unknown): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
-const csv = (lines: string[], filename: string) =>
-  new NextResponse(lines.join("\n"), {
+const csv = (filename: string, cols: readonly string[], rows: unknown[][]) =>
+  new NextResponse([cols, ...rows].map((row) => row.map(csvCell).join(",")).join("\n"), {
     headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${filename}"` },
   });
 
@@ -51,24 +51,18 @@ export async function GET(req: Request): Promise<Response> {
 
   if (format === "csv") {
     const cols = ["fullName", "preferredName", "email", "phone", "company", "title", "location", "howWeMet", "roles", "tags", "cadenceDays", "lpStage", "dealSourceQuality", "notes"] as const;
-    const lines = [cols.join(",")];
-    for (const p of ppl) {
-      lines.push(cols.map((c) => csvCell(c === "tags" ? tagsByPerson.get(p.id) ?? [] : p[c])).join(","));
-    }
-    return csv(lines, "people.csv");
+    return csv("people.csv", cols, ppl.map((p) => cols.map((c) => (c === "tags" ? tagsByPerson.get(p.id) : p[c]))));
   }
 
   if (format === "companies-csv") {
     // Who sent a deal is one of the owner's own people; a row reads by itself with their name.
     const names = new Map(ppl.map((p) => [p.id, p.fullName]));
     const cols = ["name", "kind", "website", "sector", "round", "location", "dealStage", "dealStageSince", "checkBackOn", "raisingUsd", "passReason", "sentBy", "archivedAt", "notes"];
-    const lines = [cols.join(",")];
-    for (const c of cos) {
+    const rows = cos.map((c) => {
       const sentBy = c.sourcePersonId ? names.get(c.sourcePersonId) : null;
-      const row = [c.name, c.kind, c.domain, c.sector, c.round, c.location, c.dealStage, c.dealStageSince, c.revisitOn, c.raisingUsd, c.passReason, sentBy, c.archivedAt, c.notes];
-      lines.push(row.map(csvCell).join(","));
-    }
-    return csv(lines, "companies.csv");
+      return [c.name, c.kind, c.domain, c.sector, c.round, c.location, c.dealStage, c.dealStageSince, c.revisitOn, c.raisingUsd, c.passReason, sentBy, c.archivedAt, c.notes];
+    });
+    return csv("companies.csv", cols, rows);
   }
 
   const body = {

@@ -123,4 +123,20 @@ test.describe("v1 acceptance criteria", () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     expect(overflow).toBe(false);
   });
+
+  test("a conversation that fails to save after its form is closed still says so", async ({ page }) => {
+    await createPerson(page, uniq("Closed Early"));
+    await page.route("**/people/**", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      await new Promise((r) => setTimeout(r, 500));
+      await route.abort();
+    });
+    await page.getByRole("button", { name: "Log interaction" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Summary").fill("Coffee");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId("action-error")).toContainText("No connection");
+  });
 });

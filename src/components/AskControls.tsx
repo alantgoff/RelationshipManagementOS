@@ -1,12 +1,13 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useId, useState, useTransition } from "react";
+import { useId, useState } from "react";
 import { ASK_KINDS, ASK_KIND_LABELS, CANDIDATE_MOVE_LABELS, CANDIDATE_NEXT, CANDIDATE_STATES, CANDIDATE_STATE_LABELS, type AskKind, type CandidateState } from "@/domain/enums";
 import { act } from "@/lib/act";
 import { addCandidate, closeAsk, createAsk, removeCandidate, reopenAsk, setCandidateState, updateAsk } from "@/server/actions/asks";
+import type { AskFields } from "@/server/validation";
 import { useMoveNotice } from "./DealControls";
-import { useAction, usePressed } from "./QuickControls";
+import { Field, SelectField, useFormAction } from "./FormParts";
+import { ActionButton, MoveButton, useAction } from "./QuickControls";
 
 /**
  * Controls for what a company needs and who might help (spec 0008 section 4).
@@ -24,17 +25,15 @@ const EXAMPLES: Record<AskKind, string> = {
 };
 
 interface FormProps {
-  /** Where a new ask goes, or the ask being edited. */
-  target: { companyId: string } | { askId: string };
-  initial?: { kind: AskKind; title: string; detail: string | null };
+  /** The ask being edited; a new one has none. */
+  initial?: AskFields;
+  save: (fields: AskFields) => Promise<unknown>;
   onDone: () => void;
 }
 
-function AskForm({ target, initial, onDone }: FormProps) {
+function AskForm({ initial, save, onDone }: FormProps) {
   const uid = useId();
-  const router = useRouter();
-  const [pending, start] = useTransition();
-  const [error, setError] = useState<string | null>(null);
+  const { pending, error, setError, run } = useFormAction("That didn't save. Try again.");
   const [kind, setKind] = useState<AskKind>(initial?.kind ?? "hire");
   const [title, setTitle] = useState(initial?.title ?? "");
   const [detail, setDetail] = useState(initial?.detail ?? "");
@@ -45,30 +44,17 @@ function AskForm({ target, initial, onDone }: FormProps) {
       onSubmit={(e) => {
         e.preventDefault();
         setError(null);
-        start(async () => {
-          try {
-            const fields = { kind, title, detail };
-            if ("askId" in target) await act(updateAsk, target.askId, fields);
-            else await act(createAsk, { ...fields, companyId: target.companyId });
-            onDone();
-            router.refresh();
-          } catch (err) {
-            setError(err instanceof Error ? err.message : "That didn't save. Try again.");
-          }
+        run(async () => {
+          await save({ kind, title, detail });
+          onDone();
         });
       }}
     >
       <div className="grid gap-3 sm:grid-cols-[max-content_1fr]">
-        <div>
-          <label className="label" htmlFor={`${uid}-kind`}>They need</label>
-          <select id={`${uid}-kind`} className="input sm:w-auto" value={kind} onChange={(e) => setKind(e.target.value as AskKind)}>
-            {ASK_KINDS.map((k) => <option key={k} value={k}>{ASK_KIND_LABELS[k]}</option>)}
-          </select>
-        </div>
-        <div>
-          <label className="label" htmlFor={`${uid}-title`}>In a few words</label>
-          <input id={`${uid}-title`} className="input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder={EXAMPLES[kind]} required autoFocus />
-        </div>
+        <SelectField id={`${uid}-kind`} label="They need" className="input sm:w-auto" value={kind} onChange={(x) => setKind(x as AskKind)}>
+          {ASK_KINDS.map((k) => <option key={k} value={k}>{ASK_KIND_LABELS[k]}</option>)}
+        </SelectField>
+        <Field id={`${uid}-title`} label="In a few words" value={title} onChange={setTitle} maxLength={200} placeholder={EXAMPLES[kind]} required autoFocus />
       </div>
       <div>
         <label className="label" htmlFor={`${uid}-detail`}>What would make someone right (optional)</label>
@@ -86,7 +72,7 @@ function AskForm({ target, initial, onDone }: FormProps) {
 /** "+ Ask": opens the form in place. Names the company where a page holds several. */
 export function AddAsk({ companyId, company, primary = false }: { companyId: string; company: string; primary?: boolean }) {
   const [open, setOpen] = useState(false);
-  if (open) return <AskForm target={{ companyId }} onDone={() => setOpen(false)} />;
+  if (open) return <AskForm save={(fields) => act(createAsk, { ...fields, companyId })} onDone={() => setOpen(false)} />;
   return (
     <div>
       <button type="button" className={`btn ${primary ? "btn-primary" : "py-1 min-h-8"}`} onClick={() => setOpen(true)}>
@@ -102,7 +88,7 @@ const QUIET_LINK = "text-sm text-muted underline hover:text-foreground";
 export function AskActions({ askId, kind, title, detail }: { askId: string; kind: AskKind; title: string; detail: string | null }) {
   const { pending, run } = useAction();
   const [editing, setEditing] = useState(false);
-  if (editing) return <AskForm target={{ askId }} initial={{ kind, title, detail }} onDone={() => setEditing(false)} />;
+  if (editing) return <AskForm initial={{ kind, title, detail }} save={(fields) => act(updateAsk, askId, fields)} onDone={() => setEditing(false)} />;
   const about = <span className="sr-only">: {title}</span>;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -114,49 +100,26 @@ export function AskActions({ askId, kind, title, detail }: { askId: string; kind
 }
 
 export function ReopenAskButton({ askId, title }: { askId: string; title: string }) {
-  const { pending, run } = useAction();
-  return (
-    <button type="button" className={QUIET_LINK} disabled={pending} onClick={() => run(() => act(reopenAsk, askId))}>
-      Reopen<span className="sr-only">: {title}</span>
-    </button>
-  );
+  return <ActionButton className={QUIET_LINK} action={() => act(reopenAsk, askId)}>Reopen<span className="sr-only">: {title}</span></ActionButton>;
 }
 
 /** Moves someone from the state the page showed, and says so when a tap on a stale page moved nothing. */
 function useCandidateMove(candidateId: string, name: string) {
-  const { pending, run } = useAction();
   const say = useMoveNotice();
-  const move = (from: CandidateState, to: CandidateState) =>
-    run(async () => {
-      const { moved, state } = await act(setCandidateState, candidateId, from, to);
-      if (moved || state === to) say(null);
-      else say(state ? `${name} was already at ${CANDIDATE_STATE_LABELS[state]}. Nothing changed.` : `${name} is no longer on this ask. Nothing changed.`);
-    });
-  const remove = () =>
-    run(async () => {
-      const { state } = await act(removeCandidate, candidateId);
-      say(state ? `${name} is already at ${CANDIDATE_STATE_LABELS[state]}, so they stay on this ask.` : null);
-    });
-  return { pending, move, remove };
+  return async (from: CandidateState, to: CandidateState) => {
+    const { moved, state } = await act(setCandidateState, candidateId, from, to);
+    if (moved || state === to) say(null);
+    else say(state ? `${name} was already at ${CANDIDATE_STATE_LABELS[state]}. Nothing changed.` : `${name} is no longer on this ask. Nothing changed.`);
+  };
 }
 
 /** The one-tap move of someone on an ask: "Asked them", "Intro made", "They helped". */
-export function MoveCandidateButton({ candidateId, name, from, to, className = "btn" }: { candidateId: string; name: string; from: CandidateState; to: CandidateState; className?: string }) {
-  const { pending, move } = useCandidateMove(candidateId, name);
-  const { onPointerDown, taken } = usePressed({ from, to });
+export function MoveCandidateButton({ candidateId, name, from, to, className }: { candidateId: string; name: string; from: CandidateState; to: CandidateState; className?: string }) {
+  const move = useCandidateMove(candidateId, name);
   return (
-    <button
-      type="button"
-      className={className}
-      disabled={pending}
-      onPointerDown={onPointerDown}
-      onClick={(e) => {
-        const t = taken(e);
-        move(t.from, t.to);
-      }}
-    >
+    <MoveButton from={from} to={to} move={move} className={className}>
       {CANDIDATE_MOVE_LABELS[to]}<span className="sr-only">: {name}</span>
-    </button>
+    </MoveButton>
   );
 }
 
@@ -166,7 +129,13 @@ export function MoveCandidateButton({ candidateId, name, from, to, className = "
  * an idea can be taken off altogether.
  */
 export function CandidateControls({ candidateId, name, state, introduced }: { candidateId: string; name: string; state: CandidateState; introduced: boolean }) {
-  const { pending, move, remove } = useCandidateMove(candidateId, name);
+  const { pending, run } = useAction();
+  const say = useMoveNotice();
+  const move = useCandidateMove(candidateId, name);
+  const remove = async () => {
+    const { state: left } = await act(removeCandidate, candidateId);
+    say(left ? `${name} is already at ${CANDIDATE_STATE_LABELS[left]}, so they stay on this ask.` : null);
+  };
   const next = CANDIDATE_NEXT[state];
   const about = <span className="sr-only">: {name}</span>;
   // One step back, for a tap that was a mistake. From "No fit" that is the intro, where one was made.
@@ -174,26 +143,26 @@ export function CandidateControls({ candidateId, name, state, introduced }: { ca
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
       {next && <MoveCandidateButton candidateId={candidateId} name={name} from={state} to={next} className="btn py-1 min-h-8" />}
-      {next && <button type="button" className={QUIET_LINK} disabled={pending} onClick={() => move(state, "no_fit")}>No fit{about}</button>}
-      {back && <button type="button" className={QUIET_LINK} disabled={pending} onClick={() => move(state, back)}>Back to {CANDIDATE_STATE_LABELS[back].toLowerCase()}{about}</button>}
-      {state === "idea" && <button type="button" className={QUIET_LINK} disabled={pending} onClick={remove}>Remove{about}</button>}
+      {next && <button type="button" className={QUIET_LINK} disabled={pending} onClick={() => run(() => move(state, "no_fit"))}>No fit{about}</button>}
+      {back && <button type="button" className={QUIET_LINK} disabled={pending} onClick={() => run(() => move(state, back))}>Back to {CANDIDATE_STATE_LABELS[back].toLowerCase()}{about}</button>}
+      {state === "idea" && <button type="button" className={QUIET_LINK} disabled={pending} onClick={() => run(remove)}>Remove{about}</button>}
     </span>
   );
 }
 
 export function AddCandidateButton({ askId, personId, name }: { askId: string; personId: string; name: string }) {
-  const { pending, run } = useAction();
   return (
-    <button type="button" className="btn shrink-0 py-1 min-h-8" disabled={pending} onClick={() => run(() => act(addCandidate, askId, personId))}>
+    <ActionButton className="btn shrink-0 py-1 min-h-8" action={() => act(addCandidate, askId, personId)}>
       Add<span className="sr-only"> {name}</span>
-    </button>
+    </ActionButton>
   );
 }
 
-/** Anyone in the network, not only those the app suggests. `people` is already without those on the ask or at the company. */
-export function AddSomeoneElse({ askId, title, people }: { askId: string; title: string; people: { id: string; fullName: string }[] }) {
+/** Anyone in the network, not only those the app suggests. `people` is one list for every ask on the page, without those at the company; `already` are on this ask. */
+export function AddSomeoneElse({ askId, title, people: everyone, already }: { askId: string; title: string; people: { id: string; fullName: string }[]; already: string[] }) {
   const { pending, run } = useAction();
   const [personId, setPersonId] = useState("");
+  const people = everyone.filter((p) => !already.includes(p.id));
   if (people.length === 0) return null;
   // Added since it was picked: back to nobody.
   const picked = people.some((p) => p.id === personId) ? personId : "";

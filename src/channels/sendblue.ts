@@ -77,14 +77,12 @@ export function createSendblueAdapter(cfg: SendblueConfig): ChannelAdapter {
       body: JSON.stringify({ ...body, ...(cfg.fromNumber ? { from_number: cfg.fromNumber } : {}) }),
     });
     const text = await res.text();
-    let json: Record<string, unknown> = {};
-    try {
-      json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-    } catch {
-      json = { raw: text };
-    }
     if (!res.ok) throw new Error(`Sendblue ${path} failed: HTTP ${res.status} ${text.slice(0, 300)}`);
-    return json;
+    try {
+      return text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      return {}; // Accepted, with an answer that isn't JSON: there is no message id to read.
+    }
   }
 
   const toResult = (json: Record<string, unknown>): SendResult => ({
@@ -122,10 +120,6 @@ export function createSendblueAdapter(cfg: SendblueConfig): ChannelAdapter {
 
     async sendText(to, text) {
       return toResult(await post("/api/send-message", { number: to, content: text }));
-    },
-
-    async sendMedia(to, mediaUrl, caption) {
-      return toResult(await post("/api/send-message", { number: to, media_url: mediaUrl, ...(caption ? { content: caption } : {}) }));
     },
 
     async sendTyping(to) {

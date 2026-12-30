@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { askCandidates, companies, interactions, people, personTags, reminders } from "@/db/schema";
@@ -204,34 +204,24 @@ export async function advanceLpStage(
   return result;
 }
 
-export async function setDealSourceQuality(id: string, quality: DealSourceQuality | null): Promise<void> {
+/** Write these fields of the owner's person. Nothing happens when `only` does not hold, or they are not the owner's. */
+async function patchPerson(id: string, set: Pick<Partial<typeof people.$inferInsert>, "dealSourceQuality" | "archivedAt">, only?: SQL): Promise<void> {
   const userId = await requireUserId();
   uuid.parse(id);
-  await getDb()
-    .update(people)
-    .set({ dealSourceQuality: quality, updatedAt: new Date() })
-    .where(and(eq(people.id, id), eq(people.userId, userId)));
+  await getDb().update(people).set({ ...set, updatedAt: new Date() }).where(and(eq(people.id, id), eq(people.userId, userId), only));
   revalidateApp([`/people/${id}`]);
+}
+
+export async function setDealSourceQuality(id: string, quality: DealSourceQuality | null): Promise<void> {
+  await patchPerson(id, { dealSourceQuality: quality });
 }
 
 export async function archivePerson(id: string): Promise<void> {
-  const userId = await requireUserId();
-  uuid.parse(id);
-  await getDb()
-    .update(people)
-    .set({ archivedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(people.id, id), eq(people.userId, userId)));
-  revalidateApp([`/people/${id}`]);
+  await patchPerson(id, { archivedAt: new Date() });
 }
 
 export async function restorePerson(id: string): Promise<void> {
-  const userId = await requireUserId();
-  uuid.parse(id);
-  await getDb()
-    .update(people)
-    .set({ archivedAt: null, updatedAt: new Date() })
-    .where(and(eq(people.id, id), eq(people.userId, userId), isNotNull(people.archivedAt)));
-  revalidateApp([`/people/${id}`]);
+  await patchPerson(id, { archivedAt: null }, isNotNull(people.archivedAt));
 }
 
 /**
@@ -255,10 +245,7 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
     if (!target || !source) throw new UserError("Person not found");
 
     await tx.update(interactions).set({ personId: targetId }).where(eq(interactions.personId, sourceId));
-    await tx
-      .update(interactions)
-      .set({ introducedPersonId: targetId })
-      .where(eq(interactions.introducedPersonId, sourceId));
+    await tx.update(interactions).set({ introducedPersonId: targetId }).where(eq(interactions.introducedPersonId, sourceId));
     await tx.update(reminders).set({ personId: targetId }).where(eq(reminders.personId, sourceId));
     // Put forward for the same ask as both records, they are one candidate now: the record that got further stands.
     const reached = (s: CandidateState) => ["idea", "no_fit", "asked", "introduced", "helped"].indexOf(s);
@@ -275,15 +262,8 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
       .set({ sourcePersonId: targetId })
       .where(and(eq(companies.sourcePersonId, sourceId), eq(companies.userId, userId)));
 
-    const sourceTagIds = (
-      await tx.select({ tagId: personTags.tagId }).from(personTags).where(eq(personTags.personId, sourceId))
-    ).map((r) => r.tagId);
-    if (sourceTagIds.length) {
-      await tx
-        .insert(personTags)
-        .values(sourceTagIds.map((tagId) => ({ personId: targetId, tagId })))
-        .onConflictDoNothing();
-    }
+    const theirTags = await tx.select({ tagId: personTags.tagId }).from(personTags).where(eq(personTags.personId, sourceId));
+    if (theirTags.length) await tx.insert(personTags).values(theirTags.map(({ tagId }) => ({ personId: targetId, tagId }))).onConflictDoNothing();
 
     const roles = [...new Set([...target.roles, ...source.roles])];
     const fill = <K extends keyof typeof target>(k: K) => target[k] ?? source[k];
@@ -322,14 +302,4 @@ export async function mergePeople(targetId: string, sourceId: string): Promise<v
   });
 
   revalidateApp([`/people/${targetId}`, `/people/${sourceId}`]);
-}
-
-/** Count helper used by tests and the people page header. */
-export async function countPeople(): Promise<number> {
-  const userId = await requireUserId();
-  const [row] = await getDb()
-    .select({ n: sql<number>`count(*)` })
-    .from(people)
-    .where(eq(people.userId, userId));
-  return Number(row?.n ?? 0);
 }

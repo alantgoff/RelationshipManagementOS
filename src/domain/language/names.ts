@@ -34,6 +34,7 @@ interface Match {
 }
 
 const TYPO = 60;
+const recentFirst = (a: Match, b: Match) => (b.person.lastInteractionAt?.getTime() ?? 0) - (a.person.lastInteractionAt?.getTime() ?? 0);
 
 /** How well a run of written words names a person; 0 when it does not. */
 function scoreOf(p: KnownPerson, run: readonly string[]): number {
@@ -87,13 +88,14 @@ export function findPeople(text: string, input: FindPeopleInput): PersonRef[] {
         return { person, score: score && score + bonus, typo: score === TYPO };
       })
       .filter((m) => m.score > 0)
-      .sort((a, b) => b.score - a.score || (b.person.lastInteractionAt?.getTime() ?? 0) - (a.person.lastInteractionAt?.getTime() ?? 0));
+      .sort((a, b) => b.score - a.score || recentFirst(a, b));
   };
   const inSlot = (at: Word) => {
     const before = text.slice(0, at.start);
     return NEW_SLOTS.some((re) => re.test(before)) && !NOT_A_PERSON_NEXT.test(before);
   };
-  const add = (at: Word[], matches: Match[], fallback?: string) => {
+  const acts = (at: Word[]) => PERSON_VERB.test(text.slice(at[at.length - 1].end));
+  const add = (at: Word[], matches: Match[]): number => {
     const span = { start: at[0].start, end: at[at.length - 1].end };
     const mention = text.slice(span.start, span.end);
     const [best, next] = matches;
@@ -101,57 +103,39 @@ export function findPeople(text: string, input: FindPeopleInput): PersonRef[] {
     if (!typo && (!next || best.score - next.score >= 15)) {
       found.push({ mention, span, status: "known", personId: best.person.id, label: best.person.fullName, candidates: [] });
     } else if (typo && matches.length === 1) {
-      found.push({ mention, span, status: "maybe", candidates: [{ id: best.person.id, label: label(best.person) }], newPerson: { fullName: fallback ?? upperFirst(mention) } });
+      found.push({ mention, span, status: "maybe", candidates: [{ id: best.person.id, label: label(best.person) }], newPerson: { fullName: upperFirst(mention) } });
     } else {
-      const close = matches.filter((m) => best.score - m.score < 15);
-      const recent = close.sort((a, b) => (b.person.lastInteractionAt?.getTime() ?? 0) - (a.person.lastInteractionAt?.getTime() ?? 0));
-      found.push({ mention, span, status: "ambiguous", candidates: recent.map((m) => ({ id: m.person.id, label: label(m.person) })), newPerson: { fullName: mention } });
+      const close = matches.filter((m) => best.score - m.score < 15).sort(recentFirst);
+      found.push({ mention, span, status: "ambiguous", candidates: close.map((m) => ({ id: m.person.id, label: label(m.person) })), newPerson: { fullName: mention } });
     }
+    return at.length;
   };
 
-  for (let i = 0; i < words.length; ) {
+  for (let i = 0; i < words.length; ) i += readName(i) || 1;
+
+  /** Reads the name that starts at a word, if one does. Returns how many words it dealt with, as every "add" here does. */
+  function readName(i: number): number {
     const run = runs.find((r) => r[0].start === words[i].start);
     // A capitalised name is read whole: "Priya Nakamura" is not the Priya on file.
     if (run && run.length > 1) {
       const whole = known(run);
-      if (whole.length) {
-        add(run, whole);
-        i += run.length;
-        continue;
-      }
+      if (whole.length) return add(run, whole);
       // "Will Dana" and the like: the first word was not part of a name.
       const everyday = WORD_NAMES.has(run[0].key) && !NAME_NEXT.test(text.slice(0, run[0].start));
-      if (everyday && known([run[1]]).length) {
-        i += 1;
-        continue;
-      }
-      if (known([run[0]]).some((m) => !m.typo) || inSlot(run[0]) || PERSON_VERB.test(text.slice(run[run.length - 1].end)) || followsPerson(run[0])) {
-        addNew(run);
-        i += run.length;
-        continue;
-      }
+      if (everyday && known([run[1]]).length) return 1;
+      if (known([run[0]]).some((m) => !m.typo) || inSlot(run[0]) || acts(run) || followsPerson(run[0])) return addNew(run);
     }
-    let taken = 0;
     for (const n of [3, 2, 1]) {
       const at = words.slice(i, i + n);
       if (at.length < n || !at.every((w, k) => k === 0 || /^\.? $/.test(text.slice(at[k - 1].end, w.start)))) continue;
       if (n === 1 && !nameHere(at[0])) continue;
       const matches = known(at);
       // A near miss counts only where a name fits: "Diana" for Dana, never "plans" for Hans.
-      if (!matches.length || (matches[0].typo && !(at[0].capital && (inSlot(at[0]) || PERSON_VERB.test(text.slice(at[n - 1].end)))))) continue;
-      add(at, matches);
-      taken = n;
-      break;
+      if (!matches.length || (matches[0].typo && !(at[0].capital && (inSlot(at[0]) || acts(at))))) continue;
+      return add(at, matches);
     }
-    if (!taken && run) {
-      const ends = run[run.length - 1].end;
-      if (inSlot(run[0]) || followsPerson(run[0]) || (PERSON_VERB.test(text.slice(ends)) && !WORD_NAMES.has(run[0].key))) {
-        addNew(run);
-        taken = run.length;
-      }
-    }
-    if (!taken && lower) taken = addLowerCase(i);
-    i += taken || 1;
+    if (run && (inSlot(run[0]) || followsPerson(run[0]) || (acts(run) && !WORD_NAMES.has(run[0].key)))) return addNew(run);
+    return lower ? addLowerCase(i) : 0;
   }
 
   /** An everyday word is a name only where a name fits. */
@@ -166,10 +150,11 @@ export function findPeople(text: string, input: FindPeopleInput): PersonRef[] {
     const prev = found[found.length - 1];
     return prev?.span != null && /^,?\s*(?:and|&|,)\s*$/i.test(text.slice(prev.span.end, w.start));
   }
-  function addNew(run: Word[]): void {
+  function addNew(run: Word[]): number {
     const span = { start: run[0].start, end: run[run.length - 1].end };
     const mention = text.slice(span.start, span.end);
     found.push({ mention, span, status: "new", candidates: [], newPerson: { fullName: mention } });
+    return run.length;
   }
   /** With no capitals to go by, only "with {x}" and the ends of an intro name someone new, and never surely. */
   function addLowerCase(i: number): number {

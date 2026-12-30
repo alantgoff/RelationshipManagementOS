@@ -2,9 +2,9 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { AddAsk } from "@/components/AskControls";
 import { askHref, candidateStanding, roundAndSector } from "@/components/deal-display";
+import { Locked } from "@/components/DealFlowLocked";
 import { HealthBadge } from "@/components/HealthBadge";
 import { ago, plural } from "@/domain/phrases";
-import { levelInfo, LEVELS } from "@/domain/progression";
 import { portfolioBoard, QUIET_FOUNDER_DAYS, type AskView, type HelpGiven, type PortfolioCompany, type PortfolioContact } from "@/server/queries/asks";
 import { getProgress } from "@/server/queries/progress";
 
@@ -19,7 +19,7 @@ export default async function PortfolioPage() {
   if (!f.portfolio) {
     return (
       <div className="grid gap-6">
-        <PortfolioLocked />
+        <Locked feature="portfolio" title="Portfolio" testId="portfolio-locked">What your companies need, and who you know that can help, arrives with</Locked>
         {companies.length > 0 && <CompanyList companies={companies} controls={false} />}
       </div>
     );
@@ -159,18 +159,5 @@ function AskLine({ ask: a, controls }: { ask: AskView; controls: boolean }) {
       </p>
       {who && <p className="text-xs text-muted">{who}</p>}
     </li>
-  );
-}
-
-function PortfolioLocked() {
-  const at = levelInfo(LEVELS.find((l) => l.unlocks.includes("portfolio"))?.number ?? 1);
-  return (
-    <div className="card grid gap-2 max-w-xl" data-testid="portfolio-locked">
-      <h1 className="text-xl font-semibold">Portfolio unlocks at level {at.number}</h1>
-      <p className="text-sm text-muted">
-        What your companies need, and who you know that can help, arrives with &ldquo;{at.name}&rdquo;. Your progress is on{" "}
-        <Link href="/" className="underline">This week</Link>, or turn on every feature in <Link href="/settings" className="underline">Settings</Link>.
-      </p>
-    </div>
   );
 }

@@ -1,8 +1,8 @@
-import { and, eq, gte, inArray, min, ne } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { and, eq, gte, min, ne } from "drizzle-orm";
+import { getDb, idIn } from "@/db/client";
 import { interactions } from "@/db/schema";
 import { learnCapacity, type Capacity } from "@/domain/capacity";
-import { HISTORY_LOOKBACK_DAYS, learnHistory, type Learned, type Touch } from "@/domain/history";
+import { HISTORY_LOOKBACK_DAYS, learnHistory, type Learned } from "@/domain/history";
 import { requireUserId } from "@/server/auth";
 
 /**
@@ -25,18 +25,13 @@ export async function learnedFor(
   const userId = await requireUserId();
   const out = new Map<string, Learned>();
   if (base.length === 0) return out;
-  const ids = base.map((p) => p.id);
   const since = new Date(now.getTime() - (HISTORY_LOOKBACK_DAYS + BOUNDARY_DAYS) * DAY_MS);
   const rows = await getDb()
     .select({ personId: interactions.personId, type: interactions.type, at: interactions.occurredAt })
     .from(interactions)
-    .where(and(eq(interactions.userId, userId), inArray(interactions.personId, ids), gte(interactions.occurredAt, since)));
-  const touches = new Map<string, Touch[]>();
-  for (const r of rows) {
-    const list = touches.get(r.personId);
-    if (list) list.push(r);
-    else touches.set(r.personId, [r]);
-  }
+    // A note is not a conversation, and nothing is learned from one.
+    .where(and(eq(interactions.userId, userId), ne(interactions.type, "note"), idIn(interactions.personId, base.map((p) => p.id)), gte(interactions.occurredAt, since)));
+  const touches = Map.groupBy(rows, (r) => r.personId);
   for (const p of base) {
     // Trust restarts when the schedule last really changed, not on any other edit (spec 0005 1.7).
     // A record with no change on file counts from the day it was added, so a backfilled history is not trusted at once.

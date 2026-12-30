@@ -200,12 +200,9 @@ export function featuresAt(level: number, showAll = false): FeatureFlags {
   return Object.fromEntries(FEATURES.map((f) => [f, on.has(f)])) as FeatureFlags;
 }
 
-export interface GoalProgress {
-  label: string;
+export interface GoalProgress extends Omit<Goal, "stat"> {
   current: number;
-  target: number;
   done: boolean;
-  href: string;
 }
 
 export interface NextLevel {
@@ -219,7 +216,7 @@ export interface NextLevel {
 export function nextLevel(level: number, stats: ProgressStats): NextLevel | null {
   const next = LEVELS.find((l) => l.number === level + 1);
   if (!next) return null;
-  const goals = next.goals.map((g) => ({ label: g.label, current: Math.min(stats[g.stat], g.target), target: g.target, done: stats[g.stat] >= g.target, href: g.href }));
+  const goals = next.goals.map(({ stat, ...g }) => ({ ...g, current: Math.min(stats[stat], g.target), done: stats[stat] >= g.target }));
   return { level: next, goals, ready: goals.every((g) => g.done) };
 }
 

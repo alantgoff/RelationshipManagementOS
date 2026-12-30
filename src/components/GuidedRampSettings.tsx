@@ -1,24 +1,7 @@
-"use client";
-
-import { useRouter } from "next/navigation";
-import { useTransition } from "react";
-import { setShowAllFeatures } from "@/server/actions/progress";
-import { act } from "@/lib/act";
-import { reportActionError } from "./ActionError";
+import { ShowAllButton } from "./RampFooter";
 
 /** Switch between the guided ramp (spec 0003) and showing every feature. */
 export function GuidedRampSettings({ level, maxLevel, levelName, showAll }: { level: number; maxLevel: number; levelName: string; showAll: boolean }) {
-  const router = useRouter();
-  const [pending, start] = useTransition();
-  const toggle = (next: boolean) =>
-    start(async () => {
-      try {
-        await act(setShowAllFeatures, next);
-        router.refresh();
-      } catch (err) {
-        reportActionError(err);
-      }
-    });
   return (
     <div className="grid gap-2">
       <p className="text-sm text-muted">
@@ -30,15 +13,9 @@ export function GuidedRampSettings({ level, maxLevel, levelName, showAll }: { le
       </p>
       <div>
         {showAll ? (
-          <button type="button" className="btn" disabled={pending} onClick={() => toggle(false)}>
-            Back to the guided ramp
-          </button>
+          <ShowAllButton show={false}>Back to the guided ramp</ShowAllButton>
         ) : (
-          level < maxLevel && (
-            <button type="button" className="btn" disabled={pending} onClick={() => toggle(true)}>
-              Show everything now
-            </button>
-          )
+          level < maxLevel && <ShowAllButton show>Show everything now</ShowAllButton>
         )}
       </div>
     </div>

@@ -44,47 +44,37 @@ export interface Clause extends Span {
   text: string;
 }
 
-/** [start, end) of quoted and bracketed text, which is never split. */
-function shut(text: string): Span[] {
-  return [...text.matchAll(/"[^"\n]*"|“[^”\n]*”|\([^)\n]*\)/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
-}
-
 /** Something was said before the comma: more than names and joining words. */
 const saysSomething = (left: string) => /[a-z]{2,}/i.test(left.replace(new RegExp(`${PERSON}|${COMPANY}`, "g"), " ").replace(/\b(?:and|with|then|also|but|so|ok|okay)\b/gi, " "));
 
 export function splitClauses(masked: string): Clause[] {
-  const inside = shut(masked);
-  const isShut = (i: number) => inside.some((s) => i > s.start && i < s.end);
-  const cuts: { end: number; next: number }[] = [];
+  // Quoted and bracketed text is never split.
+  const shut = [...masked.matchAll(/"[^"\n]*"|“[^”\n]*”|\([^)\n]*\)/g)];
+  const isShut = (i: number) => shut.some((m) => i > m.index && i < m.index + m[0].length);
+  const out: Clause[] = [];
   let start = 0;
+  /** Ends the clause under way at `end`, trimmed, and starts the next one at `next`. */
+  const cut = (end: number, next: number) => {
+    let [a, b] = [start, end];
+    while (a < b && /[\s,\-–—]/.test(masked[a])) a++;
+    while (b > a && /[\s,]/.test(masked[b - 1])) b--;
+    if (b > a) out.push({ text: masked.slice(a, b), start: a, end: b });
+    start = next;
+  };
   for (let i = 0; i < masked.length; i++) {
     if (isShut(i)) continue;
     const ch = masked[i];
     if (ch === "\n" || ch === ";" || ch === "!" || ch === "?" || (ch === "." && /^(?:\s|$)/.test(masked.slice(i + 1)) && !ABBREVIATION.test(masked.slice(start, i)))) {
-      cuts.push({ end: i, next: i + 1 });
-      start = i + 1;
+      cut(i, i + 1);
       continue;
     }
     if (ch !== "," && !/\s/.test(ch)) continue;
     const joint = SOFT.exec(masked.slice(i));
     if (!joint) continue;
     const next = i + joint[0].length;
-    if (opens(masked.slice(next)) && saysSomething(masked.slice(start, i))) {
-      cuts.push({ end: i, next });
-      start = next;
-    }
+    if (opens(masked.slice(next)) && saysSomething(masked.slice(start, i))) cut(i, next);
     i = next - 1;
   }
-  cuts.push({ end: masked.length, next: masked.length });
-  const out: Clause[] = [];
-  let from = 0;
-  for (const c of cuts) {
-    let a = from;
-    let b = c.end;
-    while (a < b && /[\s,\-–—]/.test(masked[a])) a++;
-    while (b > a && /[\s,]/.test(masked[b - 1])) b--;
-    if (b > a) out.push({ text: masked.slice(a, b), start: a, end: b });
-    from = c.next;
-  }
+  cut(masked.length, masked.length);
   return out;
 }

@@ -3,15 +3,6 @@ import type { CompanyKind, DealStage, InteractionType, Role, Round } from "@/dom
 /**
  * The contract between the reader, the surfaces that show its reading and the
  * code that saves it (spec 0006). Pure data: nothing here touches the database.
- *
- * The modules beside this file export:
- *   capture.ts    parseCapture(text, input): CapturePlan
- *   resolve.ts    resolvePlan(plan, choices): ConfirmedPlan | { missing: string[] }
- *   describe.ts   describePlan(plan, today): PreviewLine[]
- *   when.ts       whenHappened(clause, today): WhenHit | null
- *   names.ts      findPeople(text, input): PersonRef[]
- *   companies.ts  findCompanies(text, companies, choices?): CompanyRef[]
- *   questions.ts  readQuestion(text, people): Question | null
  */
 
 /** One of the owner's people, as the reader needs them. */
@@ -55,16 +46,14 @@ export interface Span {
   end: number;
 }
 
-/** known: one of the owner's people. ambiguous: several could be meant. maybe: a near match, or a new person. new: someone to add. */
-export type RefStatus = "known" | "ambiguous" | "maybe" | "new";
-
 export interface PersonRef {
   /** "p1", "p2", … in order of first mention; items point at people by key. */
   key: string;
   /** The name as written ("Priya"); empty for the person a page is about. */
   mention: string;
   span: Span | null;
-  status: RefStatus;
+  /** known: one of the owner's people. ambiguous: several could be meant. maybe: a near match, or a new person. new: someone to add. */
+  status: "known" | "ambiguous" | "maybe" | "new";
   /** known: the person, and their full name. */
   personId?: string;
   label?: string;

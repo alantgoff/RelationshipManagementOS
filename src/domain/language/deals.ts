@@ -1,6 +1,7 @@
 import type { DealStage } from "@/domain/enums";
 import { COMPANY } from "./clauses";
 import { checkBackDay, whenHappened, without } from "./when";
+import { upperFirst } from "./words";
 
 /**
  * Which words move a deal, and to where (spec 0006 section 6). Pure, over a
@@ -29,6 +30,9 @@ const PARTNERS = String.raw`(?:the\s+|a\s+|our\s+)?(?:partner\s+meeting|partners
 const MOVE = String.raw`(?:move|moved|moving|put|mark|marked|take|took|taking|bring|brought|bringing)`;
 const TO = String.raw`(?:back\s+)?(?:to|into|in|as)`;
 
+/** With no company named, only a reason or nothing at all may follow. */
+const BARE_END = String.raw`(?=\s*(?:$|[,:–—-]|because\b|since\b))`;
+
 const rules: [string, DealStage][] = [
   [String.raw`(?:passed|passing|pass|decided\s+to\s+pass|to\s+pass)\s+on\s+${C}(?!\s+(?:to|along)\b)`, "passed"],
   [String.raw`${MOVE}\s+${C}\s+${TO}\s+passed\b`, "passed"],
@@ -49,13 +53,11 @@ const rules: [string, DealStage][] = [
   [String.raw`(?:tracking|parking|parked)\s+${C}`, "tracking"],
   [String.raw`${MOVE}\s+${C}\s+${TO}\s+tracking\b`, "tracking"],
   [String.raw`${MOVE}\s+${C}\s+${TO}\s+met\b`, "met"],
+  // Said of the company the sentence is already about.
+  [String.raw`(?:passed|passing)${BARE_END}`, "passed"],
+  [String.raw`too\s+early(?:\s+for\s+(?:us|now))?${BARE_END}`, "tracking"],
 ];
 const RULES = rules.map(([p, stage]) => ({ re: new RegExp(LEAD + p, "i"), stage }));
-/** Said of the company the sentence is already about. */
-const BARE: { re: RegExp; stage: DealStage }[] = [
-  { re: new RegExp(String.raw`${LEAD}(?:passed|passing)(?=\s*(?:$|[,:–—-]|because\b|since\b))`, "i"), stage: "passed" },
-  { re: new RegExp(String.raw`${LEAD}too\s+early(?:\s+for\s+(?:us|now))?(?=\s*(?:$|[,:–—-]|because\b|since\b))`, "i"), stage: "tracking" },
-];
 /** "Pass" as an order says it is to be done; as "to pass" it needs "decided" before it. */
 const UNDECIDED = /^(?:(?!decided).)*\bto\s+pass\b|\bstill\s+pass\b/i;
 
@@ -73,7 +75,7 @@ const COMPANY_MARK = new RegExp(`^${COMPANY}$`);
 
 /** `raw` is the clause as written, at the same positions as `masked`. */
 export function readDeal(masked: string, raw: string, today: string): DealRead | null {
-  for (const { re, stage } of [...RULES, ...BARE]) {
+  for (const { re, stage } of RULES) {
     const m = re.exec(masked);
     if (!m || UNDECIDED.test(m[0])) continue;
     const c = m.groups?.c;
@@ -82,30 +84,26 @@ export function readDeal(masked: string, raw: string, today: string): DealRead |
       const phrase = raw.slice(m.index).trim();
       if (UNSURE_AFTER.test(m.groups!.x)) return null;
       const when = whenHappened(phrase, today);
-      return when?.future ? null : { mark, stage, reason: sentenceCase(without(phrase, when?.phrase)) };
+      return when?.future ? null : { mark, stage, reason: sentence(without(phrase, when?.phrase)) };
     }
-    const more = MORE.exec(masked.slice(m.index + m[0].length))?.[0] ?? "";
-    const also = more ? { also: more.match(new RegExp(COMPANY, "g"))! } : {};
-    const at = m.index + m[0].length + more.length;
-    let rest = raw.slice(at);
+    const end = m.index + m[0].length;
+    const more = MORE.exec(masked.slice(end))?.[0] ?? "";
+    const read = { mark, stage, ...(more ? { also: more.match(new RegExp(COMPANY, "g"))! } : {}) };
+    const rest = raw.slice(end + more.length);
     if (UNSURE_AFTER.test(rest)) return null;
     const why = REASON.exec(rest)?.[1];
     const day = stage === "tracking" ? checkBackDay(rest, today) : null;
-    if (day) return { mark, ...also, stage, revisitOn: day.date, ...leftBeside(without(rest, day.phrase)) };
-    if (why && (stage === "passed" || stage === "tracking")) {
-      if (stage === "passed") return { mark, ...also, stage, reason: tidy(why) };
-      return { mark, ...also, stage, ...leftBeside(why) };
-    }
+    if (day) return { ...read, revisitOn: day.date, ...leftBeside(without(rest, day.phrase)) };
+    if (why && stage === "passed") return { ...read, reason: tidy(why) };
+    if (why && stage === "tracking") return { ...read, ...leftBeside(why) };
     const when = whenHappened(rest, today);
-    if (when?.future) return null;
-    rest = without(rest, when?.phrase);
-    return { mark, ...also, stage, ...leftBeside(rest) };
+    return when?.future ? null : { ...read, ...leftBeside(without(rest, when?.phrase)) };
   }
   return null;
 }
 
 export const tidy = (s: string) => s.replace(/\s+/g, " ").replace(/\s+([,.;:])/g, "$1").replace(/^[\s,;:–—-]+|[\s,;:–—-]+$/g, "").trim();
-const sentenceCase = (s: string) => tidy(s).replace(/^\p{Ll}/u, (c) => c.toUpperCase());
+export const sentence = (s: string) => upperFirst(tidy(s));
 /** Joining words left over from a phrase say nothing by themselves. */
 function leftBeside(s: string): { rest?: string } {
   const rest = tidy(s.replace(/^\s*(?:check|circle|look)\s+(?:back|again)\b/i, ""));

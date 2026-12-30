@@ -170,9 +170,8 @@ export async function chat(req: ChatRequest, providers: ProviderConfig[] = provi
   }
   const deadline = Date.now() + (req.timeoutMs ?? 60_000);
   const errors: LlmError[] = [];
-  for (let pi = 0; pi < providers.length; pi++) {
-    const p = providers[pi];
-    const hasNext = pi < providers.length - 1;
+  for (const [i, p] of providers.entries()) {
+    const hasNext = i < providers.length - 1;
     for (let attempt = 0; attempt < 2; attempt++) {
       const remaining = deadline - Date.now();
       if (remaining <= 50) break;

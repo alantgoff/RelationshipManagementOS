@@ -405,6 +405,11 @@ else {
   void app.whenReady().then(async () => {
     lockDown();
     buildMenu();
+    // Shutting down the computer: ask for the moment it takes to close the database properly.
+    powerMonitor.on("shutdown", (event?: Electron.Event) => {
+      event?.preventDefault();
+      app.quit();
+    });
     await inTurn(startAll).then(
       () => {
         setTimeout(() => void tick(), FIRST_TICK);

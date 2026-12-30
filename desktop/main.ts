@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { app, BrowserWindow, dialog, Menu, Notification, powerMonitor, screen, session, shell, type MessageBoxOptions, type WebPreferences } from "electron";
+import { app, BrowserWindow, dialog, Menu, nativeTheme, Notification, powerMonitor, screen, session, shell, type MessageBoxOptions, type WebPreferences } from "electron";
 import { EXTENSION, readHeader, restoreBackup } from "./backup";
 import { briefToShow, osascriptArgs } from "./brief";
 import { Database, DATABASE } from "./database";
@@ -62,7 +62,7 @@ async function startAll(): Promise<void> {
     doing = "opening your records";
     await openRecords(database.connect, records());
     await startServer();
-    show("/");
+    await show("/");
   } finally {
     doneWaiting();
   }
@@ -83,9 +83,17 @@ async function startServer(): Promise<void> {
   log(`Ready at ${server.url}`);
 }
 
-async function stopAll(): Promise<void> {
-  await server?.stop();
+async function stopServer(): Promise<void> {
+  const stopping = server?.stop();
   server = null;
+  // The server waits for every connection to end, and the page keeps making them.
+  const letGo = setInterval(() => void session.defaultSession.closeAllConnections(), 100);
+  await stopping;
+  clearInterval(letGo);
+}
+
+async function stopAll(): Promise<void> {
+  await stopServer();
   await database.stop();
 }
 
@@ -106,7 +114,8 @@ const reason = (err: unknown) => (err instanceof Error ? err.message.trim() : St
 async function cannotStart(err: unknown): Promise<void> {
   log(`Could not start, ${doing}: ${err instanceof Error ? (err.stack ?? err.message) : err}`);
   const why = err instanceof Plain ? err.message : `It stopped while ${doing}: ${reason(err)}`;
-  const choice = await ask({ type: "error", message: `${TITLE} could not start`, detail: `${why}\n\nThe log is in ${home.logs}.`, buttons: ["Quit", "Show Log"] });
+  await stopAll().catch((e) => log(`Did not stop cleanly: ${reason(e)}`));
+  const choice = await ask({ type: "error", message: `${TITLE} could not start`, detail: `${why}\n\nYour backups are in ${home.backups}, and the log is in ${home.logs}.`, buttons: ["Quit", "Show Log"] });
   if (choice === 1) await shell.openPath(home.logs);
   app.quit();
 }
@@ -147,32 +156,38 @@ function savedPlace() {
 
 const savePlace = () => win && writeFileSync(placeFile, JSON.stringify(win.getNormalBounds()));
 
+function makeWindow(): BrowserWindow {
+  // The page's own background, so nothing flashes while it loads.
+  const backgroundColor = nativeTheme.shouldUseDarkColors ? "#0c0a09" : "#fafaf9";
+  const w = new BrowserWindow({ ...savedPlace(), minWidth: 380, minHeight: 480, show: false, backgroundColor, title: TITLE, webPreferences: SAFE });
+  w.on("close", (event) => {
+    savePlace();
+    if (!mac || quitting) return;
+    // The app stays in the Dock so the morning brief still comes. A full-screen window has to leave its space first.
+    event.preventDefault();
+    if (!w.isFullScreen()) return w.hide();
+    w.once("leave-full-screen", () => w.hide());
+    w.setFullScreen(false);
+  });
+  w.on("closed", () => (win = null));
+  w.webContents.on("render-process-gone", (_event, gone) => {
+    log(`The page stopped: ${gone.reason}`);
+    if (!quitting) w.webContents.reload();
+  });
+  return w;
+}
+
 /** Brings the window up, at a page if one is given. Does nothing before the server is there to show. */
-function show(page?: string): void {
+async function show(page?: string): Promise<void> {
   if (!server || quitting) return;
   const target = page ?? (win ? null : "/");
-  if (!win) {
-    const w = new BrowserWindow({ ...savedPlace(), minWidth: 380, minHeight: 480, title: TITLE, webPreferences: SAFE });
-    w.on("close", (event) => {
-      savePlace();
-      if (!mac || quitting) return;
-      // The app stays in the Dock so the morning brief still comes. A full-screen window has to leave its space first.
-      event.preventDefault();
-      if (!w.isFullScreen()) return w.hide();
-      w.once("leave-full-screen", () => w.hide());
-      w.setFullScreen(false);
-    });
-    w.on("closed", () => (win = null));
-    w.webContents.on("render-process-gone", (_event, gone) => {
-      log(`The page stopped: ${gone.reason}`);
-      if (!quitting) w.webContents.reload();
-    });
-    win = w;
-  }
-  if (target) void win.loadURL(server.url + target).catch((err) => log(`Could not open ${target}: ${reason(err)}`));
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  const w = (win ??= makeWindow());
+  const loading = target && w.loadURL(server.url + target).catch((err) => log(`Could not open ${target}: ${reason(err)}`));
+  if (!w.isVisible()) await loading;
+  if (w.isDestroyed()) return;
+  if (w.isMinimized()) w.restore();
+  w.show();
+  w.focus();
 }
 
 function openOutside(url: string): void {
@@ -245,8 +260,7 @@ async function restoreFromBackup(): Promise<void> {
     await inTurn(async () => {
       win?.hide();
       say("Restoring your records…");
-      await server?.stop();
-      server = null;
+      await stopServer();
       try {
         await backUp(database.connect, records(), "before restore");
         await restoreBackup(file, database.connect, records());
@@ -254,7 +268,7 @@ async function restoreFromBackup(): Promise<void> {
         log(`Restored ${file}`);
       } finally {
         await startServer();
-        show("/");
+        await show("/");
         doneWaiting();
       }
     });
@@ -288,7 +302,7 @@ async function tick(): Promise<void> {
       headers: { authorization: `Bearer ${secrets.cron}`, [APP_HEADER]: secrets.app },
       signal: AbortSignal.timeout(TICK_WAIT),
     });
-    const brief = answer.ok ? briefToShow(await answer.json()) : null;
+    const brief = briefToShow(answer.ok ? await answer.json() : await answer.text()); // Read either way: an answer left unread keeps the server from stopping.
     if (brief) notify("Your morning brief", brief, "/assistant");
   } catch (err) {
     log(`Tick failed: ${reason(err)}`);
@@ -303,7 +317,7 @@ function notify(title: string, body: string, page?: string): void {
   // macOS can refuse an app that has no Apple developer signature; its own script runner may still show it.
   const byScript = () => mac && execFile("/usr/bin/osascript", osascriptArgs(title, body), (err) => err && log(`Notification failed: ${reason(err)}`));
   const note = new Notification({ title, body });
-  note.on("click", () => show(page));
+  note.on("click", () => void show(page));
   note.on("failed", (_event, why) => {
     log(`macOS refused a notification: ${why}`);
     byScript();
@@ -353,10 +367,10 @@ function buildMenu(): void {
       {
         label: "Go",
         submenu: [
-          { id: "this-week", label: "This Week", click: () => show("/") },
-          { id: "assistant", label: "Assistant", accelerator: "CmdOrCtrl+J", click: () => show("/assistant") },
-          { id: "people", label: "People", click: () => show("/people") },
-          { id: "settings", label: "Settings", accelerator: "CmdOrCtrl+,", click: () => show("/settings") },
+          { id: "this-week", label: "This Week", click: () => void show("/") },
+          { id: "assistant", label: "Assistant", accelerator: "CmdOrCtrl+J", click: () => void show("/assistant") },
+          { id: "people", label: "People", click: () => void show("/people") },
+          { id: "settings", label: "Settings", accelerator: "CmdOrCtrl+,", click: () => void show("/settings") },
         ],
       },
       { role: "windowMenu" },
@@ -369,8 +383,8 @@ function buildMenu(): void {
 app.setPath("userData", home.window);
 if (!app.requestSingleInstanceLock()) app.exit(0);
 else {
-  app.on("second-instance", () => show());
-  app.on("activate", () => show());
+  app.on("second-instance", () => void show());
+  app.on("activate", () => void show());
   app.on("window-all-closed", () => {
     if (!mac) app.quit();
   });

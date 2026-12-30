@@ -82,7 +82,7 @@ export class AppServer {
     });
     for (const until = Date.now() + START_WAIT; Date.now() < until; await sleep(50)) {
       if (child.exitCode !== null || child.signalCode) break;
-      const answer = await fetch(`${server.url}/icon.svg`, { headers: { [APP_HEADER]: o.secrets.app } }).catch(() => null);
+      const answer = await fetch(`${server.url}/icon.svg`, { method: "HEAD", headers: { [APP_HEADER]: o.secrets.app } }).catch(() => null);
       if (answer?.ok) {
         answered = true;
         return server;

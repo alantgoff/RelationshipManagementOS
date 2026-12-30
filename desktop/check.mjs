@@ -1,5 +1,5 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -259,6 +259,52 @@ try {
     running = await launch(home);
     must(!alive(database), "the old database is still running");
     must((await people(running.page)).includes("Priya Before"), "the person is gone");
+    await quit(running);
+  });
+
+  await proves("it says so when its server stops by itself, and starts it again", async () => {
+    running = await launch(home);
+    await answerDialogs(running.app);
+    const ready = () => readFileSync(path.join(home, "logs/app.log"), "utf8").split("Ready at").length;
+    const before = ready();
+    const [server] = execFileSync("ps", ["-axww", "-o", "pid=,ppid=,command="], { encoding: "utf8" }).split("\n").map((l) => l.trim().split(/\s+/)).filter(([, ppid, name]) => Number(ppid) === running.pids[0] && name === "next-server");
+    process.kill(Number(server[0]), "SIGKILL");
+    await waitFor("it to start again", () => ready() > before);
+    must((await asked(running.app))[0].startsWith("Relationship OS stopped working"), String(await asked(running.app)));
+    must((await people(running.page)).includes("Priya Before"), "the person is gone");
+    running.pids = [...running.pids, ...family(running.pids[0], home)];
+    await quit(running);
+  });
+
+  await proves("the earlier install's records move in, and a first try that fails does not open empty", async () => {
+    // The first app's own database, answering on a port as Homebrew's would, stands in for the earlier install.
+    const pgCtl = path.join(bundle, mac ? "Contents/Resources" : "resources", "postgres/bin/pg_ctl");
+    const port = 54329;
+    const moved = path.join(scratch, "moved in");
+    mkdirSync(moved, { recursive: true });
+    writeFileSync(path.join(moved, "moving-in.json"), JSON.stringify({ database: `postgres://owner@127.0.0.1:${port}/relationship_os` }));
+    const log = () => (existsSync(path.join(moved, "logs/app.log")) ? readFileSync(path.join(moved, "logs/app.log"), "utf8") : "");
+
+    const failing = spawn(executablePath, mac ? [] : ["--no-sandbox"], { env: env(moved), stdio: "ignore" });
+    await waitFor("it to say what went wrong", () => log().includes("could not be copied in"));
+    await sleep(1000);
+    must(!log().includes("Ready at"), "it opened anyway");
+    const left = family(failing.pid, moved);
+    failing.kill("SIGTERM");
+    await allGone(left);
+
+    mkdirSync(path.join(home, "run"), { recursive: true });
+    execFileSync(pgCtl, ["start", "-w", "-s", "-D", path.join(home, "data"), "-l", path.join(scratch, "earlier.log"), "-o", `-c listen_addresses=127.0.0.1 -c port=${port}`], { env: { PATH, LC_ALL: "C" } });
+    try {
+      running = await launch(moved);
+      must((await people(running.page)).includes("Priya Before"), "the person did not come");
+      must(!existsSync(path.join(moved, "moving-in.json")), "the note is still there");
+      await quit(running);
+    } finally {
+      execFileSync(pgCtl, ["stop", "-w", "-s", "-m", "fast", "-D", path.join(home, "data")], { env: { PATH, LC_ALL: "C" } });
+    }
+    running = await launch(home);
+    must((await people(running.page)).includes("Priya Before"), "the earlier database changed");
     await quit(running);
   });
 

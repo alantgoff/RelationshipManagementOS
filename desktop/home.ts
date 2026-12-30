@@ -36,15 +36,18 @@ export function openHome(root: string): Home {
   return home;
 }
 
+const fromBackup = (key: string, aside: string) =>
+  `Put the file back if you have a copy. If not, your backups hold ${key}: move ${aside} somewhere else, open this app again, and choose Restore from Backup in the File menu.`;
+
 /** The encryption key, made once. Without it what is encrypted cannot be read again, so a lost one is said, never quietly replaced. */
 export function openKey(home: Home): string {
   if (existsSync(home.key)) {
     const key = readFileSync(home.key, "utf8").trim();
-    if (Buffer.from(key, "base64").length !== 32) throw new Plain(`The key file is damaged: ${home.key}. Put back a good copy, or restore from a backup on a new install.`);
+    if (Buffer.from(key, "base64").length !== 32) throw new Plain(`The key that unlocks your messages is damaged: ${home.key}. ${fromBackup("a good one", `that file and ${home.data}`)}`);
     return key;
   }
   if (existsSync(home.data)) {
-    throw new Plain(`Your records are here, but the key that unlocks your messages is missing: ${home.key}. Put the file back (Time Machine may have it), then open the app again.`);
+    throw new Plain(`Your records are here, but the key that unlocks your messages is missing: ${home.key}. ${fromBackup("it", home.data)}`);
   }
   const key = randomBytes(32).toString("base64");
   writePrivate(home.key, key);

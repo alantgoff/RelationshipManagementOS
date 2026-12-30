@@ -54,6 +54,7 @@ quit_app() {
 # The earlier install stops, and the new app is told where its records are. Its database is left as it was.
 retire_earlier() {
   local agent database
+  mkdir -p "$HOME_DIR"
   if [ -f "$AGENTS/$OLD_SERVER.plist" ]; then
     if [ ! -d "$HOME_DIR/data" ]; then
       database="$(plutil -extract EnvironmentVariables.DATABASE_URL raw -o - "$AGENTS/$OLD_SERVER.plist")" ||
@@ -98,6 +99,7 @@ install() {
 uninstall() {
   on_a_mac
   quit_app
+  retire_earlier
   rm -rf "${APP:?}"
   echo "Removed the app. Your records and backups are still in $HOME_DIR"
 }

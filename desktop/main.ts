@@ -122,7 +122,10 @@ async function cannotStart(err: unknown): Promise<void> {
 
 // Windows
 
-const ask = async (options: MessageBoxOptions): Promise<number> => (await dialog.showMessageBox({ defaultId: 0, ...options })).response;
+/** The window to hang a question on, when it is there to be seen. A question on its own stops everything else on a Mac. */
+const parent = (): [BrowserWindow] | [] => (win?.isVisible() ? [win] : []);
+
+const ask = async (options: MessageBoxOptions): Promise<number> => (await dialog.showMessageBox(...(parent() as [BrowserWindow]), { defaultId: 0, ...options })).response;
 
 /** Says what the owner is waiting for, in a small window of its own once it has taken more than a moment. */
 function say(what: string): void {
@@ -241,7 +244,7 @@ async function backUpNow(): Promise<void> {
 
 async function restoreFromBackup(): Promise<void> {
   if (!server) return;
-  const picked = await dialog.showOpenDialog({ defaultPath: home.backups, filters: [{ name: "Backups", extensions: [EXTENSION] }], properties: ["openFile"] });
+  const picked = await dialog.showOpenDialog(...(parent() as [BrowserWindow]), { defaultPath: home.backups, filters: [{ name: "Backups", extensions: [EXTENSION] }], properties: ["openFile"] });
   const file = picked.filePaths[0];
   if (!file) return;
   let swapped = false;

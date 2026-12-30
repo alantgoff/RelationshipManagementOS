@@ -38,13 +38,16 @@ const must = (truth, why) => {
 /** Running, and not a finished process whose place in the list has yet to be cleared. */
 const alive = (pid) => /^[^Z]/.test(spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
 
-/** Every process the running app is made of: its descendants, and the database, which is nobody's child. */
-function family(root, home) {
-  const rows = execFileSync("ps", ["-axww", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
+const processes = () =>
+  execFileSync("ps", ["-axww", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
     .split("\n")
     .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
     .filter(Boolean)
     .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }));
+
+/** Every process the running app is made of: its descendants, and the database, which is nobody's child. */
+function family(root, home) {
+  const rows = processes();
   const found = new Set([root, ...rows.filter((r) => r.command.includes(`-D ${home}/data`)).map((r) => r.pid)]);
   for (let before = 0; before !== found.size; ) {
     before = found.size;
@@ -85,7 +88,8 @@ const choose = (app, id) => app.evaluate(({ Menu }, item) => Menu.getApplication
 const answerDialogs = (app, file) =>
   app.evaluate(({ dialog }, picked) => {
     globalThis.asked = [];
-    dialog.showMessageBox = async (options) => {
+    dialog.showMessageBox = async (...args) => {
+      const options = args.at(-1);
       globalThis.asked.push(`${options.message}: ${options.detail}`);
       return { response: 0, checkboxChecked: false };
     };
@@ -267,8 +271,8 @@ try {
     await answerDialogs(running.app);
     const ready = () => readFileSync(path.join(home, "logs/app.log"), "utf8").split("Ready at").length;
     const before = ready();
-    const [server] = execFileSync("ps", ["-axww", "-o", "pid=,ppid=,command="], { encoding: "utf8" }).split("\n").map((l) => l.trim().split(/\s+/)).filter(([, ppid, name]) => Number(ppid) === running.pids[0] && name === "next-server");
-    process.kill(Number(server[0]), "SIGKILL");
+    const server = processes().find((p) => p.ppid === running.pids[0] && /next-server|keeper\.js/.test(p.command));
+    process.kill(server.pid, "SIGKILL");
     await waitFor("it to start again", () => ready() > before);
     must((await asked(running.app))[0].startsWith("Relationship OS stopped working"), String(await asked(running.app)));
     must((await people(running.page)).includes("Priya Before"), "the person is gone");
@@ -287,10 +291,10 @@ try {
 
     const failing = spawn(executablePath, mac ? [] : ["--no-sandbox"], { env: env(moved), stdio: "ignore" });
     await waitFor("it to say what went wrong", () => log().includes("could not be copied in"));
-    await sleep(1000);
+    await waitFor("it to stop its database", () => !existsSync(path.join(moved, "data/postmaster.pid")));
     must(!log().includes("Ready at"), "it opened anyway");
     const left = family(failing.pid, moved);
-    failing.kill("SIGTERM");
+    failing.kill("SIGKILL"); // It is waiting for an answer to its message.
     await allGone(left);
 
     mkdirSync(path.join(home, "run"), { recursive: true });

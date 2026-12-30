@@ -69,7 +69,6 @@ export function AsksSection({ company, open, closed, controls, people, timeZone 
 }
 
 function OpenAsk({ ask: a, controls, people }: { ask: OpenAskView; controls: boolean; people: Props["people"] }) {
-  const on = new Set(a.candidates.map((c) => c.personId));
   return (
     <li id={askAnchor(a.id)} className="grid scroll-mt-4 gap-3 border-t border-border pt-4 first:border-t-0 first:pt-0" data-testid="open-ask">
       <div className="grid gap-1">
@@ -98,7 +97,7 @@ function OpenAsk({ ask: a, controls, people }: { ask: OpenAskView; controls: boo
               ))}
             </ul>
           )}
-          <AddSomeoneElse askId={a.id} title={a.title} people={people.filter((p) => !on.has(p.id))} />
+          <AddSomeoneElse askId={a.id} title={a.title} people={people} already={a.candidates.map((c) => c.personId)} />
         </div>
       )}
       {controls && <AskActions askId={a.id} kind={a.kind} title={a.title} detail={a.detail} />}

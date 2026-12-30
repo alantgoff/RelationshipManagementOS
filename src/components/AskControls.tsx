@@ -158,10 +158,11 @@ export function AddCandidateButton({ askId, personId, name }: { askId: string; p
   );
 }
 
-/** Anyone in the network, not only those the app suggests. `people` is already without those on the ask or at the company. */
-export function AddSomeoneElse({ askId, title, people }: { askId: string; title: string; people: { id: string; fullName: string }[] }) {
+/** Anyone in the network, not only those the app suggests. `people` is one list for every ask on the page, without those at the company; `already` are on this ask. */
+export function AddSomeoneElse({ askId, title, people: everyone, already }: { askId: string; title: string; people: { id: string; fullName: string }[]; already: string[] }) {
   const { pending, run } = useAction();
   const [personId, setPersonId] = useState("");
+  const people = everyone.filter((p) => !already.includes(p.id));
   if (people.length === 0) return null;
   // Added since it was picked: back to nobody.
   const picked = people.some((p) => p.id === personId) ? personId : "";

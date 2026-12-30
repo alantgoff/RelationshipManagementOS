@@ -239,7 +239,7 @@ Specs, in order: `0001` v1 core, `0002` headless iMessage agent, `0003`
 guided ramp, `0004` next-step model, `0005` learned signals, `0006` say it in
 a sentence (plain-language capture), `0007` the VC job (companies and deal
 flow), `0008` portfolio support, `0009` the
-Intelligence tab (graph and tables). Architecture: `docs/adr/0002-architecture.md`.
+Intelligence tab (graph and tables), `0010` the app on your own Mac. Architecture: `docs/adr/0002-architecture.md`.
 
 ### Commands
 ```bash

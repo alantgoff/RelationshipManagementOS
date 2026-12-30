@@ -6,6 +6,7 @@ import { createGunzip, createGzip } from "node:zlib";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import type { Sql, TransactionSql } from "postgres";
+import { close } from "./database";
 import { Plain, writePrivate } from "./home";
 
 /**
@@ -202,7 +203,7 @@ export async function createDatabase(connect: Connect, database: string): Promis
   try {
     await admin`create database ${admin(database)}`;
   } finally {
-    await admin.end();
+    await close(admin);
   }
 }
 
@@ -211,7 +212,7 @@ export async function databaseExists(connect: Connect, database: string): Promis
   try {
     return await exists(admin, database);
   } finally {
-    await admin.end();
+    await close(admin);
   }
 }
 
@@ -283,7 +284,7 @@ export async function restoreBackup(file: string, connect: Connect, to: Place): 
       });
       await applyMigrations(sql, to.migrations);
     } finally {
-      await sql.end();
+      await close(sql);
     }
     if (key) writePrivate(`${to.keyFile}.incoming`, key);
     await swapIn(connect, to.database);
@@ -308,7 +309,7 @@ async function swapIn(connect: Connect, database: string): Promise<void> {
       await tx`alter database ${tx(incoming(database))} rename to ${tx(database)}`;
     });
   } finally {
-    await admin.end();
+    await close(admin);
   }
 }
 
@@ -336,6 +337,6 @@ export async function settle(connect: Connect, to: Place): Promise<void> {
       }
     }
   } finally {
-    await admin.end();
+    await close(admin);
   }
 }

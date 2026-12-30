@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } 
 import path from "node:path";
 import postgres from "postgres";
 import { applyMigrations, createDatabase, databaseExists, lastBackupAt, migrationsApplied, migrationsKnown, nameFor, prune, restoreBackup, settle, writeBackup, type Connect, type Place } from "./backup";
-import { Database } from "./database";
+import { close, Database } from "./database";
 import { openHome, openKey, Plain, type Home } from "./home";
 
 const DAILY = 20 * 3_600_000;
@@ -41,7 +41,7 @@ export async function openRecords(connect: Connect, o: RecordsOptions): Promise<
     o.say("Getting your records ready…");
     await applyMigrations(sql, o.migrations);
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 
@@ -55,7 +55,7 @@ async function moveIn(connect: Connect, o: RecordsOptions): Promise<void> {
     try {
       file = await writeBackup(earlier, o.home.backups, "from the earlier install", { app: o.app, key: null });
     } finally {
-      await earlier.end();
+      await close(earlier);
     }
     await restoreBackup(file, connect, o);
   } catch (err) {
@@ -73,7 +73,7 @@ async function save(connect: Connect, o: RecordsOptions, reason: string): Promis
   try {
     return await writeBackup(sql, o.home.backups, reason, o);
   } finally {
-    await sql.end();
+    await close(sql);
   }
 }
 

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statfsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { app, BrowserWindow, dialog, Menu, nativeTheme, Notification, powerMonitor, screen, session, shell, type MessageBoxOptions, type WebPreferences } from "electron";
@@ -21,6 +21,8 @@ const TICK = 10 * 60_000;
 const TICK_WAIT = 3 * 60_000;
 /** How long quitting waits for a backup or a restore. Either can be cut short safely: the next start clears up. */
 const QUIT_WAIT = 30_000;
+/** With less than this left on the disk, that is the likeliest reason for a start to fail, whatever the error says. */
+const HARDLY_ANY_ROOM = 100_000_000;
 const SAFE: WebPreferences = { contextIsolation: true, sandbox: true, nodeIntegration: false };
 
 process.umask(0o077); // Whatever the app writes is the owner's alone.
@@ -121,7 +123,9 @@ const reason = (err: unknown) => (err instanceof Error ? err.message.trim() : St
 async function cannotStart(err: unknown): Promise<void> {
   log(`Could not start, ${doing}: ${err instanceof Error ? (err.stack ?? err.message) : err}`);
   if (quitting) return;
-  const why = err instanceof Plain ? err.message : `It stopped while ${doing}: ${reason(err)}`;
+  const { bavail, bsize } = statfsSync(home.root);
+  const full = bavail * bsize < HARDLY_ANY_ROOM ? "There is hardly any room left on the disk. Make some, then open this app again. " : "";
+  const why = err instanceof Plain ? err.message : `${full}It stopped while ${doing}: ${reason(err)}`;
   await stopAll().catch((e) => log(`Did not stop cleanly: ${reason(e)}`));
   const choice = await ask({ type: "error", message: `${TITLE} could not start`, detail: `${why}\n\nIf this keeps happening, you can go back to a backup. The log is in ${home.logs}.`, buttons: ["Quit", "Restore from Backup…", "Show Log"] });
   if (choice === 1) {

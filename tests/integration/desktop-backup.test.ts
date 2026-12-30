@@ -1,11 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import postgres, { type Sql } from "postgres";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyMigrations, databaseExists, migrationsApplied, migrationsKnown, nameFor, prune, restoreBackup, settle, writeBackup, type Header } from "../../desktop/backup";
+import { close } from "../../desktop/database";
 import { openHome, openKey, writePrivate, type Home } from "../../desktop/home";
 import { NotSaved, openRecords, restore } from "../../desktop/records";
 import { decrypt, encrypt } from "@/lib/crypto";
@@ -229,6 +231,27 @@ describe("when the disk is full", () => {
     expect(await on(DATABASE, everything)).toEqual(before);
     expect(readdirSync(home.backups)).toEqual([path.basename(good)]);
   });
+
+  it("a connection to a database that has gone away for good can still be closed", async () => {
+    // Reached through a door of our own, which can be shut.
+    const url = new URL(urlOf("postgres"));
+    const { hostname, port } = url;
+    const passing: net.Socket[] = [];
+    const door = net.createServer((from) => {
+      const to = net.connect(Number(port || 5432), hostname);
+      from.pipe(to).pipe(from);
+      passing.push(from.on("error", () => {}), to.on("error", () => {}));
+    });
+    await new Promise<void>((open) => door.listen(0, "127.0.0.1", open));
+    url.host = `127.0.0.1:${(door.address() as net.AddressInfo).port}`;
+    const sql = postgres(url.href, { max: 1, onnotice: () => {} });
+    await sql`select 1`;
+    const asleep = expect(sql`select pg_sleep(1)`).rejects.toThrow(/CONNECTION_CLOSED/);
+    setTimeout(() => (door.close(), passing.forEach((s) => s.destroy())), 200);
+    await asleep;
+    await expect(sql`select 1`).rejects.toThrow(/ECONNREFUSED/);
+    await close(sql);
+  }, 10_000);
 });
 
 describe("a restore that cannot work leaves everything as it was", () => {

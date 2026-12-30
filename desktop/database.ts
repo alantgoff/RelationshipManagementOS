@@ -31,6 +31,9 @@ exec "$1" stop -w -s -m fast -D "$2"`;
 /** Above any process number a computer hands out. */
 const NO_PROCESS = "2147483647";
 
+/** Closes a connection. With no limit, postgres-js waits for good on one whose database has gone away, as it can on a full disk. */
+export const close = (sql: postgres.Sql) => sql.end({ timeout: 2 });
+
 const socketFits = (dir: string) => Buffer.byteLength(path.join(dir, `.s.PGSQL.${PORT}`)) <= MAX_SOCKET_PATH;
 
 /** The socket's folder: beside the data, or a private temporary one when that path is too long for a socket. */
@@ -147,10 +150,10 @@ export class Database {
         const db = this.connect(name);
         await db`reindex database ${db(name)}`;
         await db`alter database ${db(name)} refresh collation version`;
-        await db.end();
+        await close(db);
       }
     } finally {
-      await admin.end();
+      await close(admin);
     }
   }
 }

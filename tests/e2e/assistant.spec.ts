@@ -49,7 +49,7 @@ const box = (page: Page) => page.getByRole("textbox", { name: "Message" });
 /** Something the assistant said, wherever it is in the thread: a text another test sent may land after it. */
 const said = (page: Page, words: string) => page.getByTestId("from-assistant").filter({ hasText: words }).last();
 
-test("LA-1 to LA-4: connect a model, ask, settle a draft, undo, disconnect", async ({ page }) => {
+test("LA-1, LA-3, LA-4, LA-6: connect a model, ask, settle a draft, undo, disconnect", async ({ page }) => {
   const name = uniq("Priya");
   person = { id: await createPerson(page, name), name };
 
@@ -93,7 +93,7 @@ test("LA-1 to LA-4: connect a model, ask, settle a draft, undo, disconnect", asy
   await expect(page.getByRole("button", { name: "Find models" })).toBeVisible();
 });
 
-test("LA-7: what the box can't read goes to the assistant, unsent", async ({ page }) => {
+test("what the \"What happened?\" box can't read goes to the assistant, unsent", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("textbox", { name: "What happened?" }).fill("who should meet whom at the dinner?");
   await page.getByRole("textbox", { name: "What happened?" }).press("Enter");

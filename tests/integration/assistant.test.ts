@@ -71,7 +71,7 @@ describe("talking to it", () => {
     await expect(sayInApp("   ")).rejects.toThrow();
   });
 
-  it("says so when no model is connected, and still saves a clear sentence", async () => {
+  it("LA-2 says so when no model is connected, and still saves a clear sentence", async () => {
     vi.stubEnv("LLM_PRIMARY_BASE_URL", "");
     vi.stubEnv("LLM_PRIMARY_MODEL", "");
     await createPerson({ fullName: "Dana Ruiz", roles: [] });
@@ -125,7 +125,7 @@ describe("drafts", () => {
     return { deps, draft };
   }
 
-  it("LA-2 'I sent it' logs the message, once, and undo takes it back", async () => {
+  it("LA-6 'I sent it' logs the message, once, and undo takes it back", async () => {
     const { deps, draft } = await drafted();
     expect(draft).toMatchObject({ to: "Priya Patel", channel: "email", status: "pending" });
     const thread = await settleDraft(draft.id, "sent");
@@ -154,7 +154,7 @@ describe("the morning brief in the app", () => {
   const at = (hour: number, minute = 0) => new Date(Date.UTC(2026, 8, 24, hour + 4, minute));
   const run = (deps: ReturnType<typeof app>["deps"]) => tickOwner(deps, OWNER, "", Date.now() + TICK_BUDGET_MS);
 
-  it("LA-6 is written once, and any time before noon if the computer was asleep", async () => {
+  it("LA-7 is written once, and any time before noon if the computer was asleep", async () => {
     await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"] });
     expect(await run(app([], at(6)).deps)).toMatchObject({ sent: false });
     const { deps } = app([say("Morning! Priya is going cold.")], at(11, 40));
@@ -163,7 +163,7 @@ describe("the morning brief in the app", () => {
     expect((await getThread(at(11, 45))).messages).toMatchObject([{ kind: "brief", body: "Morning! Priya is going cold." }]);
   });
 
-  it("not after noon, nor when turned off", async () => {
+  it("LA-7 not after noon, nor when turned off", async () => {
     await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"] });
     expect(await run(app([], at(12, 5)).deps)).toMatchObject({ skipped: "window_passed" });
     await updateAgentPrefs(OWNER, { proactiveEnabled: false });
@@ -205,7 +205,7 @@ describe("connecting a model", () => {
     return mock;
   }
 
-  it("LA-3 checks it with a real call, keeps the key encrypted, never shows it, and uses only this model from then on", async () => {
+  it("LA-4 checks it with a real call, keeps the key encrypted, never shows it, and uses only this model from then on", async () => {
     vi.stubEnv("LLM_PRIMARY_BASE_URL", "https://env.test/v1");
     vi.stubEnv("LLM_PRIMARY_MODEL", "env-model");
     const mock = provider();
@@ -241,13 +241,13 @@ describe("connecting a model", () => {
     ["no credit", 429, "quota", /out of credit or over its limit/],
     ["an unknown model", 404, "The model does not exist", /has no model called good-model/],
     ["a model without tools", 400, "good-model does not support tools", /can't use tools, which the assistant needs/],
-  ])("LA-4 says what is wrong in plain words and saves nothing: %s", async (_, status, message, words) => {
+  ])("LA-3 says what is wrong in plain words and saves nothing: %s", async (_, status, message, words) => {
     provider(() => reply({ error: { message } }, status));
     await expect(connectModel(OK)).rejects.toThrow(words);
     expect(await getDb().select().from(modelSettings)).toHaveLength(0);
   });
 
-  it("refuses a model that ignores the tool, or on this computer one that drops the start of a long message", async () => {
+  it("LA-3 refuses a model that ignores the tool, or on this computer one that drops the start of a long message", async () => {
     provider(() => reply({ choices: [{ message: { role: "assistant", content: "Sure!" }, finish_reason: "stop" }] }));
     await expect(connectModel(OK)).rejects.toThrow(/didn't use the tool/);
     provider(() => reply({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c", type: "function", function: { name: "report_word", arguments: '{"word":"line"}' } }] } }] }));
@@ -276,7 +276,7 @@ describe("connecting a model", () => {
 });
 
 describe("the 'What happened?' box", () => {
-  it("LA-7 offers the assistant for what it can't read, and only then", async () => {
+  it("offers the assistant for what it can't read, and only then", async () => {
     await createPerson({ fullName: "Dana Ruiz", roles: [] });
     expect(await previewCapture("who should I introduce to Acme?")).toMatchObject({ kind: "answer", askAssistant: true });
     expect(await previewCapture("blah blah")).toMatchObject({ kind: "plan", askAssistant: true });

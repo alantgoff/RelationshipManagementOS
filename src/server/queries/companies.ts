@@ -1,5 +1,6 @@
-import { and, asc, count, desc, eq, ilike, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { cache } from "react";
+import { and, asc, count, desc, eq, ilike, isNotNull, isNull, or, type SQL } from "drizzle-orm";
+import { getDb, idIn } from "@/db/client";
 import { companies, interactions, people, type Company } from "@/db/schema";
 import { dealFlowNotes } from "@/domain/deal-notes";
 import { DEAL_STAGES, type CompanyKind, type DealStage, type Health, type InteractionType, type Role, type Round } from "@/domain/enums";
@@ -9,7 +10,7 @@ import { safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
 import { uuid } from "@/server/validation";
 import { openAskCounts } from "./asks";
-import { companyContact, leadContacts, outsideSource, personNames } from "./deal-snapshots";
+import { companyContact, leadContacts, outsideSources } from "./deal-snapshots";
 import { nextStepsFor } from "./next-steps";
 import { listPeople } from "./people";
 import { getSettings } from "./settings";
@@ -69,6 +70,7 @@ export interface CompanyDetail {
 }
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+const named = (p: { id: string; fullName: string } | null | undefined) => (p ? { id: p.id, name: p.fullName } : null);
 
 /** Ascending, with what is unknown last. */
 function ascNullsLast<T extends string | number>(a: T | null, b: T | null): number {
@@ -103,12 +105,23 @@ export async function listCompanies(filter: { kind?: CompanyKind; q?: string; ar
     db
       .select({ companyId: people.companyId, n: count() })
       .from(people)
-      .where(and(eq(people.userId, userId), inArray(people.companyId, ids), isNull(people.archivedAt)))
+      .where(and(eq(people.userId, userId), idIn(people.companyId, ids), isNull(people.archivedAt)))
       .groupBy(people.companyId),
     companyContact(ids),
   ]);
   const peopleAt = new Map(counts.map((c) => [c.companyId, Number(c.n)]));
   return rows.map((r) => ({ ...r, peopleCount: peopleAt.get(r.id) ?? 0, lastContactAt: contact.get(r.id)?.lastContactAt ?? null })).sort(byName);
+}
+
+/** The stage each of these companies' deals is at. One that is archived has no entry. */
+export async function dealStagesOf(ids: string[]): Promise<Map<string, DealStage | null>> {
+  if (ids.length === 0) return new Map();
+  const userId = await requireUserId();
+  const rows = await getDb()
+    .select({ id: companies.id, stage: companies.dealStage })
+    .from(companies)
+    .where(and(eq(companies.userId, userId), isNull(companies.archivedAt), idIn(companies.id, ids)));
+  return new Map(rows.map((r) => [r.id, r.stage]));
 }
 
 /** Minimal list for the company field on a form. */
@@ -137,7 +150,7 @@ export async function getCompany(id: string, features: FeatureFlags, now = new D
   const [members, leads, sources, timeline] = await Promise.all([
     listPeople({ companyIds: [id], includeArchived: true }, now),
     leadContacts([id]),
-    personNames(company.sourcePersonId ? [company.sourcePersonId] : []),
+    outsideSources([id]),
     db
       .select({
         id: interactions.id,
@@ -153,13 +166,12 @@ export async function getCompany(id: string, features: FeatureFlags, now = new D
       .where(and(eq(interactions.userId, userId), eq(people.userId, userId), eq(people.companyId, id)))
       .orderBy(desc(interactions.occurredAt), desc(interactions.createdAt), asc(interactions.id)),
   ]);
-  const lead = members.find((p) => p.id === leads.get(id)?.id) ?? null;
-  const source = outsideSource(company.sourcePersonId ? sources.get(company.sourcePersonId) : null, id);
+  const lead = members.find((p) => p.id === leads.get(id)?.id);
   const steps = lead ? ((await nextStepsFor([lead], features, now)).get(lead.id) ?? []) : [];
   return {
     company,
-    source: source ? { id: source.id, name: source.fullName } : null,
-    lead: lead && { id: lead.id, name: lead.fullName },
+    source: named(sources.get(id)),
+    lead: named(lead),
     step: steps.find((s) => s.kind === "deal" && s.companyId === id) ?? steps[0] ?? null,
     // listPeople sorts by name; the sort is stable, so each group stays in that order.
     people: members
@@ -179,7 +191,8 @@ function compareDeals(a: DealRow, b: DealRow): number {
   );
 }
 
-async function board(features: FeatureFlags, now: Date): Promise<{ rows: DealRow[]; timeZone: string }> {
+/** Built once for each page and moment: the Deals page shows it as a board and as notes. */
+const board = cache(async (features: FeatureFlags | null, now: Date): Promise<{ rows: DealRow[]; timeZone: string }> => {
   const userId = await requireUserId();
   const [deals, settings] = await Promise.all([
     getDb()
@@ -194,17 +207,16 @@ async function board(features: FeatureFlags, now: Date): Promise<{ rows: DealRow
   const ids = deals.map((c) => c.id);
   const [leads, sources, members, openAsks] = await Promise.all([
     leadContacts(ids),
-    personNames([...new Set(deals.flatMap((c) => (c.sourcePersonId ? [c.sourcePersonId] : [])))]),
-    listPeople({ companyIds: ids }, now),
+    outsideSources(ids),
+    features ? listPeople({ companyIds: ids }, now) : [],
     openAskCounts(ids),
   ]);
   // Steps come from the loader every other surface uses, asked only about the lead contacts.
   const leadIds = new Set([...leads.values()].map((l) => l.id));
-  const steps = await nextStepsFor(members.filter((p) => leadIds.has(p.id)), features, now);
+  const steps: Map<string, NextStep[]> = features ? await nextStepsFor(members.filter((p) => leadIds.has(p.id)), features, now) : new Map();
 
   const rows = deals.map((c): DealRow => {
     const lead = leads.get(c.id);
-    const source = outsideSource(c.sourcePersonId ? sources.get(c.sourcePersonId) : null, c.id);
     return {
       companyId: c.id,
       company: c.name,
@@ -217,17 +229,17 @@ async function board(features: FeatureFlags, now: Date): Promise<{ rows: DealRow
       revisitOn: c.revisitOn,
       raisingUsd: c.raisingUsd,
       passReason: c.passReason,
-      source: source ? { id: source.id, name: source.fullName } : null,
-      lead: lead ? { id: lead.id, name: lead.fullName } : null,
+      source: named(sources.get(c.id)),
+      lead: named(lead),
       step: lead ? (steps.get(lead.id)?.[0] ?? null) : null,
       openAsks: openAsks.get(c.id) ?? 0,
     };
   });
   return { rows: rows.sort(compareDeals), timeZone };
-}
+});
 
-/** Every company with a deal that is not archived, in pipeline order (the Deals page). */
-export async function dealsBoard(features: FeatureFlags, now = new Date()): Promise<DealRow[]> {
+/** Every company with a deal that is not archived, in pipeline order (the Deals page). Without `features`, no next steps are worked out. */
+export async function dealsBoard(features: FeatureFlags | null, now = new Date()): Promise<DealRow[]> {
   return (await board(features, now)).rows;
 }
 

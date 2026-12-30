@@ -4,14 +4,13 @@ import { IntelligenceTable } from "@/components/IntelligenceTable";
 import { companiesTable, dealsTable, networkOf, peopleTable } from "@/components/intelligence-view";
 import { NetworkGraph } from "@/components/NetworkGraph";
 import { layoutNetwork } from "@/domain/network-layout";
-import { intelligenceData, type IntelligenceData } from "@/server/queries/intelligence";
+import { intelligenceData, type IntelligenceData, type IntelligenceView as ViewName } from "@/server/queries/intelligence";
 import { getProgress } from "@/server/queries/progress";
 import type { FeatureFlags } from "@/domain/progression";
 
 export const dynamic = "force-dynamic";
 
-const VIEWS = { graph: "Graph", people: "People", companies: "Companies", deals: "Deals" } as const;
-type ViewName = keyof typeof VIEWS;
+const VIEWS: Record<ViewName, string> = { graph: "Graph", people: "People", companies: "Companies", deals: "Deals" };
 
 /** The whole network, as a graph and as tables (spec 0009). */
 export default async function IntelligencePage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
@@ -21,7 +20,7 @@ export default async function IntelligencePage({ searchParams }: { searchParams:
 
   const view: ViewName = Object.hasOwn(VIEWS, asked) ? (asked as ViewName) : "graph";
   const now = new Date();
-  const data = await intelligenceData(features, now);
+  const data = await intelligenceData(features, now, view);
   return (
     <div className="grid gap-4">
       <header>

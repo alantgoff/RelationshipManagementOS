@@ -248,7 +248,7 @@ export const followUps = pgTable(
     dueAt: timestamp("due_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
   },
-  (t) => [index("follow_ups_user_due_idx").on(t.userId, t.dueAt)],
+  (t) => [index("follow_ups_user_due_idx").on(t.userId, t.dueAt), index("follow_ups_interaction_idx").on(t.interactionId)],
 );
 
 export const reminders = pgTable(
@@ -264,7 +264,7 @@ export const reminders = pgTable(
     completedAt: timestamp("completed_at", { withTimezone: true }),
     snoozedUntil: timestamp("snoozed_until", { withTimezone: true }),
   },
-  (t) => [index("reminders_user_due_idx").on(t.userId, t.dueAt)],
+  (t) => [index("reminders_user_due_idx").on(t.userId, t.dueAt), index("reminders_person_idx").on(t.personId)],
 );
 
 export const userSettings = pgTable("user_settings", {

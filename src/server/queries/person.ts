@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "@/db/client";
 import { companies, followUps, interactions, memoryFacts, people, personTags, reminders, tags, type FollowUp, type Interaction, type Person, type Reminder } from "@/db/schema";
@@ -27,93 +27,65 @@ export interface PersonDetail extends Person {
   companyRef: { id: string; name: string; kind: CompanyKind; dealStage: DealStage | null } | null;
 }
 
+/** Conversations dated to the same day are all stored at noon, so the one logged last comes first. */
+const NEWEST_FIRST = [desc(interactions.occurredAt), desc(interactions.createdAt), asc(interactions.id)];
+
 export async function getPerson(id: string, now = new Date()): Promise<PersonDetail | null> {
   const userId = await requireUserId();
   const db = getDb();
-
-  const [person] = await db.select().from(people).where(and(eq(people.id, id), eq(people.userId, userId)));
-  if (!person) return null;
-
-  const introduced = alias(people, "introduced");
-  const owner = alias(people, "owner_person");
-
-  const [tagRows, ownRows, viaRows, reminderRows, [counts], [company]] = await Promise.all([
+  const other = alias(people, "other");
+  // The person introduced on their own conversations, and who made the introduction on someone else's.
+  const talks = (link: typeof interactions.personId | typeof interactions.introducedPersonId, name: typeof link) =>
     db
-      .select({ name: tags.name })
-      .from(personTags)
-      .innerJoin(tags, eq(tags.id, personTags.tagId))
-      .where(eq(personTags.personId, id))
-      .orderBy(asc(tags.name)),
-    db
-      .select({ interaction: interactions, introducedName: introduced.fullName })
+      .select({ interaction: interactions, name: other.fullName })
       .from(interactions)
-      .leftJoin(introduced, eq(introduced.id, interactions.introducedPersonId))
-      .where(and(eq(interactions.personId, id), eq(interactions.userId, userId)))
-      .orderBy(desc(interactions.occurredAt)),
+      .leftJoin(other, eq(other.id, name))
+      .where(and(eq(link, id), eq(interactions.userId, userId)))
+      .orderBy(...NEWEST_FIRST);
+
+  // Read together: a person who is not the owner's leaves the rest unused.
+  const [[found], tagRows, own, via, promises, reminderRows, facts] = await Promise.all([
     db
-      .select({ interaction: interactions, viaName: owner.fullName })
-      .from(interactions)
-      .innerJoin(owner, eq(owner.id, interactions.personId))
-      .where(and(eq(interactions.introducedPersonId, id), eq(interactions.userId, userId)))
-      .orderBy(desc(interactions.occurredAt)),
+      .select({ person: people, company: { id: companies.id, name: companies.name, kind: companies.kind, dealStage: companies.dealStage, archivedAt: companies.archivedAt } })
+      .from(people)
+      .leftJoin(companies, and(eq(companies.id, people.companyId), eq(companies.userId, userId)))
+      .where(and(eq(people.id, id), eq(people.userId, userId))),
+    db.select({ name: tags.name }).from(personTags).innerJoin(tags, eq(tags.id, personTags.tagId)).where(eq(personTags.personId, id)).orderBy(asc(tags.name)),
+    talks(interactions.personId, interactions.introducedPersonId),
+    talks(interactions.introducedPersonId, interactions.personId),
     db
-      .select()
-      .from(reminders)
-      .where(and(eq(reminders.personId, id), eq(reminders.userId, userId)))
-      .orderBy(asc(reminders.dueAt)),
+      .select({ promise: followUps })
+      .from(followUps)
+      .innerJoin(interactions, eq(interactions.id, followUps.interactionId))
+      .where(and(eq(interactions.userId, userId), or(eq(interactions.personId, id), eq(interactions.introducedPersonId, id))))
+      .orderBy(asc(followUps.dueAt), asc(followUps.id)),
+    db.select().from(reminders).where(and(eq(reminders.personId, id), eq(reminders.userId, userId))).orderBy(asc(reminders.dueAt)),
     db
-      .select({
-        given: sql<number>`count(*) filter (where ${interactions.personId} = ${id} and ${interactions.type} = 'intro' and ${interactions.introducedPersonId} is not null and not ${interactions.byOwner})`,
-        received: sql<number>`count(*) filter (where ${interactions.introducedPersonId} = ${id} and ${interactions.type} = 'intro' and not ${interactions.byOwner})`,
-      })
-      .from(interactions)
-      .where(eq(interactions.userId, userId)),
-    person.companyId
-      ? db
-          .select({ id: companies.id, name: companies.name, kind: companies.kind, dealStage: companies.dealStage, archivedAt: companies.archivedAt })
-          .from(companies)
-          .where(and(eq(companies.id, person.companyId), eq(companies.userId, userId)))
-      : Promise.resolve([]),
+      .select({ id: memoryFacts.id, fact: memoryFacts.fact, sourceKind: memoryFacts.sourceKind, createdAt: memoryFacts.createdAt })
+      .from(memoryFacts)
+      .where(and(eq(memoryFacts.userId, userId), eq(memoryFacts.personId, id), isNull(memoryFacts.validTo)))
+      .orderBy(desc(memoryFacts.createdAt)),
   ]);
+  if (!found) return null;
 
-  const allIds = [...ownRows, ...viaRows].map((r) => r.interaction.id);
-  const fuRows = allIds.length
-    ? await db.select().from(followUps).where(sql`${followUps.interactionId} in ${allIds}`).orderBy(asc(followUps.dueAt))
-    : [];
-  const fuMap = new Map<string, FollowUp[]>();
-  for (const f of fuRows) fuMap.set(f.interactionId, [...(fuMap.get(f.interactionId) ?? []), f]);
-
-  const timeline: TimelineItem[] = [
-    ...ownRows.map((r) => ({
-      ...r.interaction,
-      followUps: fuMap.get(r.interaction.id) ?? [],
-      introducedPersonName: r.introducedName,
-      viaPersonName: null,
-    })),
-    ...viaRows.map((r) => ({
-      ...r.interaction,
-      followUps: fuMap.get(r.interaction.id) ?? [],
-      introducedPersonName: null,
-      viaPersonName: r.viaName,
-    })),
-  ].sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
-
-  const lastInteractionAt = ownRows[0]?.interaction.occurredAt ?? null;
-
+  const { person, company } = found;
+  const promisesOf = Map.groupBy(promises, (p) => p.promise.interactionId);
+  const item = (i: Interaction, names: Pick<TimelineItem, "introducedPersonName" | "viaPersonName">): TimelineItem => ({ ...i, followUps: (promisesOf.get(i.id) ?? []).map((p) => p.promise), ...names });
+  const theirIntro = (i: Interaction) => i.type === "intro" && i.introducedPersonId !== null && !i.byOwner;
+  const lastInteractionAt = own[0]?.interaction.occurredAt ?? null;
   return {
     ...person,
     tags: tagRows.map((t) => t.name),
     lastInteractionAt,
     health: computeHealth({ cadenceDays: person.cadenceDays, lastInteractionAt, now }),
-    timeline,
+    timeline: [
+      ...own.map((r) => item(r.interaction, { introducedPersonName: r.name, viaPersonName: null })),
+      ...via.map((r) => item(r.interaction, { introducedPersonName: null, viaPersonName: r.name })),
+    ].sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime()),
     reminders: reminderRows,
-    introsGiven: Number(counts?.given ?? 0),
-    introsReceived: Number(counts?.received ?? 0),
-    companyRef: company ? { id: company.id, name: company.name, kind: company.kind, dealStage: company.archivedAt ? null : company.dealStage } : null,
-    facts: await db
-      .select({ id: memoryFacts.id, fact: memoryFacts.fact, sourceKind: memoryFacts.sourceKind, createdAt: memoryFacts.createdAt })
-      .from(memoryFacts)
-      .where(and(eq(memoryFacts.userId, userId), eq(memoryFacts.personId, id), isNull(memoryFacts.validTo)))
-      .orderBy(desc(memoryFacts.createdAt)),
+    introsGiven: own.filter((r) => theirIntro(r.interaction)).length,
+    introsReceived: via.filter((r) => theirIntro(r.interaction)).length,
+    companyRef: company && { id: company.id, name: company.name, kind: company.kind, dealStage: company.archivedAt ? null : company.dealStage },
+    facts,
   };
 }

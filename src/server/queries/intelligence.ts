@@ -26,27 +26,39 @@ export interface IntelligenceData {
   helpers: { personId: string; companyId: string; at: Date }[];
 }
 
-export async function intelligenceData(features: FeatureFlags, now = new Date()): Promise<IntelligenceData> {
+export type IntelligenceView = "graph" | "people" | "companies" | "deals";
+
+/** The graph needs all of it; a table only its own part, and what it does not show is left empty. */
+export async function intelligenceData(features: FeatureFlags, now = new Date(), view: IntelligenceView = "graph"): Promise<IntelligenceData> {
   const userId = await requireUserId();
   const db = getDb();
+  const graph = view === "graph";
+  const when = <T>(shown: boolean, read: () => PromiseLike<T[]>): PromiseLike<T[]> => (shown ? read() : Promise.resolve([]));
   const [settings, everyone, firms, deals, first, intros, helpers] = await Promise.all([
     getSettings(),
-    listPeople({}, now),
-    db.select().from(companies).where(and(eq(companies.userId, userId), isNull(companies.archivedAt))).orderBy(asc(companies.name), asc(companies.id)),
-    dealsBoard(features, now),
-    db.select({ personId: interactions.personId, at: min(interactions.occurredAt) }).from(interactions).where(eq(interactions.userId, userId)).groupBy(interactions.personId),
-    db
-      .select({ personId: interactions.personId, introducedId: interactions.introducedPersonId, byOwner: interactions.byOwner, at: interactions.occurredAt })
-      .from(interactions)
-      .where(and(eq(interactions.userId, userId), isNotNull(interactions.introducedPersonId)))
-      .orderBy(asc(interactions.occurredAt), asc(interactions.id)),
-    db
-      .select({ personId: askCandidates.personId, companyId: asks.companyId, introducedAt: askCandidates.introducedAt, stateSince: askCandidates.stateSince })
-      .from(askCandidates)
-      .innerJoin(asks, and(eq(asks.id, askCandidates.askId), eq(asks.userId, userId)))
-      .innerJoin(people, and(eq(people.id, askCandidates.personId), eq(people.userId, userId)))
-      .where(and(eq(askCandidates.userId, userId), inArray(askCandidates.state, ["introduced", "helped"])))
-      .orderBy(asc(askCandidates.stateSince), asc(askCandidates.id)),
+    when(view !== "deals", () => listPeople({}, now)),
+    when(graph || view === "companies", () =>
+      db.select().from(companies).where(and(eq(companies.userId, userId), isNull(companies.archivedAt))).orderBy(asc(companies.name), asc(companies.id)),
+    ),
+    // The graph does not show next steps, so none are worked out for it.
+    when(graph || view === "deals", () => dealsBoard(graph ? null : features, now)),
+    when(graph, () => db.select({ personId: interactions.personId, at: min(interactions.occurredAt) }).from(interactions).where(eq(interactions.userId, userId)).groupBy(interactions.personId)),
+    when(graph, () =>
+      db
+        .select({ personId: interactions.personId, introducedId: interactions.introducedPersonId, byOwner: interactions.byOwner, at: interactions.occurredAt })
+        .from(interactions)
+        .where(and(eq(interactions.userId, userId), isNotNull(interactions.introducedPersonId)))
+        .orderBy(asc(interactions.occurredAt), asc(interactions.id)),
+    ),
+    when(graph, () =>
+      db
+        .select({ personId: askCandidates.personId, companyId: asks.companyId, introducedAt: askCandidates.introducedAt, stateSince: askCandidates.stateSince })
+        .from(askCandidates)
+        .innerJoin(asks, and(eq(asks.id, askCandidates.askId), eq(asks.userId, userId)))
+        .innerJoin(people, and(eq(people.id, askCandidates.personId), eq(people.userId, userId)))
+        .where(and(eq(askCandidates.userId, userId), inArray(askCandidates.state, ["introduced", "helped"])))
+        .orderBy(asc(askCandidates.stateSince), asc(askCandidates.id)),
+    ),
   ]);
   const contact = await companyContact(firms.map((c) => c.id));
   return {

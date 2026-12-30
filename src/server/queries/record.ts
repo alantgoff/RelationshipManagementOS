@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { getDb } from "@/db/client";
+import { getDb, idIn } from "@/db/client";
 import { askCandidates, asks, companies, dealMoves, followUps, interactions, people } from "@/db/schema";
 import type { AskStatus, CandidateState, DealStage, InteractionType } from "@/domain/enums";
 import type { FeatureFlags } from "@/domain/progression";
@@ -45,6 +45,8 @@ export async function companyHistory(id: string, features: FeatureFlags, now = n
   if (!detail) return null;
   const db = getDb();
   const introduced = alias(people, "introduced");
+  // As one array worked out first, so the indexes on who a conversation was with can be used.
+  const there = sql`any(array(select p.id from ${people} p where p.company_id = ${id} and p.user_id = ${userId}))`;
   const [talks, moves, asked, on] = await Promise.all([
     db
       .select({
@@ -59,7 +61,7 @@ export async function companyHistory(id: string, features: FeatureFlags, now = n
       .from(interactions)
       .innerJoin(people, and(eq(people.id, interactions.personId), eq(people.userId, userId)))
       .leftJoin(introduced, and(eq(introduced.id, interactions.introducedPersonId), eq(introduced.userId, userId)))
-      .where(and(eq(interactions.userId, userId), sql`(${people.companyId} = ${id} or ${introduced.companyId} = ${id})`)),
+      .where(and(eq(interactions.userId, userId), sql`(${interactions.personId} = ${there} or ${interactions.introducedPersonId} = ${there})`)),
     db.select({ id: dealMoves.id, stage: dealMoves.stage, at: dealMoves.at }).from(dealMoves).where(and(eq(dealMoves.companyId, id), eq(dealMoves.userId, userId))),
     db.select().from(asks).where(and(eq(asks.companyId, id), eq(asks.userId, userId))).orderBy(asc(asks.openedAt), asc(asks.id)),
     db
@@ -70,18 +72,18 @@ export async function companyHistory(id: string, features: FeatureFlags, now = n
       .where(eq(askCandidates.userId, userId))
       .orderBy(asc(people.fullName), asc(askCandidates.id)),
   ]);
-  const promises = talks.length
-    ? await db
-        .select({ interactionId: followUps.interactionId, description: followUps.description, completedAt: followUps.completedAt })
-        .from(followUps)
-        .where(and(eq(followUps.userId, userId), inArray(followUps.interactionId, talks.map((t) => t.id))))
-        .orderBy(asc(followUps.dueAt), asc(followUps.id))
-    : [];
+  const promises = await db
+    .select({ interactionId: followUps.interactionId, description: followUps.description, completedAt: followUps.completedAt })
+    .from(followUps)
+    .where(and(eq(followUps.userId, userId), idIn(followUps.interactionId, talks.map((t) => t.id))))
+    .orderBy(asc(followUps.dueAt), asc(followUps.id));
+  const promisesOf = Map.groupBy(promises, (p) => p.interactionId);
+  const onAsk = Map.groupBy(on, (c) => c.askId);
   return {
     detail,
-    talks: talks.map((t) => ({ ...t, promises: promises.filter((p) => p.interactionId === t.id).map((p) => ({ description: p.description, done: p.completedAt != null })) })),
+    talks: talks.map((t) => ({ ...t, promises: (promisesOf.get(t.id) ?? []).map((p) => ({ description: p.description, done: p.completedAt != null })) })),
     moves,
-    asks: asked.map((a) => ({ id: a.id, title: a.title, detail: a.detail, status: a.status, openedAt: a.openedAt, closedAt: a.closedAt, people: on.filter((c) => c.askId === a.id) })),
+    asks: asked.map((a) => ({ id: a.id, title: a.title, detail: a.detail, status: a.status, openedAt: a.openedAt, closedAt: a.closedAt, people: onAsk.get(a.id) ?? [] })),
   };
 }
 

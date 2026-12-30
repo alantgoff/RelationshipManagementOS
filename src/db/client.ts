@@ -1,13 +1,13 @@
+import { sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import * as relations from "./relations";
 import * as schema from "./schema";
 
 export type Db = ReturnType<typeof createDb>;
 
 function createDb(url: string) {
   const client = postgres(url, { max: 10, prepare: false });
-  return drizzle(client, { schema: { ...schema, ...relations }, casing: "snake_case" });
+  return drizzle(client, { schema, casing: "snake_case" });
 }
 
 let cached: Db | undefined;
@@ -25,6 +25,9 @@ export function getDb(): Db {
   cached = createDb(databaseUrl());
   return cached;
 }
+
+/** `column` is one of these uuids. The list travels as one value, so thousands cost no more to send than a few (`inArray` sends one each). */
+export const idIn = (column: AnyColumn, ids: Iterable<string>): SQL => sql`${column} = any(${`{${[...ids].join()}}`}::uuid[])`;
 
 /**
  * A separate small pool for advisory-lock transactions. A lock holder keeps its

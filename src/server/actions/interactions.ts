@@ -6,18 +6,11 @@ import { askCandidates, asks, companies, followUps, interactions, people } from 
 import type { CandidateState } from "@/domain/enums";
 import { requireUserId } from "@/server/auth";
 import { recordDealStage } from "@/server/company-helpers";
+import { ownedPerson } from "@/server/people-helpers";
 import { revalidateApp } from "@/server/revalidate";
 import { followUpInput, interactionInput, uuid, type InteractionInput } from "@/server/validation";
 import { z } from "zod";
 import { UserError } from "@/server/user-error";
-
-async function assertOwnsPerson(userId: string, personId: string): Promise<void> {
-  const [row] = await getDb()
-    .select({ id: people.id })
-    .from(people)
-    .where(and(eq(people.id, personId), eq(people.userId, userId)));
-  if (!row) throw new UserError("Person not found");
-}
 
 /** What logging an intro gave a company (spec 0007 section 2): who sent it, and whether its deal started here. */
 export interface SourcedByIntro {
@@ -42,25 +35,25 @@ export interface IntroducedByIntro {
 export async function logInteraction(raw: InteractionInput): Promise<{ id: string; sourced?: SourcedByIntro; introduced?: IntroducedByIntro[] }> {
   const userId = await requireUserId();
   const input = interactionInput.parse(raw);
-  await assertOwnsPerson(userId, input.personId);
+  await ownedPerson(getDb(), userId, input.personId);
   if (input.introducedPersonId) {
     if (input.introducedPersonId === input.personId) throw new UserError("Cannot introduce a person to themselves");
-    await assertOwnsPerson(userId, input.introducedPersonId);
+    await ownedPerson(getDb(), userId, input.introducedPersonId);
   }
   const db = getDb();
   const { followUps: fus, ...fields } = input;
   const introducedPersonId = fields.type === "intro" ? fields.introducedPersonId ?? null : null;
+  const occurredAt = fields.occurredAt ?? new Date();
   const { id, sourced, introduced } = await db.transaction(async (tx) => {
     const [row] = await tx
       .insert(interactions)
-      .values({ ...fields, userId, occurredAt: fields.occurredAt ?? new Date(), introducedPersonId })
+      .values({ ...fields, userId, occurredAt, introducedPersonId })
       .returning({ id: interactions.id });
     if (fus.length) {
       await tx.insert(followUps).values(
         fus.map((f) => ({ userId, interactionId: row.id, description: f.description, dueAt: f.dueAt ?? null })),
       );
     }
-    const occurredAt = fields.occurredAt ?? new Date();
     // An intro logged is an intro made (spec 0008 section 1): between someone put forward for an open ask and
     // anyone at the asking company, in either direction, it moves them to introduced, dated when it happened.
     // Being on an ask at all, at any state, says whose intro it was: the owner's, even when it was tapped as made first.
@@ -148,7 +141,7 @@ export async function updateInteraction(id: string, raw: z.input<typeof interact
   const userId = await requireUserId();
   uuid.parse(id);
   const patch = interactionPatch.parse(raw);
-  if (patch.introducedPersonId) await assertOwnsPerson(userId, patch.introducedPersonId);
+  if (patch.introducedPersonId) await ownedPerson(getDb(), userId, patch.introducedPersonId);
   const updated = await getDb()
     .update(interactions)
     .set(patch)

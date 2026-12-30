@@ -1,14 +1,15 @@
 "use server";
 
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { getDb } from "@/db/client";
 import { companies, dealMoves, people } from "@/db/schema";
 import { TRACKING_DEFAULT_DAYS } from "@/domain/deal-steps";
 import type { CompanyKind, DealStage } from "@/domain/enums";
 import { addDays, localDate, safeTimeZone } from "@/lib/time";
 import { requireUserId } from "@/server/auth";
-import { recordDealStage } from "@/server/company-helpers";
-import type { Executor } from "@/server/people-helpers";
+import { assertNameFree, recordDealStage } from "@/server/company-helpers";
+import { ownedPerson, type Executor } from "@/server/people-helpers";
 import { getSettings } from "@/server/queries/settings";
 import { revalidateApp } from "@/server/revalidate";
 import { companyInput, dealStageInput, dealStageOptions, uuid, type CompanyInput } from "@/server/validation";
@@ -37,26 +38,6 @@ const WON_CORRECTION = "7 days";
 /** Stages a one-tap move never leaves: the deal is settled. */
 const SETTLED_DEAL_STAGES: readonly DealStage[] = ["won", "passed", "lost"];
 
-/** Names are unique per owner, compared without case; an archived company still holds its name. */
-async function assertNameFree(db: Executor, userId: string, name: string, exceptId?: string): Promise<void> {
-  const [taken] = await db
-    .select({ name: companies.name, archivedAt: companies.archivedAt })
-    .from(companies)
-    .where(
-      and(
-        eq(companies.userId, userId),
-        sql`lower(${companies.name}) = lower(${name})`,
-        exceptId ? ne(companies.id, exceptId) : undefined,
-      ),
-    );
-  if (!taken) return;
-  throw new UserError(
-    taken.archivedAt
-      ? `You already have a company called ${taken.name}. It is archived: restore it to use it again.`
-      : `You already have a company called ${taken.name}.`,
-  );
-}
-
 /**
  * Who sent a deal must be one of the owner's own people, and not someone at the
  * company itself: a founder who wrote in is a deal that came in directly.
@@ -68,11 +49,7 @@ async function assertOwnsPerson(
   at?: { id: string; name: string; sourcePersonId?: string | null },
 ): Promise<void> {
   if (!personId) return;
-  const [row] = await db
-    .select({ id: people.id, fullName: people.fullName, companyId: people.companyId })
-    .from(people)
-    .where(and(eq(people.id, personId), eq(people.userId, userId)));
-  if (!row) throw new UserError("Person not found");
+  const row = await ownedPerson(db, userId, personId);
   // Whoever sent it may have joined the company since: that record stands until the owner changes it.
   if (at && row.companyId === at.id && personId !== at.sourcePersonId) {
     throw new UserError(`${row.fullName} works at ${at.name}. Leave "who sent it" empty for a deal that came to you directly.`);
@@ -127,29 +104,20 @@ export async function updateCompany(id: string, raw: CompanyInput): Promise<void
   revalidateCompany(id);
 }
 
-/** Hides the company from lists. Its people stay linked. */
-export async function archiveCompany(id: string): Promise<void> {
-  const userId = await requireUserId();
-  uuid.parse(id);
-  const archived = await getDb()
-    .update(companies)
-    .set({ archivedAt: new Date(), updatedAt: new Date() })
-    .where(owned(id, userId))
-    .returning({ id: companies.id });
-  if (archived.length === 0) throw new UserError("Company not found");
+/** Write these fields of the owner's company, which must be there. */
+async function patchCompany(userId: string, id: string, set: Pick<PgUpdateSetSource<typeof companies>, "archivedAt" | "sourcePersonId">): Promise<void> {
+  const rows = await getDb().update(companies).set({ ...set, updatedAt: new Date() }).where(owned(id, userId)).returning({ id: companies.id });
+  if (rows.length === 0) throw new UserError("Company not found");
   revalidateCompany(id);
 }
 
+/** Hides the company from lists. Its people stay linked. */
+export async function archiveCompany(id: string): Promise<void> {
+  await patchCompany(await requireUserId(), uuid.parse(id), { archivedAt: new Date() });
+}
+
 export async function restoreCompany(id: string): Promise<void> {
-  const userId = await requireUserId();
-  uuid.parse(id);
-  const restored = await getDb()
-    .update(companies)
-    .set({ archivedAt: null, updatedAt: new Date() })
-    .where(owned(id, userId))
-    .returning({ id: companies.id });
-  if (restored.length === 0) throw new UserError("Company not found");
-  revalidateCompany(id);
+  await patchCompany(await requireUserId(), uuid.parse(id), { archivedAt: null });
 }
 
 /** The day to check back when tracking starts without one: TRACKING_DEFAULT_DAYS from today, where the owner is. */
@@ -197,6 +165,15 @@ async function stageWrite(stage: DealStage, opts: { revisitOn?: string | null; p
   };
 }
 
+/** Store a move and its place in the deal's history, for a company that `still` holds. Says whether it did. */
+async function writeStage(userId: string, companyId: string, write: Awaited<ReturnType<typeof stageWrite>>, still: SQL | undefined): Promise<boolean> {
+  return getDb().transaction(async (tx) => {
+    const rows = await tx.update(companies).set(write).where(and(owned(companyId, userId), still)).returning({ id: companies.id });
+    if (rows.length > 0) await recordDealStage(tx, userId, companyId);
+    return rows.length > 0;
+  });
+}
+
 /**
  * Put a company at a deal stage, starting its deal if it has none. `revisitOn`
  * (YYYY-MM-DD) is kept only while tracking and `passReason` only on passed and
@@ -213,12 +190,7 @@ export async function setDealStage(
   const { from, ...rest } = opts;
   const write = await stageWrite(dealStageInput.parse(stage), dealStageOptions.parse(rest));
   const still = from === undefined ? undefined : from === null ? isNull(companies.dealStage) : eq(companies.dealStage, dealStageInput.parse(from));
-  const updated = await getDb().transaction(async (tx) => {
-    const rows = await tx.update(companies).set(write).where(and(owned(companyId, userId), still)).returning({ id: companies.id });
-    if (rows.length > 0) await recordDealStage(tx, userId, companyId);
-    return rows;
-  });
-  if (updated.length === 0) throw new UserError(from === undefined ? "Company not found" : "That deal has moved since you read this, so it was left where it is.");
+  if (!(await writeStage(userId, companyId, write, still))) throw new UserError(from === undefined ? "Company not found" : "That deal has moved since you read this, so it was left where it is.");
   revalidateCompany(companyId);
 }
 
@@ -237,25 +209,13 @@ export async function advanceDealStage(
   uuid.parse(companyId);
   const fromStage = dealStageInput.parse(from);
   const toStage = dealStageInput.parse(to);
-  const db = getDb();
-  if (!SETTLED_DEAL_STAGES.includes(fromStage) && fromStage !== toStage) {
-    // One statement: the stage is compared and changed together, so two taps cannot both move it.
-    const write = await stageWrite(toStage);
-    const moved = await db.transaction(async (tx) => {
-      const rows = await tx
-        .update(companies)
-        .set(write)
-        .where(and(owned(companyId, userId), eq(companies.dealStage, fromStage)))
-        .returning({ id: companies.id });
-      if (rows.length > 0) await recordDealStage(tx, userId, companyId);
-      return rows;
-    });
-    if (moved.length > 0) {
-      revalidateCompany(companyId);
-      return { moved: true, stage: toStage };
-    }
+  // The stage is compared and changed in one statement, so two taps cannot both move it.
+  const may = !SETTLED_DEAL_STAGES.includes(fromStage) && fromStage !== toStage;
+  if (may && (await writeStage(userId, companyId, await stageWrite(toStage), eq(companies.dealStage, fromStage)))) {
+    revalidateCompany(companyId);
+    return { moved: true, stage: toStage };
   }
-  const [row] = await db.select({ dealStage: companies.dealStage }).from(companies).where(owned(companyId, userId));
+  const [row] = await getDb().select({ dealStage: companies.dealStage }).from(companies).where(owned(companyId, userId));
   if (!row) throw new UserError("Company not found");
   return { moved: false, stage: row.dealStage };
 }
@@ -306,11 +266,5 @@ export async function setDealSource(companyId: string, personId: string | null):
   const [company] = await db.select({ id: companies.id, name: companies.name }).from(companies).where(owned(companyId, userId));
   if (!company) throw new UserError("Company not found");
   await assertOwnsPerson(db, userId, personId, company);
-  const updated = await db
-    .update(companies)
-    .set({ sourcePersonId: personId, updatedAt: new Date() })
-    .where(owned(companyId, userId))
-    .returning({ id: companies.id });
-  if (updated.length === 0) throw new UserError("Company not found");
-  revalidateCompany(companyId);
+  await patchCompany(userId, companyId, { sourcePersonId: personId });
 }

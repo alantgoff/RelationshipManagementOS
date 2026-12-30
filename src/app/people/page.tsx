@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { HealthBadge } from "@/components/HealthBadge";
 import { RoleChips } from "@/components/RoleChips";
+import { LIST_OPENS_WITH, ShowAll } from "@/components/ShowAll";
 import { LP_STAGES, LP_STAGE_LABELS, ROLES, ROLE_LABELS, ROLE_ORDER, type LpStage, type Role } from "@/domain/enums";
 import { daysAgo } from "@/lib/format";
 import type { FeatureFlags } from "@/domain/progression";
@@ -10,7 +11,7 @@ import { getTimezoneChoice } from "@/server/queries/settings";
 
 export const dynamic = "force-dynamic";
 
-type Params = { q?: string; role?: string; tag?: string; sort?: string; view?: string; archived?: string };
+type Params = { q?: string; role?: string; tag?: string; sort?: string; view?: string; archived?: string; all?: string };
 
 export default async function PeoplePage({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
@@ -61,7 +62,7 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
       </form>
       )}
 
-      {view === "lp" ? <LpBoard rows={rows} /> : <PeopleTable rows={rows} f={f} timeZone={timezone} />}
+      {view === "lp" ? <LpBoard rows={rows} /> : <PeopleTable rows={rows} f={f} timeZone={timezone} allHref={sp.all === "1" ? null : `/people?${new URLSearchParams({ ...sp, all: "1" }).toString()}`} />}
       {f.archive && (
         <p className="text-xs text-muted">
           {sp.archived === "1" ? <Link href="/people" className="hover:underline">Hide archived</Link> : <Link href="/people?archived=1" className="hover:underline">Show archived</Link>}
@@ -73,7 +74,8 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
 
 type Row = Awaited<ReturnType<typeof listPeople>>[number];
 
-function PeopleTable({ rows, f, timeZone }: { rows: Row[]; f: FeatureFlags; timeZone: string }) {
+/** `allHref` leads to the same list uncut; null when this is it. */
+function PeopleTable({ rows, f, timeZone, allHref }: { rows: Row[]; f: FeatureFlags; timeZone: string; allHref: string | null }) {
   if (rows.length === 0) {
     return (
       <p className="card text-sm text-muted">
@@ -96,7 +98,7 @@ function PeopleTable({ rows, f, timeZone }: { rows: Row[]; f: FeatureFlags; time
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
-          {rows.map((p) => (
+          {(allHref ? rows.slice(0, LIST_OPENS_WITH) : rows).map((p) => (
             <tr key={p.id} data-testid="person-row" className={p.archivedAt ? "opacity-60" : ""}>
               <td className="px-4 py-2">
                 <Link href={`/people/${p.id}`} className="font-medium hover:underline">{p.fullName}</Link>
@@ -116,6 +118,7 @@ function PeopleTable({ rows, f, timeZone }: { rows: Row[]; f: FeatureFlags; time
           ))}
         </tbody>
       </table>
+      {allHref && <ShowAll total={rows.length} href={allHref} />}
     </div>
   );
 }

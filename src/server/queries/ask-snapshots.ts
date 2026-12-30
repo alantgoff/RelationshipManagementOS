@@ -1,9 +1,9 @@
-import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
-import { getDb } from "@/db/client";
+import { and, asc, eq, isNull } from "drizzle-orm";
+import { getDb, idIn } from "@/db/client";
 import { askCandidates, asks, companies, people } from "@/db/schema";
 import type { Candidacy, OpenAsk } from "@/domain/ask-steps";
 import { requireUserId } from "@/server/auth";
-import { leadContacts, type PersonName } from "./deal-snapshots";
+import { leadContacts, nameColumns, type PersonName } from "./deal-snapshots";
 
 /**
  * What the decision model reads about asks (spec 0008 section 3), in a few
@@ -36,19 +36,17 @@ export async function asksFor(personIds: string[], call: (p: PersonName) => stri
     .select({ personId: people.id, companyId: companies.id, company: companies.name, kind: companies.kind })
     .from(people)
     .innerJoin(companies, and(eq(companies.id, people.companyId), eq(companies.userId, userId), isNull(companies.archivedAt)))
-    .where(and(eq(people.userId, userId), inArray(people.id, personIds), isNotNull(people.companyId)));
+    .where(and(eq(people.userId, userId), idIn(people.id, personIds)));
   for (const t of theirs) if (t.kind === "portfolio") out.portfolio.set(t.personId, t.company);
 
   const asked = new Set(personIds);
   const companyIds = [...new Set(theirs.map((t) => t.companyId))];
   const [open, mine] = await Promise.all([
-    companyIds.length
-      ? db
-          .select({ askId: asks.id, companyId: asks.companyId, title: asks.title, openedAt: asks.openedAt })
-          .from(asks)
-          .where(and(eq(asks.userId, userId), eq(asks.status, "open"), inArray(asks.companyId, companyIds)))
-          .orderBy(asc(asks.openedAt), asc(asks.id))
-      : Promise.resolve([]),
+    db
+      .select({ askId: asks.id, companyId: asks.companyId, title: asks.title, openedAt: asks.openedAt })
+      .from(asks)
+      .where(and(eq(asks.userId, userId), eq(asks.status, "open"), idIn(asks.companyId, companyIds)))
+      .orderBy(asc(asks.openedAt), asc(asks.id)),
     db
       .select({
         candidateId: askCandidates.id,
@@ -63,7 +61,7 @@ export async function asksFor(personIds: string[], call: (p: PersonName) => stri
       .from(askCandidates)
       .innerJoin(asks, and(eq(asks.id, askCandidates.askId), eq(asks.userId, userId), eq(asks.status, "open")))
       .innerJoin(companies, and(eq(companies.id, asks.companyId), eq(companies.userId, userId), isNull(companies.archivedAt)))
-      .where(and(eq(askCandidates.userId, userId), inArray(askCandidates.personId, personIds)))
+      .where(and(eq(askCandidates.userId, userId), idIn(askCandidates.personId, personIds)))
       .orderBy(asc(askCandidates.stateSince), asc(askCandidates.id)),
   ]);
 
@@ -71,38 +69,33 @@ export async function asksFor(personIds: string[], call: (p: PersonName) => stri
   for (const { personId, ...k } of mine) {
     // They have joined the company that was asking: there is nobody left to introduce them to.
     if (worksAt.get(personId) === k.companyId) continue;
-    const list = out.candidacies.get(personId) ?? [];
-    list.push(k);
-    out.candidacies.set(personId, list);
+    out.candidacies.set(personId, [...(out.candidacies.get(personId) ?? []), k]);
   }
   if (open.length === 0) return out;
 
-  const openIds = open.map((a) => a.askId);
   const [leads, suggested] = await Promise.all([
     leadContacts([...new Set(open.map((a) => a.companyId))]),
     db
-      .select({ askId: askCandidates.askId, state: askCandidates.state, stateSince: askCandidates.stateSince, id: people.id, fullName: people.fullName, preferredName: people.preferredName })
+      .select({ askId: askCandidates.askId, state: askCandidates.state, stateSince: askCandidates.stateSince, person: nameColumns(people) })
       .from(askCandidates)
       .innerJoin(people, and(eq(people.id, askCandidates.personId), eq(people.userId, userId), isNull(people.archivedAt)))
-      .where(and(eq(askCandidates.userId, userId), inArray(askCandidates.askId, openIds))),
+      .where(and(eq(askCandidates.userId, userId), idIn(askCandidates.askId, open.map((a) => a.askId)))),
   ]);
   const nameOfCompany = new Map(theirs.map((t) => [t.companyId, t.company]));
+  const onAsk = Map.groupBy(suggested, (s) => s.askId);
   for (const a of open) {
     const lead = leads.get(a.companyId);
     if (!lead || !asked.has(lead.id)) continue;
-    const on = suggested.filter((s) => s.askId === a.askId);
-    const list = out.led.get(lead.id) ?? [];
-    list.push({
-      askId: a.askId,
-      companyId: a.companyId,
+    const on = onAsk.get(a.askId) ?? [];
+    const declined = on.filter((s) => s.state === "no_fit").length;
+    const ask: OpenAsk = {
+      ...a,
       company: nameOfCompany.get(a.companyId)!,
-      title: a.title,
-      openedAt: a.openedAt,
-      live: on.filter((s) => s.state !== "no_fit").length,
-      declined: on.filter((s) => s.state === "no_fit").length,
-      introduced: on.filter((s) => s.state === "introduced").map((s) => ({ name: call(s), at: s.stateSince })),
-    });
-    out.led.set(lead.id, list);
+      live: on.length - declined,
+      declined,
+      introduced: on.filter((s) => s.state === "introduced").map((s) => ({ name: call(s.person), at: s.stateSince })),
+    };
+    out.led.set(lead.id, [...(out.led.get(lead.id) ?? []), ask]);
   }
   return out;
 }

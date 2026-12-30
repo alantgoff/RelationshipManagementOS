@@ -2,13 +2,10 @@ import { z } from "zod";
 import { ASK_KINDS, CANDIDATE_STATES, COMPANY_KINDS, DEAL_SOURCE_QUALITIES, DEAL_STAGES, INTERACTION_TYPES, LP_STAGES, ROLES, ROUNDS } from "@/domain/enums";
 import { isValidTimeZone } from "@/lib/time";
 
-const optionalText = z
-  .string()
-  .trim()
-  .max(2000)
-  .transform((s) => (s === "" ? null : s))
-  .nullable()
-  .optional();
+/** Free text that may be left out. Nothing typed is null. */
+const textUpTo = (max: number) => z.string().trim().max(max).transform((s) => (s === "" ? null : s)).nullable().optional();
+const optionalText = textUpTo(2000);
+const longText = textUpTo(20_000);
 
 export const personInput = z.object({
   fullName: z.string().trim().min(1, "Name is required").max(200),
@@ -27,7 +24,7 @@ export const personInput = z.object({
   title: optionalText,
   location: optionalText,
   howWeMet: optionalText,
-  notes: z.string().trim().max(20_000).transform((s) => (s === "" ? null : s)).nullable().optional(),
+  notes: longText,
   roles: z.array(z.enum(ROLES)).max(ROLES.length).default([]),
   tags: z.array(z.string().trim().min(1).max(60)).max(50).default([]),
   /** null or undefined = derive from roles */
@@ -57,7 +54,7 @@ export const companyInput = z.object({
   sector: optionalText,
   round: z.enum(ROUNDS).nullable().optional(),
   location: optionalText,
-  notes: z.string().trim().max(20_000).transform((s) => (s === "" ? null : s)).nullable().optional(),
+  notes: longText,
   /** What they are raising, in whole US dollars. */
   raisingUsd: z.number().int("Use whole dollars").min(0).nullable().optional(),
   /** Who sent the deal: one of the owner's people. */
@@ -84,7 +81,7 @@ export type AskInput = z.input<typeof askInput>;
 export type AskFields = z.input<typeof askFields>;
 
 export const candidateStateInput = z.enum(CANDIDATE_STATES);
-export const candidateNote = z.string().trim().max(500).transform((s) => (s === "" ? null : s)).nullable().optional();
+export const candidateNote = textUpTo(500);
 
 export const followUpInput = z.object({
   description: z.string().trim().min(1).max(500),
@@ -96,7 +93,7 @@ export const interactionInput = z.object({
   type: z.enum(INTERACTION_TYPES),
   occurredAt: z.coerce.date().optional(),
   summary: z.string().trim().min(1, "Summary is required").max(300),
-  notes: z.string().trim().max(20_000).transform((s) => (s === "" ? null : s)).nullable().optional(),
+  notes: longText,
   introducedPersonId: z.uuid().nullable().optional(),
   followUps: z.array(followUpInput).max(20).default([]),
 });

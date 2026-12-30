@@ -43,7 +43,7 @@ describe("with no model", () => {
   it("SS-9 saves a clear sentence, says what and when, and undo reverses it", async () => {
     const { send } = await connect(down());
     expect(await send("Coffee with Dana yesterday, send her the memo by Friday")).toBe(
-      "Saved: Dana Ruiz: Coffee with Dana. Meeting, Wed Sep 23 (you said 'yesterday'); You promised: Send her the memo, due Fri Sep 25. Text undo if I got it wrong.",
+      "Saved: Dana Ruiz: Coffee with Dana. Meeting, Wed Sep 23 (you said 'yesterday'); You promised: Send her the memo, due Fri Sep 25. Say undo if I got it wrong.",
     );
     expect(await getDb().select().from(followUps)).toHaveLength(1);
     const [turn] = await getDb().select().from(agentTurns).orderBy(desc(agentTurns.createdAt));
@@ -56,7 +56,7 @@ describe("with no model", () => {
     const { id } = await createCompany({ name: "Halcyon", kind: "startup" });
     await setDealStage(id, "met");
     const { send } = await connect(down());
-    expect(await send("Passed on Halcyon because the market is too small")).toBe("Saved: Halcyon: Passed, was Met. Reason: the market is too small. Text undo if I got it wrong.");
+    expect(await send("Passed on Halcyon because the market is too small")).toBe("Saved: Halcyon: Passed, was Met. Reason: the market is too small. Say undo if I got it wrong.");
     expect(await stage()).toBe("passed");
     await send("undo");
     expect(await stage()).toBe("met");
@@ -70,14 +70,14 @@ describe("with no model", () => {
     expect(reply).toMatch(/^I know two people called Priya: /);
     expect(reply).toContain("Priya Shah (Halcyon)");
     expect(reply).toContain("Priya Nair");
-    expect(reply).toMatch(/Text it again with the last name\. Nothing was saved\.$/);
+    expect(reply).toMatch(/Say it again with the last name\. Nothing was saved\.$/);
     expect(await getDb().select().from(interactions)).toHaveLength(0);
   });
 
   it.each([
-    ["hello", /^I couldn't read that reliably without my model, so nothing was saved\./],
+    ["hello", /^I can't reach my model right now, and I couldn't read that reliably by rule, so nothing was saved\./],
     ["what's the weather?", /^I can't reach my model right now, and that's not a question I can answer by rule\./],
-    ["Coffee with Marcus today", /^I don't know who Marcus is\. Text it again with their full name\. Nothing was saved\./],
+    ["Coffee with Marcus today", /^I don't know who Marcus is\. Say it again with their full name\. Nothing was saved\./],
     ["Might pass on Halcyon", /nothing was saved/i],
   ])("%s", async (body, reply) => {
     const { send } = await connect(down());
@@ -94,7 +94,7 @@ describe("with no model", () => {
 
   it("keeps the plain apology for a long message", async () => {
     const { send } = await connect(down());
-    expect(await send(`Coffee with Dana today. ${"She talked about hiring. ".repeat(70)}`)).toMatch(/couldn't reach my model/);
+    expect(await send(`Coffee with Dana today. ${"She talked about hiring. ".repeat(70)}`)).toMatch(/^I can't reach my model right now, so nothing was saved\./);
   });
 });
 

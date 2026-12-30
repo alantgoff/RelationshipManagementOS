@@ -294,6 +294,15 @@ export const userSettings = pgTable("user_settings", {
   ...timestamps,
 });
 
+/** The model the owner connected on their own computer (spec 0010). The key is encrypted (src/lib/crypto.ts); null when the model needs none. */
+export const modelSettings = pgTable("model_settings", {
+  userId: text("user_id").primaryKey(),
+  baseUrl: text("base_url").notNull(),
+  model: text("model").notNull(),
+  apiKeyEnc: text("api_key_enc"),
+  ...timestamps,
+});
+
 /* ───────────────────────── Headless agent (spec 0002) ───────────────────────── */
 
 /** One messaging line per owner. The phone is set only after the owner texts the binding code. */

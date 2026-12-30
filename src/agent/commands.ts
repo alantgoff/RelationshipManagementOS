@@ -181,7 +181,7 @@ export function parseCommand(raw: string, ctx: CommandContext): Command | null {
 }
 
 export const HELP_TEXT = [
-  "Text me what happened (\"coffee with Priya, send her the deck Friday\") or ask (\"who's going cold?\").",
+  "Tell me what happened (\"coffee with Priya, send her the deck Friday\") or ask (\"who's going cold?\").",
   "Commands: brief · undo · why · pause 2h · stop · start · help",
   "Drafts never send themselves: once you've sent one, reply 👍 (or tap 👍 on it) and I'll log it, or \"skip\" to drop it.",
 ].join("\n");

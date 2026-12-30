@@ -167,8 +167,8 @@ function StepAction({ step, personId, personName, features, people, currentStage
         </span>
       );
     }
-    // Nothing to do here: a draft is ticked off by a reply on iMessage.
     case "send_draft":
+      return <Link href="/assistant" className="btn">See what it wrote</Link>;
     case "all_good":
       return null;
     default:

@@ -30,6 +30,8 @@ export interface SendResult {
 
 export interface ChannelAdapter {
   readonly name: string;
+  /** A longer reply goes out in parts (see splitMessage); a phone's limit when not given. */
+  readonly maxMessageChars?: number;
   /** Authenticate a webhook request. Must be constant-time. */
   verify(headers: Headers, rawBody: string): boolean;
   /** Parse a webhook body. Returns null for events that are not new inbound messages. */

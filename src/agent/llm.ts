@@ -63,6 +63,8 @@ export interface ProviderConfig {
   model: string;
   /** Provider-specific request fields, e.g. {"chat_template_kwargs":{"enable_thinking":false}}. */
   extraBody?: Record<string, unknown>;
+  /** Added to every output limit, for models that count their thinking against it. */
+  thinkingRoom?: number;
 }
 
 export class LlmError extends Error {
@@ -74,6 +76,18 @@ export class LlmError extends Error {
     super(message);
     this.name = "LlmError";
   }
+}
+
+/** Nothing to call: the owner has connected no model and the environment names none. */
+class NoModelError extends LlmError {}
+
+/** Why the model didn't answer, in words for the owner, to start a sentence with. */
+export function whyNoAnswer(err: unknown): string {
+  if (err instanceof NoModelError) return "No model is connected yet";
+  const status = err instanceof LlmError ? err.status : null;
+  if (status === 401 || status === 403) return "My model's provider refused its key";
+  if (status === 402 || status === 429) return "My model's account is out of credit or over its limit";
+  return "I can't reach my model right now";
 }
 
 /**
@@ -108,17 +122,25 @@ const RETRYABLE = new Set([408, 409, 429, 500, 502, 503, 504]);
 /** Longest a single primary attempt may take when a fallback is configured. */
 export const PRIMARY_ATTEMPT_CAP_MS = 30_000;
 
-async function callProvider(p: ProviderConfig, req: ChatRequest, timeoutMs: number): Promise<ChatResult> {
-  const started = Date.now();
-  const signal = AbortSignal.timeout(Math.max(1, timeoutMs));
-  let res: Response;
-  let json: {
-    model?: string;
-    choices?: { message?: ChatMessage; finish_reason?: string | null }[];
-    usage?: ChatResult["usage"];
-  };
-  try {
-    res = await fetch(`${p.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+/** Request settings some models refuse: a temperature, or the older name for the output limit. */
+type Refusable = "temperature" | "max_tokens";
+/** What each model has refused, learned from its own answer and kept while the app runs. */
+const refused = new Map<string, Set<Refusable>>();
+
+/** The setting a refusal is about, if it is one we can do without and haven't already dropped. */
+function refusedSetting(status: number, text: string, dropped: Set<Refusable>): Refusable | null {
+  if (status !== 400 && status !== 422) return null;
+  if (/max_completion_tokens/.test(text) && !dropped.has("max_tokens")) return "max_tokens";
+  if (/temperature/i.test(text) && !dropped.has("temperature")) return "temperature";
+  return null;
+}
+
+/** One request to a provider, asked again without a setting the model refuses. */
+async function post(p: ProviderConfig, req: ChatRequest, signal: AbortSignal): Promise<Response> {
+  const known = `${p.baseUrl} ${p.model}`;
+  for (;;) {
+    const dropped = refused.get(known) ?? new Set();
+    const res = await fetch(`${p.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -128,16 +150,30 @@ async function callProvider(p: ProviderConfig, req: ChatRequest, timeoutMs: numb
         model: p.model,
         messages: req.messages,
         ...(req.tools?.length ? { tools: req.tools, tool_choice: req.toolChoice ?? "auto" } : {}),
-        temperature: req.temperature ?? 0.3,
-        max_tokens: req.maxTokens ?? 2048,
+        ...(dropped.has("temperature") ? {} : { temperature: req.temperature ?? 0.3 }),
+        [dropped.has("max_tokens") ? "max_completion_tokens" : "max_tokens"]: (req.maxTokens ?? 2048) + (p.thinkingRoom ?? 0),
         ...p.extraBody,
       }),
       signal,
     });
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      throw new LlmError(`${p.name}: HTTP ${res.status} ${body.slice(0, 300)}`, res.status, RETRYABLE.has(res.status));
-    }
+    if (res.ok) return res;
+    const body = await res.text().catch(() => "");
+    const setting = refusedSetting(res.status, body, dropped);
+    if (!setting) throw new LlmError(`${p.name}: HTTP ${res.status} ${body.slice(0, 300)}`, res.status, RETRYABLE.has(res.status));
+    refused.set(known, new Set([...dropped, setting]));
+  }
+}
+
+async function callProvider(p: ProviderConfig, req: ChatRequest, timeoutMs: number): Promise<ChatResult> {
+  const started = Date.now();
+  let res: Response;
+  let json: {
+    model?: string;
+    choices?: { message?: ChatMessage; finish_reason?: string | null }[];
+    usage?: ChatResult["usage"];
+  };
+  try {
+    res = await post(p, req, AbortSignal.timeout(Math.max(1, timeoutMs)));
     json = await res.json();
   } catch (err) {
     if (err instanceof LlmError) throw err;
@@ -166,7 +202,7 @@ async function callProvider(p: ProviderConfig, req: ChatRequest, timeoutMs: numb
  */
 export async function chat(req: ChatRequest, providers: ProviderConfig[] = providersFromEnv()): Promise<ChatResult> {
   if (providers.length === 0) {
-    throw new LlmError("No LLM provider configured (set LLM_PRIMARY_BASE_URL and LLM_PRIMARY_MODEL)", null, false);
+    throw new NoModelError("No LLM provider configured (set LLM_PRIMARY_BASE_URL and LLM_PRIMARY_MODEL)", null, false);
   }
   const deadline = Date.now() + (req.timeoutMs ?? 60_000);
   const errors: LlmError[] = [];

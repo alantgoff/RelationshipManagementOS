@@ -6,6 +6,8 @@ import { act } from "@/lib/act";
 import { Field, useFormAction } from "./FormParts";
 
 interface Props {
+  /** Whether to offer texting at all. */
+  texting: boolean;
   configured: boolean;
   line: string | null;
   phoneMasked: string | null;
@@ -13,7 +15,7 @@ interface Props {
   prefs: { briefTime: string; quietStart: string; quietEnd: string; proactiveEnabled: boolean; dailyUnpromptedLimit: number; pausedUntil: string | null };
 }
 
-export function AgentSettings({ configured, line, phoneMasked, connectedAt, prefs }: Props) {
+export function AgentSettings({ texting, configured, line, phoneMasked, connectedAt, prefs }: Props) {
   const { pending, error, run } = useFormAction("Something went wrong");
   const [code, setCode] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -21,41 +23,43 @@ export function AgentSettings({ configured, line, phoneMasked, connectedAt, pref
 
   return (
     <div className="grid gap-5">
-      <div className="grid gap-2">
-        <h3 className="text-sm font-medium">iMessage line</h3>
-        {!configured && (
-          <p className="text-sm text-muted">The messaging provider isn&apos;t configured on the server yet (Sendblue keys).</p>
-        )}
-        {phoneMasked ? (
-          <div className="flex flex-wrap items-center gap-3 text-sm">
-            <span data-testid="agent-connected">
-              Connected to {phoneMasked}
-              {connectedAt ? ` since ${new Date(connectedAt).toLocaleDateString()}` : ""}.
-            </span>
-            <button type="button" className="btn" disabled={pending} onClick={() => run(() => act(disconnectPhone))}>
-              Disconnect
-            </button>
-          </div>
-        ) : (
-          <div className="grid gap-2 text-sm">
-            <p className="text-muted">Connect your phone so you can text the agent and get your morning brief.</p>
-            {code ? (
-              <p data-testid="binding-code">
-                Text <strong className="font-mono text-base">{code}</strong> to {line ?? "the agent's line"} from your iPhone within 15
-                minutes.
-              </p>
-            ) : null}
-            <button
-              type="button"
-              className="btn btn-primary w-fit"
-              disabled={pending || !configured}
-              onClick={() => run(async () => setCode((await act(startPhoneBinding)).code))}
-            >
-              {code ? "New code" : "Connect my phone"}
-            </button>
-          </div>
-        )}
-      </div>
+      {texting && (
+        <div className="grid gap-2">
+          <h3 className="text-sm font-medium">iMessage line</h3>
+          {!configured && (
+            <p className="text-sm text-muted">The messaging provider isn&apos;t configured on the server yet (Sendblue keys).</p>
+          )}
+          {phoneMasked ? (
+            <div className="flex flex-wrap items-center gap-3 text-sm">
+              <span data-testid="agent-connected">
+                Connected to {phoneMasked}
+                {connectedAt ? ` since ${new Date(connectedAt).toLocaleDateString()}` : ""}.
+              </span>
+              <button type="button" className="btn" disabled={pending} onClick={() => run(() => act(disconnectPhone))}>
+                Disconnect
+              </button>
+            </div>
+          ) : (
+            <div className="grid gap-2 text-sm">
+              <p className="text-muted">Connect your phone so you can text the assistant and get your morning brief there.</p>
+              {code ? (
+                <p data-testid="binding-code">
+                  Text <strong className="font-mono text-base">{code}</strong> to {line ?? "the assistant's line"} from your iPhone within 15
+                  minutes.
+                </p>
+              ) : null}
+              <button
+                type="button"
+                className="btn btn-primary w-fit"
+                disabled={pending || !configured}
+                onClick={() => run(async () => setCode((await act(startPhoneBinding)).code))}
+              >
+                {code ? "New code" : "Connect my phone"}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       <form
         className="grid gap-3"
@@ -67,7 +71,7 @@ export function AgentSettings({ configured, line, phoneMasked, connectedAt, pref
           });
         }}
       >
-        <h3 className="text-sm font-medium">When the agent may text you first</h3>
+        <h3 className="text-sm font-medium">When it may message you first</h3>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={p.proactiveEnabled} onChange={(e) => setP({ ...p, proactiveEnabled: e.target.checked })} />
           Morning brief and nudges
@@ -82,7 +86,7 @@ export function AgentSettings({ configured, line, phoneMasked, connectedAt, pref
           <Field id="dailyLimit" label="Max per day" type="number" min={0} max={10} value={p.dailyUnpromptedLimit} onChange={(x) => setP({ ...p, dailyUnpromptedLimit: x })} />
         </div>
         <div className="flex items-center gap-3">
-          <button type="submit" className="btn btn-primary" disabled={pending}>Save agent settings</button>
+          <button type="submit" className="btn btn-primary" disabled={pending}>Save assistant settings</button>
           {saved && <span className="text-sm text-muted">Saved</span>}
         </div>
       </form>

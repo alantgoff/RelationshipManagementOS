@@ -4,7 +4,7 @@ import { agentTurns, pendingActions, threadSummaries } from "@/db/schema";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { localDate } from "@/lib/time";
 import { assembleContext, estimateTokens, HISTORY_KEEP, HISTORY_MAX, localTime, messageTokens, threadSummary } from "./context";
-import type { ChatMessage, ChatResult } from "./llm";
+import { whyNoAnswer, type ChatMessage, type ChatResult } from "./llm";
 import { answerWithoutModel } from "./plain";
 import type { AgentDeps } from "./runtime";
 import { conversationSince, countConversationSince, getAgentPrefs, insertOutbound, NOT_DELIVERED, oldestQueuedInbound, type StoredMessage } from "./store";
@@ -30,6 +30,7 @@ export const SEND_RESERVE_MS = 5_000;
 /** Time kept back for the final text answer, so gathered tool results always get answered. */
 const FINAL_CALL_MS = 10_000;
 const MIN_CALL_MS = 4_000;
+/** Longest one model call may take, unless the run allows more (AgentDeps.callCapMs). */
 const MODEL_CALL_CAP_MS = 30_000;
 
 /** Most owner text answered in one turn; later messages wait for the next turn (HA-7). */
@@ -54,7 +55,7 @@ export interface TurnInput {
   /** The owner's messages answered in this turn, oldest first. */
   messages: StoredMessage[];
   now: Date;
-  /** Owner's phone, for replies. */
+  /** Where replies go: the owner's phone, or nothing in the app. */
   to: string;
   /** Real-clock deadline (ms since epoch) for the whole turn, sending included. */
   deadline: number;
@@ -107,7 +108,7 @@ export async function sendOut(
   deadline = Date.now() + 15_000,
   refId?: string,
 ): Promise<boolean> {
-  const parts = splitMessage(body);
+  const parts = splitMessage(body, deps.adapter.maxMessageChars);
   for (const [i, part] of parts.entries()) {
     let res: { providerMessageId?: string };
     try {
@@ -180,6 +181,7 @@ export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnRe
   let toolRounds = 0;
   let model: string | undefined;
   let provider: string | undefined;
+  let noModel = "";
   let error: string | undefined;
   let timedOut = false;
   let lengthRetried = false;
@@ -213,7 +215,7 @@ export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnRe
           toolChoice: final ? "none" : "auto",
           temperature: 0.3,
           maxTokens,
-          timeoutMs: Math.min(MODEL_CALL_CAP_MS, final ? left : left - reserve),
+          timeoutMs: Math.min(deps.callCapMs ?? MODEL_CALL_CAP_MS, final ? left : left - reserve),
         });
       } catch (err) {
         // A failed tool-calling call still leaves time for a final answer from what's gathered.
@@ -221,6 +223,7 @@ export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnRe
         callFailed = true;
         forceFinal = true;
         error = err instanceof Error ? err.message : String(err);
+        noModel = whyNoAnswer(err);
         console.error("[agent] model call failed; answering with what we have", err);
         continue;
       }
@@ -282,12 +285,13 @@ export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnRe
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     error = error ? `${error}; then ${message}` : message;
+    noModel = whyNoAnswer(err);
     console.error("[agent] model call failed", err);
   }
 
   // The model couldn't be reached and nothing was tried: read it by rule before apologising (spec 0006 section 4).
   if (!reply && error && toolRounds === 0 && !timedOut) {
-    const plain = await answerWithoutModel(input.messages.map((m) => m.body).join("\n"), toolCtx).catch((err) => {
+    const plain = await answerWithoutModel(input.messages.map((m) => m.body).join("\n"), toolCtx, noModel).catch((err) => {
       console.error("[agent] plain answer failed", err);
       return null;
     });
@@ -303,7 +307,7 @@ export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnRe
     } else if (timedOut) {
       reply = "I ran out of time on that one and nothing was saved. Could you send it again?";
     } else if (error) {
-      reply = "I couldn't reach my model just now, so nothing was saved. Text me again in a minute.";
+      reply = `${noModel}, so nothing was saved. Tell me again once it's back.`;
     } else {
       reply = "I didn't manage to answer that, and nothing was saved. Could you say it another way?";
     }

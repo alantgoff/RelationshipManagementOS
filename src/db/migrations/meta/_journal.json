@@ -113,6 +113,13 @@
       "when": 1798599900992,
       "tag": "0015_lookup_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798667568942,
+      "tag": "0016_model_settings",
+      "breakpoints": true
     }
   ]
 }

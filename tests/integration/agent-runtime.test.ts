@@ -189,7 +189,7 @@ describe("agent turns", () => {
     const deps = makeDeps(line, scriptedModel([new Error("All providers failed")]).llm);
     await bindOwner(deps);
     await text(deps, "hello");
-    expect(line.texts().at(-1)).toMatch(/without my model, so nothing was saved/);
+    expect(line.texts().at(-1)).toMatch(/^I can't reach my model right now, .* so nothing was saved/);
     const [turn] = await getDb().select().from(agentTurns);
     expect(turn.error).toMatch(/All providers failed/);
   });

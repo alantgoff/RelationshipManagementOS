@@ -1,4 +1,5 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { appChannel } from "@/channels/app";
 import { getDb, getLockClient } from "@/db/client";
 import { channelMessages, pendingActions, people, type StoredMedia } from "@/db/schema";
 import { decrypt, encrypt } from "@/lib/crypto";
@@ -51,6 +52,8 @@ export async function withOwnerLock<T>(userId: string, waitMs: number, fn: () =>
 
 export interface StoredMessage {
   id: string;
+  /** The channel it came or went by. */
+  provider: string;
   direction: "in" | "out";
   kind: string;
   body: string;
@@ -163,8 +166,8 @@ function readBody(bodyEnc: string, fallback: string): string {
 }
 
 function toStored(row: typeof channelMessages.$inferSelect): StoredMessage {
-  const { id, direction, kind, media, createdAt, error, refId } = row;
-  return { id, direction, kind, body: readBody(row.bodyEnc, "[unreadable message]"), media, createdAt, error, refId };
+  const { id, provider, direction, kind, media, createdAt, error, refId } = row;
+  return { id, provider, direction, kind, body: readBody(row.bodyEnc, "[unreadable message]"), media, createdAt, error, refId };
 }
 
 /**
@@ -175,9 +178,18 @@ function toStored(row: typeof channelMessages.$inferSelect): StoredMessage {
  */
 export const ATTACHMENT_HOLD_MS = 35_000;
 
-/** An owner's messages that are neither answered nor failed. */
-const queuedInbound = (userId: string) =>
-  and(eq(channelMessages.userId, userId), eq(channelMessages.direction, "in"), isNull(channelMessages.processedAt), isNull(channelMessages.error));
+/** Whether a message came in where `channel` answers: the app for what was said in the app, the phone's line for every text. */
+export const answeredBy = (channel: string, provider: string): boolean => (provider === appChannel.name) === (channel === appChannel.name);
+
+/** An owner's messages that are neither answered nor failed; only those `channel` answers, when given. */
+const queuedInbound = (userId: string, channel?: string) =>
+  and(
+    eq(channelMessages.userId, userId),
+    eq(channelMessages.direction, "in"),
+    isNull(channelMessages.processedAt),
+    isNull(channelMessages.error),
+    channel ? (channel === appChannel.name ? eq : ne)(channelMessages.provider, appChannel.name) : undefined,
+  );
 
 /** The agent's messages that reached the owner before `before`. */
 const deliveredOutbound = (userId: string, before: Date) =>
@@ -186,13 +198,14 @@ const deliveredOutbound = (userId: string, before: Date) =>
 /**
  * Ready, unprocessed inbound messages for an owner, oldest first, stopping at
  * an attachment that is still being read (its own run answers it and the
- * messages after it).
+ * messages after it). A run asks for its own channel's, so every message is
+ * answered where it was sent.
  */
-export async function readyUnprocessed(userId: string): Promise<StoredMessage[]> {
+export async function readyUnprocessed(userId: string, channel?: string): Promise<StoredMessage[]> {
   const rows = await getDb()
     .select()
     .from(channelMessages)
-    .where(queuedInbound(userId))
+    .where(queuedInbound(userId, channel))
     .orderBy(asc(channelMessages.createdAt), asc(channelMessages.id));
   const ready: StoredMessage[] = [];
   for (const row of rows) {
@@ -202,12 +215,12 @@ export async function readyUnprocessed(userId: string): Promise<StoredMessage[]>
   return ready;
 }
 
-/** Inbound messages received before `olderThan` that never finished, oldest first. */
-export async function stuckInbound(userId: string, olderThan: Date): Promise<(StoredMessage & { ready: boolean })[]> {
+/** One channel's inbound messages received before `olderThan` that never finished, oldest first. */
+export async function stuckInbound(userId: string, channel: string, olderThan: Date): Promise<(StoredMessage & { ready: boolean })[]> {
   const rows = await getDb()
     .select()
     .from(channelMessages)
-    .where(and(queuedInbound(userId), lt(channelMessages.createdAt, olderThan)))
+    .where(and(queuedInbound(userId, channel), lt(channelMessages.createdAt, olderThan)))
     .orderBy(asc(channelMessages.createdAt));
   return rows.map((r) => ({ ...toStored(r), ready: r.readyAt !== null }));
 }
@@ -253,6 +266,17 @@ export async function conversationSince(
     )
     .limit(limit);
   return (take === "newest" ? rows.reverse() : rows).map(toStored);
+}
+
+/** The newest `limit` messages either way as the owner would recall them, oldest first: without reactions, or copies sent again later. */
+export async function recentMessages(userId: string, limit: number): Promise<(StoredMessage & { waiting: boolean })[]> {
+  const rows = await getDb()
+    .select()
+    .from(channelMessages)
+    .where(and(eq(channelMessages.userId, userId), sql`${channelMessages.kind} <> 'reaction'`, sql`${channelMessages.error} is distinct from ${RESENT}`))
+    .orderBy(desc(channelMessages.createdAt), desc(channelMessages.id))
+    .limit(limit);
+  return rows.reverse().map((r) => ({ ...toStored(r), waiting: r.direction === "in" && !r.processedAt && !r.error }));
 }
 
 export async function countConversationSince(userId: string, after: Date | null, kinds: string[]): Promise<number> {

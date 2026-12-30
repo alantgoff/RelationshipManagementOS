@@ -16,6 +16,7 @@ import { shortId } from "./tools";
 
 /** How long after the brief time a late cron tick may still send it. */
 export const BRIEF_WINDOW_MINUTES = 150;
+const NOON = 12 * 60;
 
 export type BriefSkipReason =
   | "weekend"
@@ -28,14 +29,18 @@ export type BriefSkipReason =
   | "already_sent"
   | "nothing_due";
 
-/** Pure schedule check for the weekday morning brief (HA-8). */
-export function briefScheduleCheck(prefs: AgentPrefs, now: Date, sentToday: number): BriefSkipReason | null {
+/**
+ * Pure schedule check for the weekday morning brief (HA-8). `untilNoon` is for
+ * the owner's own computer, which may have been asleep at the brief time.
+ */
+export function briefScheduleCheck(prefs: AgentPrefs, now: Date, sentToday: number, untilNoon = false): BriefSkipReason | null {
   const { weekday } = zonedParts(now, prefs.timezone);
   if (weekday === 0 || weekday === 6) return "weekend";
   const start = parseHM(prefs.briefTime) ?? 7 * 60 + 30;
   const minutes = localMinutes(now, prefs.timezone);
   if (minutes < start) return "not_time_yet";
-  if (minutes >= start + BRIEF_WINDOW_MINUTES) return "window_passed";
+  const end = start + BRIEF_WINDOW_MINUTES;
+  if (minutes >= (untilNoon ? Math.max(end, NOON) : end)) return "window_passed";
   if (!prefs.proactiveEnabled) return "stopped";
   if (prefs.pausedUntil && prefs.pausedUntil > now) return "paused";
   const qs = parseHM(prefs.quietStart);
@@ -163,7 +168,7 @@ export function renderBriefFallback(d: BriefData): string {
   return lines.join("\n");
 }
 
-const BRIEF_SYSTEM = `You write a venture investor's morning brief, delivered by iMessage. Use only the data given. Plain text, no markdown, at most 8 short lines:
+const BRIEF_SYSTEM = `You write a venture investor's morning brief, delivered as a message. Use only the data given. Plain text, no markdown, at most 8 short lines:
 1. One line on what's due today (promises first, overdue flagged).
 2. For each person in reachOut: name, a few words on why now (use nextStep when given: it is the suggested next step, and for a deal it names the company), and a one-sentence opener the owner could send, grounded in the last conversation or facts. When the step is a decision or a move on a deal and not a message, say the step and skip the opener. Never invent details.
 3. If drafts are waiting, one line saying so.

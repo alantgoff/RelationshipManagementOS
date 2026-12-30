@@ -273,7 +273,7 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
     steps.push({
       kind: "send_draft",
       title: one ? "Send the draft that's waiting" : `Send the ${c.pendingDrafts} drafts that are waiting`,
-      why: one ? "Your assistant drafted it; reply 👍 on iMessage once it's sent." : "Your assistant drafted them; reply 👍 on iMessage as each one is sent.",
+      why: one ? "Your assistant wrote it. Send it yourself, then tell your assistant." : "Your assistant wrote them. Send them yourself, then tell your assistant.",
       urgency: "now",
       score: 85,
     });

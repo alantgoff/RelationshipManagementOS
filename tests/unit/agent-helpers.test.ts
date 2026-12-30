@@ -130,6 +130,7 @@ describe("findMentionedPeople", () => {
 describe("historyToMessages", () => {
   const msg = (direction: "in" | "out", body: string, kind = "chat", error: string | null = null): StoredMessage => ({
     id: body,
+    provider: "test",
     direction,
     kind,
     body,

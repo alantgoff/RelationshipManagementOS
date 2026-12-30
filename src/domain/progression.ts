@@ -37,7 +37,7 @@ export const FEATURES = [
   "dealFlow",
   /** Portfolio support (spec 0008): the Portfolio page, what companies ask for and who might help. */
   "portfolio",
-  /** The iMessage agent's settings and what it knows. */
+  /** The assistant: its page, its settings and what it knows. */
   "agent",
   /** Settings page: timezone and export. */
   "settings",
@@ -177,11 +177,11 @@ export const LEVELS: Level[] = [
   {
     number: 6,
     name: "Your assistant",
-    tagline: "You've logged plenty by hand. Time for help: an assistant you text.",
+    tagline: "You've logged plenty by hand. Time for help: an assistant you can talk to.",
     unlocks: ["agent", "settings"],
     whatsNew: [
-      "Connect your phone in Settings and text what happened, like \"coffee with Priya, send her the deck Friday\".",
-      "It logs it, saves the promise, drafts messages you send yourself, and texts you a weekday morning brief of the people and deals that need you.",
+      "Assistant is in the menu. Tell it what happened, like \"coffee with Priya, send her the deck Friday\", or ask it about anyone you know.",
+      "It logs it, saves the promise, drafts messages you send yourself, and writes you a weekday morning brief of the people and deals that need you.",
       "Settings also has your timezone, default schedules by role, and export.",
     ],
     goals: [

@@ -1,7 +1,10 @@
 import { AgentSettings } from "@/components/AgentSettings";
 import { GuidedRampSettings } from "@/components/GuidedRampSettings";
+import { ModelSettings } from "@/components/ModelSettings";
 import { SettingsForm } from "@/components/SettingsForm";
 import type { Role } from "@/domain/enums";
+import { onOwnComputer } from "@/server/auth";
+import { getModelStatus } from "@/server/queries/assistant";
 import { getAgentStatus } from "@/server/queries/channel";
 import { getProgress } from "@/server/queries/progress";
 import { getSettings } from "@/server/queries/settings";
@@ -9,8 +12,10 @@ import { getSettings } from "@/server/queries/settings";
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
-  const [s, agent, progress] = await Promise.all([getSettings(), getAgentStatus(), getProgress()]);
+  const [s, agent, progress, model] = await Promise.all([getSettings(), getAgentStatus(), getProgress(), getModelStatus()]);
   const f = progress.features;
+  // Texting needs a line set up on a server; on the owner's own computer there is usually none, and nothing to say about it.
+  const texting = agent.configured || agent.phoneMasked !== null || !onOwnComputer();
   return (
     <div className="grid gap-6 max-w-2xl">
       <h1 className="text-xl font-semibold">Settings</h1>
@@ -27,10 +32,15 @@ export default async function SettingsPage() {
           />
         </div>
       )}
-      {(f.agent || progress.phoneConnected) && (
-        <section className="card grid gap-3" aria-labelledby="agent">
-          <h2 id="agent" className="text-sm font-semibold">Agent</h2>
+      {(progress.assistant || progress.phoneConnected || model.fromEnv) && (
+        <section className="card grid gap-5" aria-labelledby="assistant">
+          <h2 id="assistant" className="scroll-mt-4 text-sm font-semibold">Assistant</h2>
+          <div className="grid gap-2">
+            <h3 className="text-sm font-medium">Who answers</h3>
+            <ModelSettings status={model} />
+          </div>
           <AgentSettings
+            texting={texting}
             configured={agent.configured}
             line={agent.line}
             phoneMasked={agent.phoneMasked}

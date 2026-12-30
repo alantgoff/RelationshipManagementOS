@@ -206,13 +206,13 @@ export async function undoLastTurn(userId: string, now = new Date()): Promise<st
     .limit(1);
   if (!latest) return "There's nothing to undo.";
   if (latest.createdAt.getTime() < now.getTime() - UNDO_WINDOW_MS) {
-    return "My last change was more than a day ago, so I won't undo it by text. You can edit it in the app.";
+    return "My last change was more than a day ago, so I won't undo it from here. You can change it on their page.";
   }
   const { reverted, notes, failed } = await undoTurn(userId, latest.turnId, now);
   const lines: string[] = [];
   if (reverted.length) lines.push(`Undid: ${reverted.join("; ")}.`);
   if (notes.length) lines.push(`Note: ${notes.join("; ")}.`);
-  if (failed.length) lines.push(`Couldn't undo: ${failed.join("; ")}. Text "undo" again to retry.`);
+  if (failed.length) lines.push(`Couldn't undo: ${failed.join("; ")}. Say "undo" again to retry.`);
   return lines.join(" ");
 }
 

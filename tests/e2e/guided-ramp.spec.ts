@@ -107,7 +107,7 @@ test.describe("guided ramp", () => {
     try {
       await page.goto("/");
       await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Settings" }).click();
-      await expect(page.getByRole("heading", { name: "Agent", exact: true, level: 2 })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Assistant", exact: true, level: 2 })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Export" })).toHaveCount(0);
     } finally {
       await setPhone(false);

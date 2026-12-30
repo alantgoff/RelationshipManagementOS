@@ -5,7 +5,18 @@ import { redirect } from "next/navigation";
 export const clerkEnabled =
   Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) && Boolean(process.env.CLERK_SECRET_KEY);
 
-/** Who a headless run (iMessage webhook, cron job, eval) acts for, and why. */
+/**
+ * The app on the owner's own computer: no accounts, one owner (DEV_USER_ID).
+ * True in development without Clerk keys. A production build counts only when
+ * ALLOW_DEV_AUTH=1 is set explicitly (the e2e suite, and the Mac app of spec
+ * 0010, both on 127.0.0.1 only).
+ */
+export const onOwnComputer = (): boolean => !clerkEnabled && (process.env.NODE_ENV !== "production" || process.env.ALLOW_DEV_AUTH === "1");
+
+/** The one owner of an app on their own computer. */
+export const ownComputerUserId = (): string => process.env.DEV_USER_ID ?? "dev-user";
+
+/** Who a headless run (a message, a cron job, an eval) acts for, and why. */
 export interface AgentRunContext {
   userId: string;
   source: "channel" | "cron" | "eval" | "script";
@@ -36,10 +47,7 @@ export function currentAgentRun(): AgentRunContext | undefined {
  * Resolution order:
  * 1. A headless agent run started with `runAsOwner()`.
  * 2. The Clerk session.
- * 3. Without Clerk keys in non-production, DEV_USER_ID so local development
- *    and tests run without an account. Production builds require Clerk
- *    unless ALLOW_DEV_AUTH=1 is set explicitly (the e2e suite, and the app
- *    installed on the owner's Mac by scripts/mac-app.sh, on 127.0.0.1 only).
+ * 3. The one owner of an app on their own computer (see onOwnComputer).
  */
 export async function requireUserId(): Promise<string> {
   const run = agentContext.getStore();
@@ -49,10 +57,8 @@ export async function requireUserId(): Promise<string> {
     if (!userId) redirect("/sign-in");
     return userId;
   }
-  if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEV_AUTH !== "1") {
-    throw new Error("Clerk keys are required in production");
-  }
-  return process.env.DEV_USER_ID ?? "dev-user";
+  if (!onOwnComputer()) throw new Error("Clerk keys are required in production");
+  return ownComputerUserId();
 }
 
 /**
@@ -63,6 +69,5 @@ export async function currentUserId(): Promise<string | null> {
   const run = agentContext.getStore();
   if (run) return run.userId;
   if (clerkEnabled) return (await auth()).userId ?? null;
-  if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEV_AUTH !== "1") return null;
-  return process.env.DEV_USER_ID ?? "dev-user";
+  return onOwnComputer() ? ownComputerUserId() : null;
 }

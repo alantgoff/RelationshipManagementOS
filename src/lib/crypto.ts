@@ -21,6 +21,9 @@ function loadKey(): Buffer {
   return key;
 }
 
+/** Whether this copy of the app has a key at all: without one, nothing the assistant is told can be kept. */
+export const encryptionReady = (): boolean => Boolean(process.env.RMOS_ENCRYPTION_KEY);
+
 export function encrypt(plaintext: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", loadKey(), iv);

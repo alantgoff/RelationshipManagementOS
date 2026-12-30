@@ -26,7 +26,7 @@ describe("guided ramp levels", () => {
       [3, "Deal flow", "Track the companies you're looking at, from first call to decision.", ["dealFlow", "roles", "customCadence", "archive"]],
       [4, "Know them", "Jot down the details that make the next conversation better.", ["details", "richLogging", "peopleFilters", "import"]],
       [5, "Portfolio and LPs", "Help the companies you back, work the raise, and keep close to the people who send you deals.", ["portfolio", "lpPipeline", "dealSources", "intros"]],
-      [6, "Your assistant", "You've logged plenty by hand. Time for help: an assistant you text.", ["agent", "settings"]],
+      [6, "Your assistant", "You've logged plenty by hand. Time for help: an assistant you can talk to.", ["agent", "settings"]],
     ]);
   });
 

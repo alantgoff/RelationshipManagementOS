@@ -267,7 +267,7 @@ describe("next-step decision model (spec 0004)", () => {
     it("reads naturally: cadences, long gaps, plural drafts, capitalised promises", () => {
       expect(top(contact({ health: "cold", cadenceDays: 1, lastContactAt: daysAgo(3) })).why).toBe("It's been 3 days; you aim for every day.");
       expect(top(contact({ health: "cold", cadenceDays: 14, lastContactAt: daysAgo(400) })).why).toBe("It's been over a year; you aim for every 2 weeks.");
-      expect(top(contact({ pendingDrafts: 2 }))).toMatchObject({ title: "Send the 2 drafts that are waiting", why: "Your assistant drafted them; reply 👍 on iMessage as each one is sent." });
+      expect(top(contact({ pendingDrafts: 2 }))).toMatchObject({ title: "Send the 2 drafts that are waiting", why: "Your assistant wrote them. Send them yourself, then tell your assistant." });
       expect(top(contact({ openReminders: [{ id: "r", reason: "dana's birthday", dueAt: daysAgo(0) }] }))).toMatchObject({ title: "Dana's birthday", why: "Your reminder for today." });
       const promise = (description: string) => top(contact({ openFollowUps: [{ id: "f", description, dueAt: daysAgo(1) }] })).title;
       expect(promise("iMessage Dana the deck")).toBe("iMessage Dana the deck");

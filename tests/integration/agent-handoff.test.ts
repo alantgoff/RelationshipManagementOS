@@ -246,7 +246,7 @@ describe("POST /api/cron/drain", () => {
     expect(afterTasks).toHaveLength(0);
   });
 
-  it("400 on bad JSON or a missing userId, 503 when the channel isn't configured", async () => {
+  it("400 on bad JSON or a missing userId", async () => {
     for (const body of ["{not json", "", "null"]) {
       const res = await post(body, AUTH);
       expect(res.status, body).toBe(400);
@@ -257,9 +257,19 @@ describe("POST /api/cron/drain", () => {
       expect(res.status, body).toBe(400);
       expect(await res.json()).toEqual({ error: "userId required" });
     }
-    vi.stubEnv("SENDBLUE_API_KEY_ID", "");
-    expect((await post(JSON.stringify({ userId: OWNER }), AUTH)).status).toBe(503);
     expect(afterTasks).toHaveLength(0);
+  });
+
+  it("with no phone line configured, answers what was said in the app and leaves texts alone (spec 0010)", async () => {
+    vi.stubEnv("SENDBLUE_API_KEY_ID", "");
+    const texted = await queued("help");
+    const said = await insertInbound({ userId: OWNER, provider: "app", providerMessageId: "said-1", body: "help" });
+    expect((await post(JSON.stringify({ userId: OWNER }), AUTH)).status).toBe(202);
+    await afterTasks[0]();
+    expect(await msg(said!)).toMatchObject({ processed: true, error: null });
+    expect(await msg(texted)).toMatchObject({ processed: false });
+    const [out] = await getDb().select().from(channelMessages).where(eq(channelMessages.direction, "out"));
+    expect(out.provider).toBe("app");
   });
 
   it("202 at once, then drains that owner's queue in after()", async () => {

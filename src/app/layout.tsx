@@ -43,7 +43,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     <html lang="en">
       <body className="min-h-screen antialiased">
         {owner?.adoptOver != null && <TimezoneAdopter current={owner.adoptOver} />}
-        <Nav clerkEnabled={clerkEnabled} features={progress?.features ?? null} settingsAlways={progress?.phoneConnected ?? false} />
+        <Nav clerkEnabled={clerkEnabled} features={progress?.features ?? null} assistant={progress?.assistant ?? false} phoneConnected={progress?.phoneConnected ?? false} />
         <main className="mx-auto w-full max-w-5xl px-4 py-6">{children}</main>
         {guided && <RampFooter level={progress.level} maxLevel={progress.maxLevel} levelName={progress.current.name} />}
         <ActionErrorToast />

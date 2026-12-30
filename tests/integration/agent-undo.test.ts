@@ -378,13 +378,13 @@ describe("a step that fails to undo (finding 27)", () => {
         .values({ userId: OWNER, turnId: newer.turnId, tool: "complete_follow_up", input: {}, ok: true, summary: "Completed: Send the memo", undo: { kind: "reopen_follow_up", id: "not-a-uuid" } });
 
       expect(await send("undo")).toEqual([
-        `Undid: Follow-up for 2026-10-01: Send the deck. Couldn't undo: Completed: Send the memo. Text "undo" again to retry.`,
+        `Undid: Follow-up for 2026-10-01: Send the deck. Couldn't undo: Completed: Send the memo. Say "undo" again to retry.`,
       ]);
       expect(await getDb().select().from(reminders)).toHaveLength(0);
       expect(errors).toHaveBeenCalledWith("[agent] undo failed", expect.any(String), expect.anything());
 
       // The retry tries the failed step again, and only that step.
-      expect(await send("undo")).toEqual([`Couldn't undo: Completed: Send the memo. Text "undo" again to retry.`]);
+      expect(await send("undo")).toEqual([`Couldn't undo: Completed: Send the memo. Say "undo" again to retry.`]);
       const calls = await getDb().select().from(interactions);
       expect(calls.map((i) => i.summary)).toEqual(["Quick call"]);
       expect((await actions()).map((a) => [a.tool, a.undoneAt !== null])).toEqual([
@@ -408,7 +408,7 @@ describe("the undo window", () => {
     await tool("log_interaction", { person_id: shortId(id), type: "call", summary: "Quick call" });
 
     await getDb().update(agentActions).set({ createdAt: new Date(Date.now() - UNDO_WINDOW_MS - 60_000) });
-    expect(await send("undo")).toEqual(["My last change was more than a day ago, so I won't undo it by text. You can edit it in the app."]);
+    expect(await send("undo")).toEqual(["My last change was more than a day ago, so I won't undo it from here. You can change it on their page."]);
     expect(await getDb().select().from(interactions)).toHaveLength(1);
     expect((await actions())[0].undoneAt).toBeNull();
 

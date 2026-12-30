@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chat, LlmError, parseToolArguments, providersFromEnv, type ProviderConfig } from "@/agent/llm";
+import { chat, LlmError, parseToolArguments, providersFromEnv, whyNoAnswer, type ProviderConfig } from "@/agent/llm";
 
 const providers: ProviderConfig[] = [
   { name: "primary", baseUrl: "https://primary.test/v1", apiKey: "k1", model: "qwen-lora" },
@@ -154,5 +154,53 @@ describe("parseToolArguments", () => {
     expect(parseToolArguments(call(""))).toEqual({});
     expect(parseToolArguments(call("{bad"))).toBeNull();
     expect(parseToolArguments(call("[1,2]"))).toBeNull();
+  });
+});
+
+describe("settings a model refuses", () => {
+  const bodies = (mock: ReturnType<typeof vi.fn>) => mock.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string) as Record<string, unknown>);
+  const refusal = (message: string) => new Response(JSON.stringify({ error: { message } }), { status: 400 });
+  const only = (model: string): ProviderConfig[] => [{ name: "primary", baseUrl: "https://picky.test/v1", apiKey: "k", model }];
+
+  it("asks again without a temperature, or with the newer name for the output limit, and remembers", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(refusal("Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead."))
+      .mockResolvedValueOnce(refusal("`temperature` is not supported for this model"))
+      .mockImplementation(async () => ok("hi"));
+    vi.stubGlobal("fetch", fetchMock);
+    const ask = () => chat({ messages: [{ role: "user", content: "x" }], maxTokens: 100 }, only("picky"));
+    expect((await ask()).message.content).toBe("hi");
+    await ask();
+    expect(bodies(fetchMock).map((b) => [b.temperature, b.max_tokens, b.max_completion_tokens])).toEqual([
+      [0.3, 100, undefined],
+      [0.3, undefined, 100],
+      [undefined, undefined, 100],
+      [undefined, undefined, 100],
+    ]);
+  });
+
+  it("gives up when the refusal stands, or is about something else", async () => {
+    const fetchMock = vi.fn(async () => refusal("temperature is wrong"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(chat({ messages: [] }, only("stubborn"))).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("adds room for thinking to the output limit", async () => {
+    const fetchMock = vi.fn(async () => ok("hi"));
+    vi.stubGlobal("fetch", fetchMock);
+    await chat({ messages: [], maxTokens: 500 }, [{ ...only("thinker")[0], thinkingRoom: 6000 }]);
+    expect(bodies(fetchMock)[0].max_tokens).toBe(6500);
+  });
+});
+
+describe("whyNoAnswer", () => {
+  it("tells the owner what to fix", async () => {
+    const none = await chat({ messages: [] }, []).catch((e: unknown) => e);
+    expect(whyNoAnswer(none)).toBe("No model is connected yet");
+    expect(whyNoAnswer(new LlmError("x", 401, false))).toBe("My model's provider refused its key");
+    expect(whyNoAnswer(new LlmError("x", 429, true))).toBe("My model's account is out of credit or over its limit");
+    expect(whyNoAnswer(new Error("socket hang up"))).toBe("I can't reach my model right now");
   });
 });

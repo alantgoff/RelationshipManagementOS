@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState, useTransition, type FormEvent } from "react";
 import { resolvePlan } from "@/domain/language/resolve";
@@ -166,6 +167,9 @@ export function CaptureBox({ label, hint, subjectId }: CaptureBoxProps) {
               <button type="button" className="btn" disabled={pending} onClick={clear}>Cancel</button>
             </div>
           </div>
+        )}
+        {preview?.askAssistant && (
+          <Link href={`/assistant?ask=${encodeURIComponent(text.trim())}`} className="btn w-fit">Ask your assistant</Link>
         )}
         {outcome && (
           <p className="text-sm" data-testid="capture-saved">

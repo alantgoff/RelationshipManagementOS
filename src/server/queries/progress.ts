@@ -1,7 +1,7 @@
 import { cache } from "react";
 import { and, eq, isNotNull, isNull, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { asks, channelBindings, companies, followUps, interactions, people, personTags, reminders } from "@/db/schema";
+import { asks, channelBindings, companies, followUps, interactions, modelSettings, people, personTags, reminders } from "@/db/schema";
 import { clampLevel, featuresAt, levelInfo, MAX_LEVEL, nextLevel, type FeatureFlags, type Level, type NextLevel, type ProgressStats } from "@/domain/progression";
 import type { ProgressCardProps } from "@/components/ProgressCard";
 import { requireUserId } from "@/server/auth";
@@ -24,6 +24,8 @@ export interface Progress {
   stats: ProgressStats | null;
   /** A phone is connected to the agent: its settings stay reachable at any level. */
   phoneConnected: boolean;
+  /** The assistant is in the menu: unlocked, or a model is connected (spec 0010). */
+  assistant: boolean;
 }
 
 /** Counts the ramp's goals are measured against, for one owner. */
@@ -84,9 +86,10 @@ export async function ownerFeatures(userId: string): Promise<FeatureFlags> {
 
 /** Read once for each page: the layout and the page share it. */
 export const getProgressFor = cache(async (userId: string): Promise<Progress> => {
-  const [settings, [binding]] = await Promise.all([
+  const [settings, [binding], modelSaved] = await Promise.all([
     settingsOf(userId),
     getDb().select({ verifiedAt: channelBindings.verifiedAt }).from(channelBindings).where(eq(channelBindings.userId, userId)),
+    getDb().$count(modelSettings, eq(modelSettings.userId, userId)),
   ]);
   const level = clampLevel(settings.level);
   const showAll = settings.showAllFeatures;
@@ -103,6 +106,7 @@ export const getProgressFor = cache(async (userId: string): Promise<Progress> =>
     justUnlocked,
     stats,
     phoneConnected: binding?.verifiedAt != null,
+    assistant: modelSaved > 0 || featuresAt(level, showAll).agent,
   };
 });
 

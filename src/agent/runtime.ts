@@ -5,10 +5,12 @@ import type { ChannelAdapter, InboundMessage } from "@/channels/types";
 import { runAsOwner } from "@/server/auth";
 import { briefIsEmpty, composeBrief, gatherBriefData, renderBriefFallback } from "./brief";
 import { HELP_TEXT, isTapbackShaped, parseCommand, type Command } from "./commands";
-import { approveDraft, rejectDraft, type ResolvedDraft } from "./drafts";
-import { chat, type ChatRequest, type ChatResult } from "./llm";
+import { approveDraft, rejectDraft } from "./drafts";
+import type { ChatRequest, ChatResult } from "./llm";
 import { composeInboundText, defaultMediaDeps, MEDIA_BUDGET_MS, processMedia, storableMedia, type MediaDeps } from "./media";
+import { ownerChat } from "./model";
 import {
+  answeredBy,
   deliveredOutboundBefore,
   findOwnerByPhone,
   getAgentPrefs,
@@ -37,6 +39,8 @@ export interface AgentDeps {
   llm: (req: ChatRequest) => Promise<ChatResult>;
   media: MediaDeps;
   now: () => Date;
+  /** Longest one model call may take; a model on the owner's own computer is given longer. */
+  callCapMs?: number;
   /** Our line in E.164; inbound messages addressed elsewhere are ignored. */
   lineNumber?: string;
   /**
@@ -49,7 +53,7 @@ export interface AgentDeps {
 export function defaultAgentDeps(adapter: ChannelAdapter): AgentDeps {
   return {
     adapter,
-    llm: (req) => chat(req),
+    llm: ownerChat,
     media: defaultMediaDeps(),
     now: () => new Date(),
     lineNumber: process.env.SENDBLUE_FROM_NUMBER || undefined,
@@ -147,7 +151,7 @@ export async function receiveInbound(deps: AgentDeps, msg: InboundMessage): Prom
           deps,
           userId,
           msg.from,
-          "You're connected. Text me what happened with people (\"coffee with Priya, send her the deck Friday\") or ask \"who's going cold?\". Text \"help\" for commands.",
+          "You're connected. Tell me what happened with people (\"coffee with Priya, send her the deck Friday\") or ask \"who's going cold?\". Say \"help\" for commands.",
           "command",
         ).then(() => undefined),
     };
@@ -200,17 +204,20 @@ export async function drainOwner(deps: AgentDeps, userId: string): Promise<void>
 /**
  * Answer ready messages until none are left or the budget runs low, then keep
  * the thread summary caught up. Whoever holds the owner's lock also picks up
- * messages that arrive meanwhile; a run that can't get the lock in time leaves
- * its message for the holder. A holder that runs out of budget with messages
- * still queued hands them to a fresh run (or, failing that, to the tick).
- * Must be called inside runAsOwner.
+ * its channel's messages that arrive meanwhile; a run that can't get the lock in
+ * time leaves its message for the holder. A holder that ends with some of its
+ * own still queued, or with another channel's that came in meanwhile, hands them
+ * to a fresh run (or, failing that, to the tick). Another channel's older ones are
+ * nobody's to answer now (a phone since disconnected): handed on, they would go
+ * round forever. Must be called inside runAsOwner.
  */
 export async function drainQueue(deps: AgentDeps, userId: string, to: string, deadline: number): Promise<void> {
+  const started = Date.now();
   await withOwnerLock(userId, deadline - Date.now() - MIN_TURN_MS, async () => {
     const attempted = new Set<string>();
     let folded = false;
     for (;;) {
-      const ready = await readyUnprocessed(userId);
+      const ready = await readyUnprocessed(userId, deps.adapter.name);
       if (ready.length && !attempted.has(ready[0].id)) {
         if (await processNext(deps, userId, to, ready, deadline, attempted)) continue;
         break;
@@ -222,7 +229,8 @@ export async function drainQueue(deps: AgentDeps, userId: string, to: string, de
         console.error("[agent] summary update failed", err),
       );
     }
-    if (deps.handOff && (await readyUnprocessed(userId)).length) {
+    const left = deps.handOff ? await readyUnprocessed(userId) : [];
+    if (deps.handOff && left.some((m) => answeredBy(deps.adapter.name, m.provider) || m.createdAt.getTime() >= started)) {
       await deps.handOff(userId).catch((err) => console.error("[agent] hand-off failed; the tick will pick it up", err));
     }
   });
@@ -272,7 +280,7 @@ async function processNext(deps: AgentDeps, userId: string, to: string, ready: S
       if (reply !== null) await sendOut(deps, userId, to, reply, command.kind === "brief" ? "brief" : "command", deadline);
     } catch (err) {
       console.error("[agent] command failed", err);
-      await sendOut(deps, userId, to, "Sorry, something broke on my side while doing that. Text \"why\" to see what I last changed.", "system", deadline).catch(() => {});
+      await sendOut(deps, userId, to, "Sorry, something broke on my side while doing that. Say \"why\" to see what I last changed.", "system", deadline).catch(() => {});
     }
     return true;
   }
@@ -296,7 +304,7 @@ async function processNext(deps: AgentDeps, userId: string, to: string, ready: S
     await markProcessed(ids, { error: err instanceof Error ? err.message.slice(0, 500) : "error" });
     const started = await getDb().select({ id: agentTurns.id }).from(agentTurns).where(inArray(agentTurns.inboundMessageId, ids)).limit(1);
     const text = started.length
-      ? "Sorry, something broke on my side and I may not have finished. Text \"why\" to see what I saved."
+      ? "Sorry, something broke on my side and I may not have finished. Say \"why\" to see what I saved."
       : "Sorry, something broke on my side before I could start, so nothing was saved. Could you send that again?";
     await sendOut(deps, userId, to, text, "system", deadline).catch(() => {});
   }
@@ -316,12 +324,18 @@ async function reportInterrupted(deps: AgentDeps, userId: string, to: string, id
 
 /* ───────────── Commands ───────────── */
 
-/** Record a draft resolved by command as its own turn, so `undo` and `why` cover it. */
-async function recordDraftAction(userId: string, messageId: string, tool: string, draftId: string, done: ResolvedDraft): Promise<void> {
+/**
+ * Resolve a draft on the owner's word (a reply, or a button in the app), as a
+ * turn of its own so `undo` and `why` cover it. Returns what to tell them.
+ */
+export async function settleDraft(userId: string, draftId: string, how: "approve" | "reject", now: Date, messageId: string | null): Promise<string> {
+  const done = await (how === "approve" ? approveDraft : rejectDraft)(userId, draftId, now);
+  if (!done) return "That draft was already logged or discarded.";
   const [turn] = await getDb().insert(agentTurns).values({ userId, inboundMessageId: messageId, steps: 0 }).returning({ id: agentTurns.id });
   await getDb()
     .insert(agentActions)
-    .values({ userId, turnId: turn.id, tool, input: { draft_id: draftId }, ok: true, summary: done.summary, undo: done.undo as unknown as Record<string, unknown> });
+    .values({ userId, turnId: turn.id, tool: `${how}_draft`, input: { draft_id: draftId }, ok: true, summary: done.summary, undo: done.undo as unknown as Record<string, unknown> });
+  return done.text;
 }
 
 /** Do what a command asks. Returns the reply, or null when it needs none. */
@@ -334,7 +348,7 @@ async function runCommand(deps: AgentDeps, userId: string, m: StoredMessage, com
       return HELP_TEXT;
     case "stop":
       await updateAgentPrefs(userId, { proactiveEnabled: false });
-      return "Okay, I won't message you first until you text \"start\". You can still text me anytime.";
+      return "Okay, I won't message you first until you say \"start\". You can still message me anytime.";
     case "start": {
       const prefs = await getAgentPrefs(userId);
       await updateAgentPrefs(userId, { proactiveEnabled: true, pausedUntil: null });
@@ -344,7 +358,7 @@ async function runCommand(deps: AgentDeps, userId: string, m: StoredMessage, com
       const until = new Date(now.getTime() + command.minutes * 60_000);
       await updateAgentPrefs(userId, { pausedUntil: until });
       const label = command.minutes < 120 ? `${command.minutes} minutes` : command.minutes < 2880 ? `${Math.round(command.minutes / 60)} hours` : `${Math.round(command.minutes / 1440)} days`;
-      return `Paused for ${label}. I won't message you first until then; text "start" to resume early.`;
+      return `Paused for ${label}. I won't message you first until then; say "start" to resume early.`;
     }
     case "undo":
       return undoLastTurn(userId);
@@ -358,11 +372,7 @@ async function runCommand(deps: AgentDeps, userId: string, m: StoredMessage, com
       return timeoutMs < 3_000 ? renderBriefFallback(data) : (await composeBrief(deps.llm, data, timeoutMs)).text;
     }
     case "approve":
-    case "reject": {
-      const done = await (command.kind === "approve" ? approveDraft : rejectDraft)(userId, command.draftId, now);
-      if (!done) return "That draft was already logged or discarded.";
-      await recordDraftAction(userId, m.id, `${command.kind}_draft`, command.draftId, done);
-      return done.text;
-    }
+    case "reject":
+      return settleDraft(userId, command.draftId, command.kind, now, m.id);
   }
 }

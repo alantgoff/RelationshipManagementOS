@@ -75,7 +75,7 @@ test.describe("headless agent routes", () => {
     test.skip(testInfo.project.name !== "desktop", "shared settings; run once");
     await page.goto("/settings");
     await page.getByLabel("Brief time").fill("08:15");
-    await page.getByRole("button", { name: "Save agent settings" }).click();
+    await page.getByRole("button", { name: "Save assistant settings" }).click();
     await expect(page.getByText("Saved", { exact: true }).last()).toBeVisible();
     await page.reload();
     await expect(page.getByLabel("Brief time")).toHaveValue("08:15");

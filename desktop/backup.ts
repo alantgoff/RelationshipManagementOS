@@ -73,6 +73,13 @@ async function describe(tx: TransactionSql, info: { app: string; key: string | n
   return { format: FORMAT, ...info, createdAt: new Date().toISOString(), migrations: await migrationsApplied(tx), tables, sequences: [...sequences] };
 }
 
+async function* copyOut(tx: TransactionSql, table: Header["tables"][number]): AsyncGenerator<Buffer> {
+  const rows = await tx.unsafe(`copy ${columnList(table)} to stdout`).readable();
+  yield* rows;
+  // When a table ends while its rows are still being taken, postgres-js leaves the connection paused for good. This wakes it.
+  rows._read(0);
+}
+
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** "2026-12-30 14.05.33 before restore.backup": when, by the clock on the wall, and why. */
@@ -98,7 +105,7 @@ export async function writeBackup(sql: Sql, dir: string, reason: string, info: {
       const header = await describe(tx, info);
       async function* content() {
         yield `${JSON.stringify(header)}\n`;
-        for (const table of header.tables) yield* await tx.unsafe(`copy ${columnList(table)} to stdout`).readable();
+        for (const table of header.tables) yield* copyOut(tx, table);
       }
       await pipeline(content, createGzip(), createWriteStream(partial, { mode: 0o600, flush: true }));
     });
@@ -139,21 +146,24 @@ class Lines {
 }
 
 async function readBackup<T>(file: string, read: (header: Header, lines: Lines) => Promise<T>): Promise<T> {
-  let result: T;
+  const packed = createReadStream(file);
+  const content = createGunzip();
+  packed.on("error", (err) => content.destroy(err));
+  packed.pipe(content);
   try {
-    await pipeline(createReadStream(file), createGunzip(), async (source: AsyncIterable<Buffer>) => {
-      const lines = new Lines(source[Symbol.asyncIterator]());
-      let first = "";
-      for await (const piece of lines.take(1)) first += piece.toString("utf8");
-      const header = JSON.parse(first) as Header;
-      if (typeof header.format !== "number" || !Array.isArray(header.tables)) throw new Plain(DAMAGED);
-      result = await read(header, lines);
-    });
+    const lines = new Lines(content[Symbol.asyncIterator]());
+    let first = "";
+    for await (const piece of lines.take(1)) first += piece.toString("latin1");
+    const header = JSON.parse(Buffer.from(first, "latin1").toString("utf8")) as Header;
+    if (typeof header.format !== "number" || !Array.isArray(header.tables)) throw new Plain(DAMAGED);
+    return await read(header, lines);
   } catch (err) {
-    if (err instanceof SyntaxError || /^(Z_|ERR_STREAM_PREMATURE)/.test((err as NodeJS.ErrnoException).code ?? "")) throw new Plain(DAMAGED, { cause: err });
+    if (err instanceof SyntaxError || (err as NodeJS.ErrnoException).code?.startsWith("Z_")) throw new Plain(DAMAGED, { cause: err });
     throw err;
+  } finally {
+    packed.destroy();
+    content.destroy();
   }
-  return result!;
 }
 
 /** What a backup says about itself, refusing one this version of the app could not restore. */
@@ -187,6 +197,26 @@ export async function databaseExists(connect: Connect, database: string): Promis
   }
 }
 
+/** Copies a table's rows in and returns how many there are. */
+async function copyIn(tx: TransactionSql, table: Header["tables"][number], rows: AsyncIterable<Buffer>): Promise<number> {
+  const into = await tx.unsafe(`copy ${columnList(table)} from stdin`).writable();
+  // When the database turns the rows down after the last of them, postgres-js says nothing and the stream never ends.
+  // So wait only until all is sent; the count that follows waits for the copy, and fails if the copy did.
+  const finish = into._final;
+  const sent = new Promise<void>((resolve) => {
+    into._final = (done) => {
+      finish.call(into, done);
+      resolve();
+    };
+  });
+  const copied = pipeline(rows, into);
+  copied.catch(() => {});
+  await Promise.race([copied, sent]);
+  return countRows(tx, table.name).catch((err) => {
+    throw new Error(`the rows of "${table.name}" could not be put back`, { cause: err });
+  });
+}
+
 /** Fills an empty database that has the backup's own version of the tables. */
 async function load(sql: Sql, header: Header, lines: Lines): Promise<void> {
   await sql.begin(async (tx) => {
@@ -199,9 +229,7 @@ async function load(sql: Sql, header: Header, lines: Lines): Promise<void> {
     // A migration may have put rows in; the backup has its own copy of them.
     if (header.tables.length) await tx.unsafe(`truncate ${header.tables.map((t) => `public.${q(t.name)}`).join()}`);
     for (const table of header.tables) {
-      const into = await tx.unsafe(`copy ${columnList(table)} from stdin`).writable();
-      await pipeline(lines.take(table.rows), into);
-      const rows = await countRows(tx, table.name);
+      const rows = await copyIn(tx, table, lines.take(table.rows));
       if (rows !== table.rows) throw new Error(`${table.name}: ${rows} rows of ${table.rows} came back`);
     }
     if (!(await lines.atEnd())) throw new Plain(DAMAGED);
@@ -247,12 +275,16 @@ export async function restoreBackup(file: string, connect: Connect, to: Place): 
   await settle(connect, to);
 }
 
+/** Ends the app's connections to a database: one in use cannot be renamed or dropped, and a server just stopped may not have let go yet. */
+const disconnect = (sql: Sql | TransactionSql, database: string) =>
+  sql`select pg_terminate_backend(pid) from pg_stat_activity where datname = ${database} and usename = current_user`;
+
 async function swapIn(connect: Connect, database: string): Promise<void> {
   const admin = connect("postgres");
   try {
     await admin.begin(async (tx) => {
-      const live = await tx`select pg_terminate_backend(pid) from pg_stat_activity where datname = ${database}`.then(() => exists(tx, database));
-      if (live) await tx`alter database ${tx(database)} rename to ${tx(previous(database))}`;
+      await disconnect(tx, database);
+      if (await exists(tx, database)) await tx`alter database ${tx(database)} rename to ${tx(previous(database))}`;
       await tx`alter database ${tx(incoming(database))} rename to ${tx(database)}`;
     });
   } finally {
@@ -274,7 +306,10 @@ export async function settle(connect: Connect, to: Pick<Place, "database" | "key
       if (await exists(admin, previous(to.database))) renameSync(key, to.keyFile);
       else rmSync(key);
     }
-    for (const name of [incoming(to.database), previous(to.database)]) await admin`drop database if exists ${admin(name)} with (force)`;
+    for (const name of [incoming(to.database), previous(to.database)]) {
+      await disconnect(admin, name);
+      await admin`drop database if exists ${admin(name)}`;
+    }
   } finally {
     await admin.end();
   }

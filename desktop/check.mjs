@@ -27,21 +27,16 @@ const PATH = "/usr/bin:/bin";
 let step = "";
 const proves = async (what, run) => {
   step = what;
+  const from = Date.now();
   await run();
-  console.log(`ok    ${what}`);
+  console.log(`ok    ${what} (${((Date.now() - from) / 1000).toFixed(1)} s)`);
 };
 const must = (truth, why) => {
   if (!truth) throw new Error(why);
 };
 
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
+/** Running, and not a finished process whose place in the list has yet to be cleared. */
+const alive = (pid) => /^[^Z]/.test(spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
 
 /** Every process the running app is made of: its descendants, and the database, which is nobody's child. */
 function family(root, home) {
@@ -113,6 +108,15 @@ async function people(page) {
 
 const backups = (home, why) => readdirSync(path.join(home, "backups")).filter((f) => f.endsWith(`${why}.backup`));
 const shot = (page, name) => page.screenshot({ path: path.join(results, `${name}.png`) });
+
+/** Restores through the menu, then waits for the app to be back. */
+async function restore({ app, page, home }, file) {
+  await answerDialogs(app, file);
+  await choose(app, "restore");
+  await waitFor("the restore", () => readFileSync(path.join(home, "logs/app.log"), "utf8").split(`Restored ${file}`)[1]?.includes("Ready at"));
+  await page.waitForURL((url) => url.pathname === "/");
+  await expect(page.getByRole("heading", { level: 1, name: "This week" })).toBeVisible({ timeout: 30_000 });
+}
 
 async function waitFor(what, test) {
   for (const until = Date.now() + 30_000; Date.now() < until; await sleep(100)) if (await test()) return;
@@ -188,6 +192,7 @@ try {
     const file = path.join(results, "export.json");
     await running.app.evaluate(({ session }, to) => session.defaultSession.once("will-download", (_e, item) => item.setSavePath(to)), file);
     await choose(running.app, "settings");
+    await running.page.getByRole("button", { name: "Show everything now" }).click();
     await running.page.getByRole("link", { name: "JSON" }).click();
     await waitFor("the file", () => existsSync(file) && statSync(file).size > 0);
     must(JSON.parse(readFileSync(file, "utf8")).people[0].fullName === "Priya Before", "the export has other people in it");
@@ -221,10 +226,7 @@ try {
     const file = path.join(home, "backups", backups(home, "by hand")[0]);
     must((statSync(file).mode & 0o777) === 0o600, "others can read the backup");
     await addPerson(running.page, "Sam After");
-    await answerDialogs(running.app, file);
-    await choose(running.app, "restore");
-    await waitFor("the restore", () => readFileSync(path.join(home, "logs/app.log"), "utf8").includes(`Restored ${file}`));
-    await expect(running.page.getByRole("heading", { level: 1, name: "This week" })).toBeVisible({ timeout: 30_000 });
+    await restore(running, file);
     const after = await people(running.page);
     must(after.includes("Priya Before") && !after.includes("Sam After"), `after the restore: ${after}`);
     await shot(running.page, "3-restored");
@@ -263,13 +265,11 @@ try {
   await proves("a backup opens on another Mac, key and all", async () => {
     const other = path.join(scratch, "another Mac, whose folder has a much longer name than a socket path can hold in one piece", "RelationshipOS");
     running = await launch(other);
+    await people(running.page);
     must(readFileSync(path.join(other, "key"), "utf8") !== readFileSync(path.join(home, "key"), "utf8"), "the two keys are the same");
     const file = path.join(scratch, "from the first.backup");
     cpSync(path.join(home, "backups", backups(home, "by hand")[0]), file);
-    await answerDialogs(running.app, file);
-    await choose(running.app, "restore");
-    await waitFor("the restore", () => readFileSync(path.join(other, "logs/app.log"), "utf8").includes(`Restored ${file}`));
-    await expect(running.page.getByRole("heading", { level: 1, name: "This week" })).toBeVisible({ timeout: 30_000 });
+    await restore(running, file);
     must((await people(running.page)).includes("Priya Before"), "the person did not come");
     must(readFileSync(path.join(other, "key"), "utf8") === readFileSync(path.join(home, "key"), "utf8"), "the key did not come");
     running.pids = family(running.pids[0], other);

@@ -63,7 +63,6 @@ async function startAll(): Promise<void> {
     await openRecords(database.connect, records());
     await startServer();
     show("/");
-    log(`Ready at ${server?.url}`);
   } finally {
     doneWaiting();
   }
@@ -81,6 +80,7 @@ async function startServer(): Promise<void> {
     log: appLog,
     died: () => void serverDied(),
   });
+  log(`Ready at ${server.url}`);
 }
 
 async function stopAll(): Promise<void> {

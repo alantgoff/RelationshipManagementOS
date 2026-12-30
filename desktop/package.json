@@ -1,0 +1,21 @@
+{
+  "name": "relationship-os-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The Mac app: a window, its own Postgres and the built web app. Kept apart so hosted builds never download Electron.",
+  "main": "main.js",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.3",
+    "esbuild": "0.28.2"
+  },
+  "optionalDependencies": {
+    "@embedded-postgres/darwin-arm64": "16.16.0-beta.19",
+    "@embedded-postgres/darwin-x64": "16.16.0-beta.19",
+    "@embedded-postgres/linux-x64": "16.16.0-beta.19"
+  }
+}

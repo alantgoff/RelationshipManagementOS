@@ -9,7 +9,7 @@ import { askHref } from "@/components/deal-display";
 import { FollowUpCheckbox, ReminderControls } from "@/components/QuickControls";
 import { RoleChips } from "@/components/RoleChips";
 import { LIST_OPENS_WITH, ShowAll } from "@/components/ShowAll";
-import { ROLES, ROLE_LABELS, ROLE_ORDER, type Role } from "@/domain/enums";
+import { ROLES, ROLE_LABELS, ROLE_ORDER } from "@/domain/enums";
 import { captureHint } from "@/domain/language/hints";
 import type { NextStep } from "@/domain/next-steps";
 import type { FeatureFlags } from "@/domain/progression";
@@ -26,7 +26,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const { role, all } = await searchParams;
   const progress = await getProgress();
   const f = progress.features;
-  const roleFilter = f.roles && (ROLES as readonly string[]).includes(role ?? "") ? (role as Role) : undefined;
+  const roleFilter = f.roles ? ROLES.find((r) => r === role) : undefined;
   const d = await getDashboard(roleFilter);
   const card = progressCardProps(progress);
   // Who needs you, ranked by the next-step model (spec 0004); the agent lists the same rows.

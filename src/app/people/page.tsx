@@ -2,10 +2,10 @@ import Link from "next/link";
 import { HealthBadge } from "@/components/HealthBadge";
 import { RoleChips } from "@/components/RoleChips";
 import { LIST_OPENS_WITH, ShowAll } from "@/components/ShowAll";
-import { LP_STAGES, LP_STAGE_LABELS, ROLES, ROLE_LABELS, ROLE_ORDER, type LpStage, type Role } from "@/domain/enums";
+import { LP_STAGES, LP_STAGE_LABELS, ROLES, ROLE_LABELS, ROLE_ORDER, type LpStage } from "@/domain/enums";
 import { daysAgo } from "@/lib/format";
 import type { FeatureFlags } from "@/domain/progression";
-import { listPeople, listTags, type PeopleSort } from "@/server/queries/people";
+import { listPeople, listTags } from "@/server/queries/people";
 import { getProgress } from "@/server/queries/progress";
 import { getTimezoneChoice } from "@/server/queries/settings";
 
@@ -17,8 +17,8 @@ export default async function PeoplePage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const { features: f } = await getProgress();
   // Search, filters, the LP board and the archive appear as the guided ramp unlocks them (spec 0003).
-  const role = f.peopleFilters && (ROLES as readonly string[]).includes(sp.role ?? "") ? (sp.role as Role) : undefined;
-  const sort = f.peopleFilters && (["health", "name", "lastContact", "dealSource"] as const).includes(sp.sort as PeopleSort) ? (sp.sort as PeopleSort) : "name";
+  const role = f.peopleFilters ? ROLES.find((r) => r === sp.role) : undefined;
+  const sort = (f.peopleFilters && (["health", "name", "lastContact", "dealSource"] as const).find((s) => s === sp.sort)) || "name";
   const view = f.lpPipeline && sp.view === "lp" ? "lp" : "list";
   const [rows, tags, { timezone }] = await Promise.all([
     listPeople({ q: f.peopleFilters ? sp.q : undefined, role, tag: f.peopleFilters ? sp.tag : undefined, sort, includeArchived: f.archive && sp.archived === "1" }),

@@ -3,7 +3,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { DealBoard } from "@/components/DealBoard";
 import { DealMoves } from "@/components/DealControls";
 import { DealFlowLocked } from "@/components/DealFlowLocked";
-import { OPEN_DEAL_STAGES, ROUNDS, ROUND_LABELS, type Round } from "@/domain/enums";
+import { OPEN_DEAL_STAGES, ROUNDS, ROUND_LABELS } from "@/domain/enums";
 import { dealFlowText, dealsBoard, type DealRow } from "@/server/queries/companies";
 import { getProgress } from "@/server/queries/progress";
 
@@ -42,7 +42,7 @@ export default async function DealsPage({ searchParams }: { searchParams: Promis
   }
 
   const sectors = sectorsOf(all);
-  const round = (ROUNDS as readonly string[]).includes(sp.round ?? "") ? (sp.round as Round) : undefined;
+  const round = ROUNDS.find((r) => r === sp.round);
   const sector = sectors.find((s) => sameSector(s, sp.sector ?? ""));
   const rows = all.filter((r) => (!round || r.round === round) && (!sector || (r.sector != null && sameSector(r.sector, sector))));
   const inPlay = all.filter((r) => OPEN_DEAL_STAGES.includes(r.stage)).length;

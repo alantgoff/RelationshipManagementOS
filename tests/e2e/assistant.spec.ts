@@ -112,10 +112,11 @@ test("what is typed while a message is on its way is kept, and so is a message t
     await new Promise((done) => setTimeout(done, 400));
     return online ? route.continue() : route.abort();
   });
-  await box(page).fill("help");
+  const first = uniq("Note");
+  await box(page).fill(first);
   await box(page).press("Enter");
   await box(page).pressSequentially("and Priya");
-  await expect(said(page, "undo")).toBeVisible();
+  await expect(page.getByTestId("from-you").filter({ hasText: first })).toBeVisible();
   await expect(box(page)).toHaveValue("and Priya");
   online = false;
   await box(page).press("Enter");

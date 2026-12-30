@@ -7,6 +7,7 @@ import { DEFAULT_CADENCE_DAYS } from "@/domain/health";
 import { updateSettings } from "@/server/actions/settings";
 import { act } from "@/lib/act";
 import { reportActionError } from "./ActionError";
+import { Field } from "./FormParts";
 
 export function SettingsForm({
   timezone,
@@ -52,10 +53,7 @@ export function SettingsForm({
         });
       }}
     >
-      <div>
-        <label className="label" htmlFor="tz">Timezone</label>
-        <input id="tz" className="input max-w-xs" value={tz} onChange={(e) => setTz(e.target.value)} placeholder="America/New_York" />
-      </div>
+      <Field id="tz" label="Timezone" className="input max-w-xs" value={tz} onChange={setTz} placeholder="America/New_York" />
       {showCadences && (
       <fieldset>
         <legend className="label">Default cadence per role (days)</legend>

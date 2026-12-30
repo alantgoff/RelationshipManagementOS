@@ -2,29 +2,28 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { COMPANY_KINDS, COMPANY_KIND_LABELS, ROUNDS, ROUND_LABELS, type CompanyKind, type Round } from "@/domain/enums";
 import { createCompany, setDealStage, updateCompany } from "@/server/actions/companies";
 import type { CompanyInput } from "@/server/validation";
 import { parseUsd } from "./deal-display";
 import { act } from "@/lib/act";
-
-export interface CompanyFormValues {
-  id?: string;
-  name: string;
-  kind: CompanyKind;
-  round: Round | "";
-  sector: string;
-  domain: string;
-  location: string;
-  /** As typed: "3M", "750k", "2,500,000". */
-  raising: string;
-  sourcePersonId: string;
-  notes: string;
-}
+import { Field, SelectField, useFormAction } from "./FormParts";
 
 /** A new company is one the owner is looking at, unless they say otherwise. */
-export const emptyCompany: CompanyFormValues = { name: "", kind: "startup", round: "", sector: "", domain: "", location: "", raising: "", sourcePersonId: "", notes: "" };
+export const emptyCompany = {
+  name: "",
+  kind: "startup" as CompanyKind,
+  round: "" as Round | "",
+  sector: "",
+  domain: "",
+  location: "",
+  /** As typed: "3M", "750k", "2,500,000". */
+  raising: "",
+  sourcePersonId: "",
+  notes: "",
+};
+type CompanyFormValues = typeof emptyCompany & { id?: string };
 
 /** Kinds that can carry a deal: the round, the raise and who sent it belong to these. */
 const DEAL_KINDS: readonly CompanyKind[] = ["startup", "portfolio"];
@@ -46,8 +45,7 @@ export function CompanyForm({ initial, people, existing, hasDeal = false, source
   const [v, setV] = useState(initial);
   // A new startup goes straight into the deal flow at New unless the owner unticks it.
   const [startDeal, setStartDeal] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, start] = useTransition();
+  const { pending, error, setError, run } = useFormAction("Could not save");
   const set = <K extends keyof CompanyFormValues>(k: K, val: CompanyFormValues[K]) => setV((s) => ({ ...s, [k]: val }));
   const dealKind = DEAL_KINDS.includes(v.kind);
   const kinds = hasDeal ? DEAL_KINDS : COMPANY_KINDS;
@@ -64,32 +62,18 @@ export function CompanyForm({ initial, people, existing, hasDeal = false, source
       setError("Write what they are raising like 3M, 750k or 2,500,000.");
       return;
     }
-    const input: CompanyInput = {
-      name: v.name,
-      kind: v.kind,
-      round: v.round === "" ? null : v.round,
-      sector: v.sector,
-      domain: v.domain,
-      location: v.location,
-      raisingUsd,
-      sourcePersonId: v.sourcePersonId === "" ? null : v.sourcePersonId,
-      notes: v.notes,
-    };
-    start(async () => {
-      try {
-        let id = v.id;
-        if (id) {
-          await act(updateCompany, id, input);
-        } else {
-          ({ id } = await act(createCompany, input));
-          // The company is saved whatever comes next: should this not land, its page offers "Start a deal".
-          if (startDeal && v.kind === "startup") await act(setDealStage, id, "new").catch(() => undefined);
-        }
-        router.push(`/companies/${id}`);
-        router.refresh();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not save");
+    // The id and the raise as typed go along; the server's schema keeps only the fields it names.
+    const input: CompanyInput = { ...v, raisingUsd, round: v.round || null, sourcePersonId: v.sourcePersonId || null };
+    run(async () => {
+      let id = v.id;
+      if (id) {
+        await act(updateCompany, id, input);
+      } else {
+        ({ id } = await act(createCompany, input));
+        // The company is saved whatever comes next: should this not land, its page offers "Start a deal".
+        if (startDeal && v.kind === "startup") await act(setDealStage, id, "new").catch(() => undefined);
       }
+      router.push(`/companies/${id}`);
     });
   }
 
@@ -116,26 +100,20 @@ export function CompanyForm({ initial, people, existing, hasDeal = false, source
       <Field id="sector" label="Sector" placeholder="Fintech, climate, dev tools" value={v.sector} onChange={(x) => set("sector", x)} />
       {dealKind && (
         <>
-          <div>
-            <label className="label" htmlFor="round">Round</label>
-            <select id="round" className="input" value={v.round} onChange={(e) => set("round", e.target.value as Round | "")}>
-              <option value="">Not known</option>
-              {ROUNDS.map((r) => (
-                <option key={r} value={r}>{ROUND_LABELS[r]}</option>
-              ))}
-            </select>
-          </div>
+          <SelectField id="round" label="Round" value={v.round} onChange={(x) => set("round", x as Round | "")}>
+            <option value="">Not known</option>
+            {ROUNDS.map((r) => (
+              <option key={r} value={r}>{ROUND_LABELS[r]}</option>
+            ))}
+          </SelectField>
           <Field id="raising" label="Raising (US dollars)" placeholder="3M" value={v.raising} onChange={(x) => set("raising", x)} />
-          <div>
-            <label className="label" htmlFor="sourcePersonId">Who sent it</label>
-            <select id="sourcePersonId" className="input" value={v.sourcePersonId} onChange={(e) => set("sourcePersonId", e.target.value)}>
-              <option value="">Nobody recorded</option>
-              {!sourceListed && <option value={v.sourcePersonId}>{sourceName ?? "Someone you archived"}</option>}
-              {people.map((p) => (
-                <option key={p.id} value={p.id}>{p.fullName}</option>
-              ))}
-            </select>
-          </div>
+          <SelectField id="sourcePersonId" label="Who sent it" value={v.sourcePersonId} onChange={(x) => set("sourcePersonId", x)}>
+            <option value="">Nobody recorded</option>
+            {!sourceListed && <option value={v.sourcePersonId}>{sourceName ?? "Someone you archived"}</option>}
+            {people.map((p) => (
+              <option key={p.id} value={p.id}>{p.fullName}</option>
+            ))}
+          </SelectField>
         </>
       )}
       <Field id="domain" label="Website" placeholder="halcyon.com" value={v.domain} onChange={(x) => set("domain", x)} />
@@ -178,12 +156,3 @@ const KIND_CHOICES: Record<CompanyKind, string> = {
   lp: `${COMPANY_KIND_LABELS.lp}: invests, or might, in your funds`,
   other: `${COMPANY_KIND_LABELS.other}: anywhere else people work`,
 };
-
-function Field({ id, label, value, onChange, placeholder }: { id: string; label: string; value: string; onChange: (v: string) => void; placeholder?: string }) {
-  return (
-    <div>
-      <label className="label" htmlFor={id}>{label}</label>
-      <input id={id} className="input" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
-    </div>
-  );
-}

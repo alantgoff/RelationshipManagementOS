@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useRef, useState, type ReactNod
 import { DEAL_STAGE_LABELS, type DealStage } from "@/domain/enums";
 import { advanceDealStage, archiveCompany, clearDeal, restoreCompany, setDealSource, setDealStage } from "@/server/actions/companies";
 import { BOARD_STAGES } from "./deal-display";
-import { HeldHint, useAction, useHeldChoice, usePressed } from "./QuickControls";
+import { ActionButton, HeldSelect, MoveButton, useAction } from "./QuickControls";
 import { act } from "@/lib/act";
 
 /** Says what a one-tap move did when it moved nothing. */
@@ -52,67 +52,47 @@ interface AdvanceProps {
  * it only while it is still at `from`, so a tap on a stale page changes
  * nothing; the enclosing DealMoves then says where the deal is.
  */
-export function AdvanceDealButton({ companyId, company, from, to, named = false, className = "btn" }: AdvanceProps) {
-  const { pending, run } = useAction();
-  const say = useContext(MoveNotice);
-  const { onPointerDown, taken } = usePressed({ from, to });
+export function AdvanceDealButton({ companyId, company, from, to, named = false, className }: AdvanceProps) {
+  const say = useMoveNotice();
+  const move = async (from: DealStage, to: DealStage) => {
+    const { moved, stage } = await act(advanceDealStage, companyId, from, to);
+    // Already where the button would have put it (the picker beside it got there first): nothing to explain.
+    if (moved || stage === to) say(null);
+    else say(stage ? `${company} had already moved to ${DEAL_STAGE_LABELS[stage]}. Nothing changed.` : `${company} is no longer in your deal flow. Nothing changed.`);
+  };
   return (
-    <button
-      type="button"
-      className={className}
-      disabled={pending}
-      onPointerDown={onPointerDown}
-      onClick={(e) => {
-        const move = taken(e);
-        run(async () => {
-          const { moved, stage } = await act(advanceDealStage, companyId, move.from, move.to);
-          // Already where the button would have put it (the picker beside it got there first): nothing to explain.
-          if (moved || stage === move.to) say(null);
-          else say(stage ? `${company} had already moved to ${DEAL_STAGE_LABELS[stage]}. Nothing changed.` : `${company} is no longer in your deal flow. Nothing changed.`);
-        });
-      }}
-    >
+    <MoveButton from={from} to={to} move={move} className={className}>
       {named ? `Move ${company} to ${DEAL_STAGE_LABELS[to]}` : <>Move to {DEAL_STAGE_LABELS[to]}<span className="sr-only"> for {company}</span></>}
-    </button>
+    </MoveButton>
   );
 }
 
 /**
  * The stage picker on a company's deal card. A stage reached with the keyboard
- * is held until Enter or until focus leaves (`useHeldChoice`): saving each
+ * is held until Enter or until focus leaves (`HeldSelect`): saving each
  * stage on the way wrote a check-back date at Tracking and made the company
  * Portfolio at Invested.
  */
 export function DealStageSelect({ companyId, value }: { companyId: string; value: DealStage }) {
-  const { held, select } = useHeldChoice(value, (stage) => act(setDealStage, companyId, stage as DealStage));
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
-      <select className="input w-auto" aria-label="Deal stage" {...select}>
-        {BOARD_STAGES.map((s) => (
-          <option key={s} value={s}>{DEAL_STAGE_LABELS[s]}</option>
-        ))}
-      </select>
-      <HeldHint held={held} testId="deal-stage-hint" />
-    </span>
+    <HeldSelect aria-label="Deal stage" value={value} write={(stage) => act(setDealStage, companyId, stage as DealStage)} hintTestId="deal-stage-hint">
+      {BOARD_STAGES.map((s) => (
+        <option key={s} value={s}>{DEAL_STAGE_LABELS[s]}</option>
+      ))}
+    </HeldSelect>
   );
 }
 
 export function StartDealButton({ companyId }: { companyId: string }) {
-  const { pending, run } = useAction();
-  return (
-    <button type="button" className="btn btn-primary" disabled={pending} onClick={() => run(() => act(setDealStage, companyId, "new"))}>
-      Start a deal
-    </button>
-  );
+  return <ActionButton className="btn btn-primary" action={() => act(setDealStage, companyId, "new")}>Start a deal</ActionButton>;
 }
 
 /** Takes the company out of the deal flow; the company, who sent it and what it is raising stay. */
 export function ClearDealButton({ companyId }: { companyId: string }) {
-  const { pending, run } = useAction();
   return (
-    <button type="button" className="text-sm text-muted underline hover:text-foreground" disabled={pending} onClick={() => run(() => act(clearDeal, companyId))}>
+    <ActionButton className="text-sm text-muted underline hover:text-foreground" action={() => act(clearDeal, companyId)}>
       Remove from deal flow
-    </button>
+    </ActionButton>
   );
 }
 
@@ -166,32 +146,23 @@ interface SourceProps {
  * itself, or nobody. `people` is already without the company's own people.
  */
 export function DealSourceSelect({ companyId, value, people }: SourceProps) {
-  const { held, select } = useHeldChoice(value?.id ?? "", (personId) => act(setDealSource, companyId, personId || null));
   const id = `deal-source-${companyId}`;
   // Someone archived since is not in the list, and is still who sent it.
   const listed = value == null || people.some((p) => p.id === value.id);
   return (
     <div>
       <label className="label" htmlFor={id}>Who sent it</label>
-      <span className="inline-flex flex-wrap items-center gap-2">
-        <select id={id} className="input sm:w-auto" {...select}>
-          <option value="">Nobody recorded</option>
-          {!listed && <option value={value.id}>{value.name}</option>}
-          {people.map((p) => (
-            <option key={p.id} value={p.id}>{p.fullName}</option>
-          ))}
-        </select>
-        <HeldHint held={held} testId="deal-source-hint" />
-      </span>
+      <HeldSelect id={id} className="input sm:w-auto" value={value?.id ?? ""} write={(personId) => act(setDealSource, companyId, personId || null)} hintTestId="deal-source-hint">
+        <option value="">Nobody recorded</option>
+        {!listed && <option value={value.id}>{value.name}</option>}
+        {people.map((p) => (
+          <option key={p.id} value={p.id}>{p.fullName}</option>
+        ))}
+      </HeldSelect>
     </div>
   );
 }
 
 export function CompanyArchiveButton({ companyId, archived }: { companyId: string; archived: boolean }) {
-  const { pending, run } = useAction();
-  return (
-    <button type="button" className="btn" disabled={pending} onClick={() => run(() => (archived ? act(restoreCompany, companyId) : act(archiveCompany, companyId)))}>
-      {archived ? "Restore" : "Archive"}
-    </button>
-  );
+  return <ActionButton action={() => act(archived ? restoreCompany : archiveCompany, companyId)}>{archived ? "Restore" : "Archive"}</ActionButton>;
 }

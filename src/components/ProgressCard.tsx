@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
 import { acknowledgeLevel, setShowAllFeatures, unlockNextLevel } from "@/server/actions/progress";
 import { act } from "@/lib/act";
+import { useFormAction } from "./FormParts";
 
 export interface ProgressCardProps {
   level: number;
@@ -27,19 +26,7 @@ export interface ProgressCardProps {
  * level, the Unlock moment, and what's new once unlocked.
  */
 export function ProgressCard({ level, maxLevel, levelName, next, justUnlocked, recap }: ProgressCardProps) {
-  const router = useRouter();
-  const [pending, start] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-  const run = (fn: () => Promise<unknown>) =>
-    start(async () => {
-      setError(null);
-      try {
-        await fn();
-        router.refresh();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Something went wrong");
-      }
-    });
+  const { pending, error, run } = useFormAction("Something went wrong");
 
   if (justUnlocked) {
     return (

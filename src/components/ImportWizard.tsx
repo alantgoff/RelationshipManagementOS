@@ -16,17 +16,11 @@ import { ROLE_LABELS, ROLE_ORDER } from "@/domain/enums";
 import { importPeople, type DuplicateDecision, type ImportResult } from "@/server/actions/import";
 import { act } from "@/lib/act";
 
-interface Existing {
-  id: string;
-  fullName: string;
-  email: string;
-}
+const STEPS = ["upload", "map", "review", "done"] as const;
 
-type Step = "upload" | "map" | "review" | "done";
-
-export function ImportWizard({ existing }: { existing: Existing[] }) {
+export function ImportWizard({ existing }: { existing: { id: string; fullName: string; email: string }[] }) {
   const router = useRouter();
-  const [step, setStep] = useState<Step>("upload");
+  const [step, setStep] = useState<(typeof STEPS)[number]>("upload");
   const [headers, setHeaders] = useState<string[]>([]);
   const [rows, setRows] = useState<Record<string, string>[]>([]);
   const [mapping, setMapping] = useState<ColumnMapping>({});
@@ -64,17 +58,14 @@ export function ImportWizard({ existing }: { existing: Existing[] }) {
       return;
     }
     setError(null);
-    const initial: Record<number, DuplicateDecision> = {};
-    for (const [i, ex] of duplicates) initial[i] = { action: "merge", existingId: ex.id };
-    setDecisions(initial);
+    setDecisions(Object.fromEntries([...duplicates].map(([i, ex]) => [i, { action: "merge", existingId: ex.id }])));
     setStep("review");
   }
 
   function confirm() {
     start(async () => {
       try {
-        const r = await act(importPeople, { people: mapped.people, decisions });
-        setResult(r);
+        setResult(await act(importPeople, { people: mapped.people, decisions }));
         setStep("done");
         router.refresh();
       } catch (err) {
@@ -86,7 +77,7 @@ export function ImportWizard({ existing }: { existing: Existing[] }) {
   return (
     <div className="grid gap-4">
       <ol className="flex gap-2 text-xs text-muted" aria-label="Steps">
-        {(["upload", "map", "review", "done"] as Step[]).map((s, i) => (
+        {STEPS.map((s, i) => (
           <li key={s} className={s === step ? "font-semibold text-foreground" : ""}>{i + 1}. {s}</li>
         ))}
       </ol>

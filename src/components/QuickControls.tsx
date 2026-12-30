@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition, type ChangeEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useRef, useState, useTransition, type ChangeEvent, type ComponentProps, type KeyboardEvent, type MouseEvent } from "react";
 import { DEAL_SOURCE_QUALITIES, LP_STAGES, LP_STAGE_LABELS, type DealSourceQuality, type LpStage } from "@/domain/enums";
 import { toDateInput } from "@/lib/format";
 import { setCadence } from "@/server/actions/cadence";
@@ -68,6 +68,12 @@ export function useAction() {
   return { pending, run };
 }
 
+/** A button that runs one server action. It waits only for its own: buttons that wait for each other share a useAction. */
+export function ActionButton({ action, className = "btn", ...button }: { action: (e: MouseEvent) => Promise<unknown> } & ComponentProps<"button">) {
+  const { pending, run } = useAction();
+  return <button type="button" className={className} disabled={pending} onClick={(e) => run(() => action(e))} {...button} />;
+}
+
 /**
  * What a one-tap button does is what it said when it was pressed. Leaving a
  * picker saves the choice held there, and the page can catch up between the
@@ -75,7 +81,7 @@ export function useAction() {
  * stage after. Spread `onPointerDown` on the button and act on `taken(e)`.
  * (A click from the keyboard has no press, and acts on what is shown.)
  */
-export function usePressed<T>(shown: T) {
+function usePressed<T>(shown: T) {
   const pressed = useRef<T | null>(null);
   return {
     onPointerDown: () => {
@@ -83,6 +89,23 @@ export function usePressed<T>(shown: T) {
     },
     taken: (e: MouseEvent): T => (e.detail > 0 && pressed.current ? pressed.current : shown),
   };
+}
+
+interface MoveButtonProps<T> extends Pick<ComponentProps<"button">, "className" | "children"> {
+  /** The stage the page showed. */
+  from: T;
+  to: T;
+  move: (from: T, to: T) => Promise<unknown>;
+}
+
+/** The one-tap move from one stage to another. */
+export function MoveButton<T>({ from, to, move, ...button }: MoveButtonProps<T>) {
+  const { onPointerDown, taken } = usePressed({ from, to });
+  const action = (e: MouseEvent) => {
+    const pressed = taken(e);
+    return move(pressed.from, pressed.to);
+  };
+  return <ActionButton {...button} onPointerDown={onPointerDown} action={action} />;
 }
 
 /** A key that moves a closed select to another option, firing a change at each one it lands on. */
@@ -97,7 +120,7 @@ const stepsThrough = (e: KeyboardEvent) =>
  * picker is never disabled, so it keeps focus while it saves. `value` is what
  * is saved ("" for nothing); spread `select` onto the <select>.
  */
-export function useHeldChoice(value: string, write: (next: string) => Promise<unknown>) {
+function useHeldChoice(value: string, write: (next: string) => Promise<unknown>) {
   const { pending, run } = useAction();
   // What the picker shows while it differs from what is saved: a choice held for Enter, or one on its way to the server.
   const [choice, setChoice] = useState<{ value: string; held: boolean } | null>(null);
@@ -157,11 +180,22 @@ export function useHeldChoice(value: string, write: (next: string) => Promise<un
   };
 }
 
-/** Says a keyboard choice is held, so it is not mistaken for a saved one. Always in the page, so a screen reader announces it. */
-export function HeldHint({ held, testId }: { held: boolean; testId?: string }) {
+interface HeldSelectProps extends ComponentProps<"select"> {
+  value: string;
+  write: (next: string) => Promise<unknown>;
+  hintTestId?: string;
+}
+
+/** A picker that saves on a choice (`useHeldChoice`), and says when one is held so it is not mistaken for a saved one. */
+export function HeldSelect({ value, write, hintTestId, className = "input w-auto", ...rest }: HeldSelectProps) {
+  const { held, select } = useHeldChoice(value, write);
   return (
-    <span role="status" data-testid={testId} className={held ? "text-xs text-muted" : "sr-only"}>
-      {held ? "Press Enter to save" : ""}
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <select className={className} {...rest} {...select} />
+      {/* Always in the page, so a screen reader announces it. */}
+      <span role="status" data-testid={hintTestId} className={held ? "text-xs text-muted" : "sr-only"}>
+        {held ? "Press Enter to save" : ""}
+      </span>
     </span>
   );
 }
@@ -181,10 +215,8 @@ interface FollowUpCheckboxProps {
 
 /** A promise (follow-up) with a tick box, or read-only with its status below its level. */
 export function FollowUpCheckbox({ readOnly = false, ...props }: FollowUpCheckboxProps) {
-  return readOnly ? <FollowUpStatus done={props.done} label={props.label} /> : <FollowUpToggle {...props} />;
-}
-
-function FollowUpStatus({ done, label }: { done: boolean; label: string }) {
+  if (!readOnly) return <FollowUpToggle {...props} />;
+  const { done, label } = props;
   return (
     <span className="flex items-start gap-2 text-sm" data-testid="follow-up-readonly">
       <span className="mt-0.5 shrink-0 rounded border border-border px-1.5 text-xs text-muted">{done ? "Done" : "Open"}</span>
@@ -229,11 +261,8 @@ function FollowUpToggle({ id, done, label }: Omit<FollowUpCheckboxProps, "readOn
  * own text still shows the reminder (spec 0003).
  */
 export function ReminderControls({ id, readOnly = false }: { id: string; readOnly?: boolean }) {
-  return readOnly ? null : <ReminderButtons id={id} />;
-}
-
-function ReminderButtons({ id }: { id: string }) {
   const { pending, run } = useAction();
+  if (readOnly) return null;
   return (
     <span className="flex gap-1">
       <button type="button" className="btn py-1 min-h-8" disabled={pending} onClick={() => run(() => act(completeReminder, id))}>Done</button>
@@ -265,67 +294,41 @@ export function ReminderForm({ personId }: { personId: string }) {
 }
 
 export function LpStageSelect({ personId, value }: { personId: string; value: LpStage | null }) {
-  const { held, select } = useHeldChoice(value ?? "", (next) => act(setLpStage, personId, (next || null) as LpStage | null));
+  const write = (next: string) => act(setLpStage, personId, (next || null) as LpStage | null);
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
-      <select className="input w-auto" aria-label="LP stage" {...select}>
-        <option value="">Stage not set</option>
-        {LP_STAGES.map((s) => (
-          <option key={s} value={s}>{LP_STAGE_LABELS[s]}</option>
-        ))}
-      </select>
-      <HeldHint held={held} testId="lp-stage-hint" />
-    </span>
+    <HeldSelect aria-label="LP stage" value={value ?? ""} write={write} hintTestId="lp-stage-hint">
+      <option value="">Stage not set</option>
+      {LP_STAGES.map((s) => (
+        <option key={s} value={s}>{LP_STAGE_LABELS[s]}</option>
+      ))}
+    </HeldSelect>
   );
 }
 
 export function DealQualitySelect({ personId, value }: { personId: string; value: DealSourceQuality | null }) {
-  const { held, select } = useHeldChoice(value ?? "", (next) => act(setDealSourceQuality, personId, (next || null) as DealSourceQuality | null));
+  const write = (next: string) => act(setDealSourceQuality, personId, (next || null) as DealSourceQuality | null);
   return (
-    <span className="inline-flex flex-wrap items-center gap-2">
-      <select className="input w-auto" aria-label="Deal-source quality" {...select}>
-        <option value="">Quality not set</option>
-        {DEAL_SOURCE_QUALITIES.map((q) => (
-          <option key={q} value={q}>{q}</option>
-        ))}
-      </select>
-      <HeldHint held={held} />
-    </span>
+    <HeldSelect aria-label="Deal-source quality" value={value ?? ""} write={write}>
+      <option value="">Quality not set</option>
+      {DEAL_SOURCE_QUALITIES.map((q) => (
+        <option key={q} value={q}>{q}</option>
+      ))}
+    </HeldSelect>
   );
 }
 
 export function ArchiveButton({ personId, archived }: { personId: string; archived: boolean }) {
-  const { pending, run } = useAction();
-  return (
-    <button
-      type="button"
-      className="btn"
-      disabled={pending}
-      onClick={() => run(() => (archived ? act(restorePerson, personId) : act(archivePerson, personId)))}
-    >
-      {archived ? "Restore" : "Archive"}
-    </button>
-  );
+  return <ActionButton action={() => act(archived ? restorePerson : archivePerson, personId)}>{archived ? "Restore" : "Archive"}</ActionButton>;
 }
 
 /** A promise kept: mark the follow-up done (from a next step). */
 export function FollowUpDoneButton({ id }: { id: string }) {
-  const { pending, run } = useAction();
-  return (
-    <button type="button" className="btn" disabled={pending} onClick={() => run(() => act(setFollowUpDone, id, true))}>
-      Mark done
-    </button>
-  );
+  return <ActionButton action={() => act(setFollowUpDone, id, true)}>Mark done</ActionButton>;
 }
 
 /** On "Tell them it's a pass": the founder already knows (the pass is often recorded after the call that gave it). */
 export function PassToldButton({ companyId }: { companyId: string }) {
-  const { pending, run } = useAction();
-  return (
-    <button type="button" className="btn" disabled={pending} data-testid={`pass-told-${companyId}`} onClick={() => run(() => act(markPassTold, companyId))}>
-      Already told them
-    </button>
-  );
+  return <ActionButton data-testid={`pass-told-${companyId}`} action={() => act(markPassTold, companyId)}>Already told them</ActionButton>;
 }
 
 /**
@@ -334,22 +337,8 @@ export function PassToldButton({ companyId }: { companyId: string }) {
  * a tap on a stale page changes nothing; the refresh then shows where they are.
  */
 export function AdvanceLpButton({ personId, from, to }: { personId: string; from: LpStage; to: LpStage }) {
-  const { pending, run } = useAction();
-  const { onPointerDown, taken } = usePressed({ from, to });
-  return (
-    <button
-      type="button"
-      className="btn"
-      disabled={pending}
-      onPointerDown={onPointerDown}
-      onClick={(e) => {
-        const move = taken(e);
-        run(() => act(advanceLpStage, personId, move.from, move.to));
-      }}
-    >
-      Move to {LP_STAGE_LABELS[to]}
-    </button>
-  );
+  const move = (from: LpStage, to: LpStage) => act(advanceLpStage, personId, from, to);
+  return <MoveButton from={from} to={to} move={move}>Move to {LP_STAGE_LABELS[to]}</MoveButton>;
 }
 
 /**
@@ -358,12 +347,7 @@ export function AdvanceLpButton({ personId, from, to }: { personId: string; from
  * while it is still `from`, so a tap on a stale page changes nothing.
  */
 export function UseCadenceButton({ personId, from, to, label }: { personId: string; from: number | null; to: number; label: string }) {
-  const { pending, run } = useAction();
-  return (
-    <button type="button" className="btn" disabled={pending} onClick={() => run(() => act(setCadence, personId, from, to))}>
-      Use {label}
-    </button>
-  );
+  return <ActionButton action={() => act(setCadence, personId, from, to)}>Use {label}</ActionButton>;
 }
 
 /** A quiet way out on day one (spec 0003): archive someone added by mistake; their page can restore them. */

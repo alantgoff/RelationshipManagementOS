@@ -113,13 +113,19 @@ async function people(page) {
 const backups = (home, why) => readdirSync(path.join(home, "backups")).filter((f) => f.endsWith(`${why}.backup`));
 const shot = (page, name) => page.screenshot({ path: path.join(results, `${name}.png`) });
 
-/** Restores through the menu, then waits for the app to be back. */
-async function restore({ app, page, home }, file) {
-  await answerDialogs(app, file);
-  await choose(app, "restore");
-  await waitFor("the restore", () => readFileSync(path.join(home, "logs/app.log"), "utf8").split(`Restored ${file}`)[1]?.includes("Ready at"));
-  await page.waitForURL((url) => url.pathname === "/");
+/** Waits for the window to be on the server the app has just started, which may be at another port. */
+async function backAgain(what, { page, home }, since) {
+  const started = () => readFileSync(path.join(home, "logs/app.log"), "utf8").split(since).slice(1).join(since).match(/Ready at (\S+)\n/g)?.at(-1);
+  await waitFor(what, started);
+  await page.waitForURL(`${started().trim().split(" ").at(-1)}/`);
   await expect(page.getByRole("heading", { level: 1, name: "This week" })).toBeVisible({ timeout: 30_000 });
+}
+
+/** Restores through the menu, then waits for the app to be back. */
+async function restore(running, file) {
+  await answerDialogs(running.app, file);
+  await choose(running.app, "restore");
+  await backAgain("the restore", running, `Restored ${file}`);
 }
 
 async function waitFor(what, test) {
@@ -269,11 +275,9 @@ try {
   await proves("it says so when its server stops by itself, and starts it again", async () => {
     running = await launch(home);
     await answerDialogs(running.app);
-    const ready = () => readFileSync(path.join(home, "logs/app.log"), "utf8").split("Ready at").length;
-    const before = ready();
     const server = processes().find((p) => p.ppid === running.pids[0] && /next-server|keeper\.js/.test(p.command));
     process.kill(server.pid, "SIGKILL");
-    await waitFor("it to start again", () => ready() > before);
+    await backAgain("it to start again", running, "The server stopped by itself");
     must((await asked(running.app))[0].startsWith("Relationship OS stopped working"), String(await asked(running.app)));
     must((await people(running.page)).includes("Priya Before"), "the person is gone");
     running.pids = [...running.pids, ...family(running.pids[0], home)];

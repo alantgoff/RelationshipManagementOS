@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { companies, followUps, interactions, people, reminders } from "@/db/schema";
 import type { CaptureInput, KnownCompany, OpenItem } from "@/domain/language/types";
@@ -18,7 +18,9 @@ export async function captureIndex(now = new Date()): Promise<Required<Pick<Capt
       .select({ company: companies, sender: people.fullName })
       .from(companies)
       .leftJoin(people, and(eq(people.id, companies.sourcePersonId), eq(people.userId, userId)))
-      .where(eq(companies.userId, userId)),
+      .where(eq(companies.userId, userId))
+      // Of two names equally close to what was typed, the company added first is offered.
+      .orderBy(asc(companies.createdAt), asc(companies.id)),
     db
       .select({ id: followUps.id, personId: interactions.personId, text: followUps.description, dueAt: followUps.dueAt })
       .from(followUps)

@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { dueDateHint, suggestDueDate } from "@/domain/due-dates";
 import { INTERACTION_TYPES, INTERACTION_TYPE_LABELS, type InteractionType } from "@/domain/enums";
 import type { FeatureFlags } from "@/domain/progression";
+import { reportActionError } from "@/components/ActionError";
 import { logInteraction } from "@/server/actions/interactions";
 import { act } from "@/lib/act";
 
@@ -122,6 +123,8 @@ function LogDialog({ personId, personName, people = [], features, onClose }: Omi
         ref.current?.close();
         router.refresh();
       } catch (err) {
+        // Closed while it was saving: the form is gone, so the page says it did not save.
+        if (!ref.current?.open) return reportActionError(err);
         setError(err instanceof Error ? err.message : "Could not save");
       }
     });

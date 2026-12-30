@@ -272,6 +272,8 @@ Fund extras: LP stage with a clock, deal-source quality, intro tracking.
 
 ### Layout
 - `/src` application code, `/tests` tests, `/docs` specs and ADRs, `/scripts` tooling
+- `/desktop` the Mac app (spec 0010): an Electron shell with its own Postgres around the built app;
+  `scripts/mac-app.sh` builds it, `desktop/check.mjs` drives the packaged app
 - Specs live in `/docs/specs/`, architecture decisions in `/docs/adr/`
 - Headless agent (spec 0002): `src/agent/` (runtime, context, tools, commands, brief, store, media),
   `src/channels/` (provider adapters), webhook `src/app/api/channels/sendblue`, cron `src/app/api/cron/tick`

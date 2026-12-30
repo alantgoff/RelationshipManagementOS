@@ -90,9 +90,11 @@ model key), `backups/`, `logs/`. Installing, updating and uninstalling never
 touch them.
 
 **Backups.** One a day while the app is open, and before every migration; the
-last 30 are kept. A backup is one compressed file holding every row and the
-key, so it restores on another Mac. Menu: Back Up Now, Restore from Backup
-(takes a backup first), Show Backups.
+last 30 of each kind are kept. A backup is one compressed file holding every row
+and the key, so it restores on another Mac, and anyone who gets it can read it.
+Menu: Back Up Now, Restore from Backup (takes a backup first), Show Backups.
+Records too damaged to back up or to open can still be restored over: they are
+moved into a "set aside" folder, never deleted.
 
 **Staying open.** Closing the window leaves the app in the Dock so the brief
 still comes; Quit stops everything. Open at Login is in the menu.

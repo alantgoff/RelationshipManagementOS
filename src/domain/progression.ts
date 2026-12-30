@@ -181,7 +181,7 @@ export const LEVELS: Level[] = [
     unlocks: ["agent", "settings"],
     whatsNew: [
       "Assistant is in the menu. Tell it what happened, like \"coffee with Priya, send her the deck Friday\", or ask it about anyone you know.",
-      "It logs it, saves the promise, drafts messages you send yourself, and writes you a weekday morning brief of the people and deals that need you.",
+      "It logs it, saves the promise, drafts messages you send yourself, and can write you a weekday morning brief of the people and deals that need you.",
       "Settings also has your timezone, default schedules by role, and export.",
     ],
     goals: [

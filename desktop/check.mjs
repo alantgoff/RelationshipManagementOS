@@ -1,5 +1,6 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -135,6 +136,25 @@ async function waitFor(what, test) {
   throw new Error(`waited for ${what}`);
 }
 
+/** A model on this computer that does as it is asked, for as long as this check runs. */
+const MODEL_KEY = "check-key-0123456789";
+async function standInModel() {
+  const server = createServer(async (req, res) => {
+    if (req.headers.authorization !== `Bearer ${MODEL_KEY}`) return void res.writeHead(401).end("{}");
+    if (req.url === "/v1/models") return void res.end(JSON.stringify({ data: [{ id: "check-model" }] }));
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { messages, tools } = JSON.parse(body);
+    const checking = tools?.[0].function.name === "report_word" && messages.at(-1).role === "user";
+    const word = () => ({ word: /The word is (\w+)/.exec(messages[0].content)[1] });
+    const message = checking ? { content: null, tool_calls: [{ id: "1", type: "function", function: { name: "report_word", arguments: JSON.stringify(word()) } }] } : { content: "Hello from the model." };
+    res.end(JSON.stringify({ choices: [{ message: { role: "assistant", ...message } }] }));
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  server.unref();
+  return `http://127.0.0.1:${server.address().port}/v1`;
+}
+
 /** Every file in the app, and when it last changed. */
 const contents = () => readdirSync(bundle, { recursive: true }).sort().map((f) => `${f} ${statSync(path.join(bundle, f)).mtimeMs}`);
 
@@ -205,6 +225,29 @@ try {
     await shot(running.page, "2-people");
   });
 
+  await proves("the assistant saves what it can read with no model, and answers with one, whose key is written nowhere", async () => {
+    const { app, page } = running;
+    await choose(app, "assistant");
+    await page.waitForURL("**/assistant");
+    const say = async (words) => {
+      await page.getByRole("textbox", { name: "Message" }).fill(words);
+      await page.keyboard.press("Enter");
+    };
+    const said = (words) => expect(page.getByTestId("from-assistant").filter({ hasText: words })).toBeVisible({ timeout: 30_000 });
+    await say("Coffee with Priya Before today");
+    await said("Saved: Priya Before");
+    await page.getByLabel("Provider").selectOption({ label: "Another provider" });
+    await page.getByLabel("Address").fill(await standInModel());
+    await page.getByLabel("Key", { exact: true }).fill(MODEL_KEY);
+    await page.getByRole("button", { name: "Find models" }).click();
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByRole("heading", { name: /Connect a model/ })).toHaveCount(0, { timeout: 30_000 });
+    await say("hello there");
+    await said("Hello from the model.");
+    await shot(page, "3-assistant");
+    for (const file of readdirSync(path.join(home, "logs"))) must(!readFileSync(path.join(home, "logs", file), "utf8").includes(MODEL_KEY), `the key is in ${file}`);
+  });
+
   await proves("an export downloads", async () => {
     const file = path.join(results, "export.json");
     await running.app.evaluate(({ session }, to) => session.defaultSession.once("will-download", (_e, item) => item.setSavePath(to)), file);
@@ -213,6 +256,7 @@ try {
     await running.page.getByRole("link", { name: "JSON" }).click();
     await waitFor("the file", () => existsSync(file) && statSync(file).size > 0);
     must(JSON.parse(readFileSync(file, "utf8")).people[0].fullName === "Priya Before", "the export has other people in it");
+    must(!readFileSync(file, "utf8").includes(MODEL_KEY), "the export has the model's key in it");
   });
 
   await proves("opening it twice gives one app", async () => {
@@ -246,7 +290,7 @@ try {
     await restore(running, file);
     const after = await people(running.page);
     must(after.includes("Priya Before") && !after.includes("Sam After"), `after the restore: ${after}`);
-    await shot(running.page, "3-restored");
+    await shot(running.page, "4-restored");
     must(backups(home, "before restore").length === 1, "what was there was not backed up first");
     must((await asked(running.app)).length === 1, `dialogs: ${await asked(running.app)}`);
     running.pids = family(running.pids[0], home);

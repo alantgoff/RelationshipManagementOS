@@ -153,6 +153,14 @@ test("an answer that arrives while older messages are being read says so, and le
 });
 
 test("the conversation needs the app's own page: another site's request is refused", async ({ request }) => {
-  const res = await request.get("/api/assistant", { headers: { host: "evil.test" } });
+  const headers = { host: "evil.test", origin: "http://evil.test" };
+  const res = await request.get("/api/assistant", { headers });
   expect(res.status()).toBe(403);
+  expect(res.headers()["x-frame-options"]).toBe("DENY");
+  // A page's actions also answer at paths that end like a file.
+  for (const path of ["/assistant", "/people/x.csv", "/_next/x", "/sign-in/x.html"]) {
+    const post = await request.post(path, { headers: { ...headers, "next-action": "0".repeat(42), "content-type": "text/plain" }, data: "[]" });
+    expect(post.status(), path).toBe(403);
+  }
+  expect((await request.post("/api/assistant", { headers: { "content-type": "text/plain" }, data: '{"text":"help"}' })).status()).toBe(415);
 });

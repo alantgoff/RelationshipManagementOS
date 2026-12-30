@@ -18,7 +18,7 @@ const mac = process.platform === "darwin";
 const MOMENT = 700;
 const FIRST_TICK = 30_000;
 const TICK = 10 * 60_000;
-const TICK_WAIT = 3 * 60_000;
+const TICK_WAIT = 10 * 60_000; // A model on this computer may take minutes over the brief, and what was left waiting comes first.
 /** How long quitting waits for a backup or a restore. Either can be cut short safely: the next start clears up. */
 const QUIT_WAIT = 30_000;
 /** With less than this left on the disk, that is the likeliest reason for a start to fail, whatever the error says. */

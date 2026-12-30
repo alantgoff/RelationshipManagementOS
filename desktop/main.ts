@@ -34,6 +34,8 @@ const database = new Database(inApp("postgres", "bin"), home, logFile(home, "dat
 let server: AppServer | null = null;
 let win: BrowserWindow | null = null;
 let waiting: BrowserWindow | null = null;
+let waitingFor = "";
+let slow: NodeJS.Timeout | undefined;
 let quitting = false;
 /** What the app is doing, for the message if it fails. */
 let doing = "";
@@ -51,7 +53,7 @@ const records = (): RecordsOptions => ({ home, database: DATABASE, migrations: i
 // Starting and stopping
 
 async function startAll(): Promise<void> {
-  const slow = setTimeout(() => say(`Starting ${TITLE}…`), MOMENT);
+  say(`Starting ${TITLE}…`);
   try {
     doing = "looking for your records";
     secrets.encryption = openKey(home);
@@ -63,7 +65,6 @@ async function startAll(): Promise<void> {
     show("/");
     log(`Ready at ${server?.url}`);
   } finally {
-    clearTimeout(slow);
     doneWaiting();
   }
 }
@@ -114,14 +115,22 @@ async function cannotStart(err: unknown): Promise<void> {
 
 const ask = async (options: MessageBoxOptions): Promise<number> => (await dialog.showMessageBox({ defaultId: 0, ...options })).response;
 
-/** Shows what a longer wait is for in a small window of its own. */
+/** Says what the owner is waiting for, in a small window of its own once it has taken more than a moment. */
 function say(what: string): void {
   log(what);
-  waiting ??= new BrowserWindow({ width: 380, height: 120, frame: false, resizable: false, webPreferences: SAFE });
-  void waiting.loadURL(waitingPage(what));
+  waitingFor = what;
+  if (waiting) void waiting.loadURL(waitingPage(what));
+  else slow ??= setTimeout(showWaiting, MOMENT);
+}
+
+function showWaiting(): void {
+  waiting = new BrowserWindow({ width: 380, height: 120, frame: false, resizable: false, webPreferences: SAFE });
+  void waiting.loadURL(waitingPage(waitingFor));
 }
 
 function doneWaiting(): void {
+  clearTimeout(slow);
+  slow = undefined;
   waiting?.destroy();
   waiting = null;
 }
@@ -140,7 +149,7 @@ const savePlace = () => win && writeFileSync(placeFile, JSON.stringify(win.getNo
 
 /** Brings the window up, at a page if one is given. Does nothing before the server is there to show. */
 function show(page?: string): void {
-  if (!server) return;
+  if (!server || quitting) return;
   const target = page ?? (win ? null : "/");
   if (!win) {
     const w = new BrowserWindow({ ...savedPlace(), minWidth: 380, minHeight: 480, title: TITLE, webPreferences: SAFE });

@@ -1,0 +1,287 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+/**
+ * Drives the real packaged app the way the owner would and proves it holds up:
+ *
+ *   node desktop/check.mjs <the app> <folder for screenshots and logs>
+ *
+ * Runs on a Mac and on Linux (under xvfb-run, as a user other than root). It
+ * keeps its records in a temporary folder, so it never touches real ones.
+ */
+const { _electron, expect } = createRequire(import.meta.url)("@playwright/test");
+
+const [bundle, results] = process.argv.slice(2).map((p) => path.resolve(p));
+if (!bundle || !results) throw new Error("node desktop/check.mjs <the app> <folder for screenshots and logs>");
+mkdirSync(results, { recursive: true });
+const mac = process.platform === "darwin";
+const executablePath = path.join(bundle, mac ? "Contents/MacOS/Relationship OS" : "Relationship OS");
+// A space in the path, as in "Application Support".
+const scratch = mkdtempSync(path.join(tmpdir(), "rmos check "));
+const PATH = "/usr/bin:/bin";
+
+let step = "";
+const proves = async (what, run) => {
+  step = what;
+  await run();
+  console.log(`ok    ${what}`);
+};
+const must = (truth, why) => {
+  if (!truth) throw new Error(why);
+};
+
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Every process the running app is made of: its descendants, and the database, which is nobody's child. */
+function family(root, home) {
+  const rows = execFileSync("ps", ["-axww", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
+    .split("\n")
+    .map((l) => l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+    .filter(Boolean)
+    .map(([, pid, ppid, command]) => ({ pid: Number(pid), ppid: Number(ppid), command }));
+  const found = new Set([root, ...rows.filter((r) => r.command.includes(`-D ${home}/data`)).map((r) => r.pid)]);
+  for (let before = 0; before !== found.size; ) {
+    before = found.size;
+    for (const r of rows) if (found.has(r.ppid)) found.add(r.pid);
+  }
+  return [...found];
+}
+
+async function allGone(pids, within = 15_000) {
+  for (const until = Date.now() + within; Date.now() < until; await sleep(100)) if (!pids.some(alive)) return;
+  throw new Error(`left running: ${pids.filter(alive).join(", ")}`);
+}
+
+const env = (home) => {
+  const pass = Object.fromEntries(["HOME", "DISPLAY", "XAUTHORITY", "TMPDIR", "USER"].filter((n) => process.env[n]).map((n) => [n, process.env[n]]));
+  return { ...pass, PATH, RMOS_HOME: home };
+};
+
+async function launch(home) {
+  const app = await _electron.launch({ executablePath, env: env(home) });
+  let page;
+  for (const until = Date.now() + 60_000; !page && Date.now() < until; await sleep(50)) page = app.windows().find((w) => w.url().startsWith("http://127.0.0.1:"));
+  if (!page) throw new Error(`no window; the log says:\n${readFileSync(path.join(home, "logs/app.log"), "utf8")}`);
+  await expect(page.getByRole("heading", { level: 1, name: "This week" })).toBeVisible({ timeout: 30_000 });
+  const pids = family(app.process().pid, home);
+  must(pids.length >= 4, `expected the app, its helpers, the server and the database, found ${pids.length} processes`);
+  return { app, page, pids, home, url: new URL(page.url()).origin };
+}
+
+async function quit({ app, pids }) {
+  await app.evaluate(({ app }) => app.quit()).catch(() => {}); // It may be gone before it can answer.
+  await allGone(pids);
+}
+
+const choose = (app, id) => app.evaluate(({ Menu }, item) => Menu.getApplicationMenu().getMenuItemById(item).click(), id);
+
+/** Answers the app's dialogs with their first button, and picks `file` when asked for one. */
+const answerDialogs = (app, file) =>
+  app.evaluate(({ dialog }, picked) => {
+    globalThis.asked = [];
+    dialog.showMessageBox = async (options) => {
+      globalThis.asked.push(`${options.message}: ${options.detail}`);
+      return { response: 0, checkboxChecked: false };
+    };
+    dialog.showOpenDialog = async () => ({ canceled: !picked, filePaths: picked ? [picked] : [] });
+  }, file);
+const asked = (app) => app.evaluate(() => globalThis.asked);
+
+async function addPerson(page, name) {
+  await page.goto(`${new URL(page.url()).origin}/people/new`);
+  await page.getByLabel("Full name").fill(name);
+  await page.getByRole("button", { name: "Create person" }).click();
+  await page.waitForURL(/\/people\/[0-9a-f-]{36}$/);
+}
+
+async function people(page) {
+  await page.goto(`${new URL(page.url()).origin}/people`);
+  await expect(page.getByRole("heading", { level: 1, name: "People" })).toBeVisible();
+  return page.locator("main").innerText();
+}
+
+const backups = (home, why) => readdirSync(path.join(home, "backups")).filter((f) => f.endsWith(`${why}.backup`));
+const shot = (page, name) => page.screenshot({ path: path.join(results, `${name}.png`) });
+
+async function waitFor(what, test) {
+  for (const until = Date.now() + 30_000; Date.now() < until; await sleep(100)) if (await test()) return;
+  throw new Error(`waited for ${what}`);
+}
+
+const home = path.join(scratch, "RelationshipOS");
+let running;
+try {
+  await proves("a first launch reaches This week with no Postgres, Node or Homebrew on the path", async () => {
+    for (const tool of ["node", "postgres", "initdb", "brew"]) must(spawnSync("/usr/bin/which", [tool], { env: { PATH } }).status !== 0, `${tool} is on the path`);
+    running = await launch(home);
+    await shot(running.page, "1-first-launch");
+  });
+
+  await proves("a request without the secret is refused, whatever it asks for", async () => {
+    for (const asks of ["/", "/people", "/people.rsc", "/people/x.css", "/api/export?format=json", "/api/export.json", "/icon.svg", "/api/cron/tick", "/_next/image?url=/icon.svg&w=64&q=75"]) {
+      for (const headers of [{}, { "x-rmos-app": "0".repeat(64) }]) {
+        const { status } = await fetch(running.url + asks, { headers, redirect: "manual" });
+        must(status === 403, `${asks} answered ${status}`);
+      }
+      const { status } = await fetch(running.url + asks, { method: "POST", headers: { "next-action": "0".repeat(42), origin: running.url }, body: "[]" });
+      must(status === 403, `POST ${asks} answered ${status}`);
+    }
+  });
+
+  await proves("the owner's files are readable only by them", () => {
+    for (const [name, mode] of [["", 0o700], ["data", 0o700], ["backups", 0o700], ["logs", 0o700], ["key", 0o600], ["logs/app.log", 0o600]]) {
+      const found = statSync(path.join(home, name)).mode & 0o777;
+      must(found === mode, `${name || "the folder"} is ${found.toString(8)}`);
+    }
+  });
+
+  await proves("a page can copy, but gets no Node and no other permission", async () => {
+    const got = await running.page.evaluate(async () => ({
+      copied: await navigator.clipboard.writeText("copied").then(() => true, (e) => e.message),
+      read: await navigator.clipboard.readText().then(() => true, () => false),
+      notify: await Notification.requestPermission(),
+      node: typeof globalThis.require + typeof globalThis.process,
+    }));
+    must(got.copied === true && !got.read && got.notify === "denied" && got.node === "undefinedundefined", JSON.stringify(got));
+  });
+
+  await proves("links to other sites open in the browser, never in the window", async () => {
+    const { app, page, url } = running;
+    await app.evaluate(({ shell }) => {
+      globalThis.opened = [];
+      shell.openExternal = async (to) => void globalThis.opened.push(to);
+    });
+    await page.evaluate(() => {
+      window.open("https://example.com/a");
+      window.open("file:///etc/hosts");
+      const link = document.body.appendChild(document.createElement("a"));
+      link.href = "mailto:sam@example.com";
+      link.click();
+    });
+    await page.evaluate(() => void (location.href = "https://example.com/b"));
+    await waitFor("the links", async () => (await app.evaluate(() => globalThis.opened.length)) >= 3);
+    const opened = await app.evaluate(() => globalThis.opened.sort());
+    must(opened.join() === "https://example.com/a,https://example.com/b,mailto:sam@example.com", `opened ${opened}`);
+    must(page.url().startsWith(url) && app.windows().length === 1, `the window went to ${page.url()}`);
+  });
+
+  await proves("a record can be written, and the menu goes to it", async () => {
+    await addPerson(running.page, "Priya Before");
+    await choose(running.app, "people");
+    await running.page.waitForURL("**/people");
+    await expect(running.page.locator("main")).toContainText("Priya Before");
+    await shot(running.page, "2-people");
+  });
+
+  await proves("an export downloads", async () => {
+    const file = path.join(results, "export.json");
+    await running.app.evaluate(({ session }, to) => session.defaultSession.once("will-download", (_e, item) => item.setSavePath(to)), file);
+    await choose(running.app, "settings");
+    await running.page.getByRole("link", { name: "JSON" }).click();
+    await waitFor("the file", () => existsSync(file) && statSync(file).size > 0);
+    must(JSON.parse(readFileSync(file, "utf8")).people[0].fullName === "Priya Before", "the export has other people in it");
+  });
+
+  await proves("opening it twice gives one app", async () => {
+    const second = spawnSync(executablePath, mac ? [] : ["--no-sandbox"], { env: env(home), timeout: 20_000 });
+    must(second.status === 0, `the second ended with ${second.status ?? second.signal}`);
+    must(alive(running.pids[0]), "the first is gone");
+  });
+
+  await proves("closing the window leaves the app in the Dock on a Mac", async () => {
+    if (!mac) return;
+    const visible = () => running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible());
+    await running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await waitFor("the window to hide", async () => !(await visible()));
+    await running.app.evaluate(({ app }) => app.emit("activate"));
+    await waitFor("the window to come back", visible);
+  });
+
+  await proves("after quitting nothing is left running, and the records are there on reopening", async () => {
+    await quit(running);
+    running = await launch(home);
+    must((await people(running.page)).includes("Priya Before"), "the person is gone");
+  });
+
+  await proves("a backup then a restore puts the records back, and undoes itself the same way", async () => {
+    await answerDialogs(running.app);
+    await choose(running.app, "back-up");
+    await waitFor("the backup", () => backups(home, "by hand").length === 1);
+    const file = path.join(home, "backups", backups(home, "by hand")[0]);
+    must((statSync(file).mode & 0o777) === 0o600, "others can read the backup");
+    await addPerson(running.page, "Sam After");
+    await answerDialogs(running.app, file);
+    await choose(running.app, "restore");
+    await waitFor("the restore", () => readFileSync(path.join(home, "logs/app.log"), "utf8").includes(`Restored ${file}`));
+    await expect(running.page.getByRole("heading", { level: 1, name: "This week" })).toBeVisible({ timeout: 30_000 });
+    const after = await people(running.page);
+    must(after.includes("Priya Before") && !after.includes("Sam After"), `after the restore: ${after}`);
+    await shot(running.page, "3-restored");
+    must(backups(home, "before restore").length === 1, "what was there was not backed up first");
+    must((await asked(running.app)).length === 1, `dialogs: ${await asked(running.app)}`);
+    running.pids = family(running.pids[0], home);
+  });
+
+  await proves("a file that is not a backup changes nothing", async () => {
+    await answerDialogs(running.app, path.join(results, "export.json"));
+    await choose(running.app, "restore");
+    await waitFor("the answer", async () => (await asked(running.app)).length > 0);
+    must((await asked(running.app))[0].includes("Nothing was changed"), String(await asked(running.app)));
+    must((await people(running.page)).includes("Priya Before"), "the person is gone");
+  });
+
+  await proves("after the app is killed nothing is left running, and it opens again", async () => {
+    process.kill(running.pids[0], "SIGKILL");
+    await allGone(running.pids);
+    running = await launch(home);
+    must((await people(running.page)).includes("Priya Before"), "the person is gone");
+  });
+
+  await proves("it opens again when only the database outlived it", async () => {
+    const database = Number(readFileSync(path.join(home, "data/postmaster.pid"), "utf8").split("\n")[0]);
+    const rest = running.pids.filter((pid) => pid === running.pids[0] || family(running.pids[0], home).includes(pid)).filter((pid) => !family(database, home).includes(pid));
+    for (const pid of rest) process.kill(pid, "SIGKILL");
+    await allGone(rest);
+    must(alive(database), "the database went too, so this proves nothing");
+    running = await launch(home);
+    must(!alive(database), "the old database is still running");
+    must((await people(running.page)).includes("Priya Before"), "the person is gone");
+    await quit(running);
+  });
+
+  await proves("a backup opens on another Mac, key and all", async () => {
+    const other = path.join(scratch, "another Mac, whose folder has a much longer name than a socket path can hold in one piece", "RelationshipOS");
+    running = await launch(other);
+    must(readFileSync(path.join(other, "key"), "utf8") !== readFileSync(path.join(home, "key"), "utf8"), "the two keys are the same");
+    const file = path.join(scratch, "from the first.backup");
+    cpSync(path.join(home, "backups", backups(home, "by hand")[0]), file);
+    await answerDialogs(running.app, file);
+    await choose(running.app, "restore");
+    await waitFor("the restore", () => readFileSync(path.join(other, "logs/app.log"), "utf8").includes(`Restored ${file}`));
+    await expect(running.page.getByRole("heading", { level: 1, name: "This week" })).toBeVisible({ timeout: 30_000 });
+    must((await people(running.page)).includes("Priya Before"), "the person did not come");
+    must(readFileSync(path.join(other, "key"), "utf8") === readFileSync(path.join(home, "key"), "utf8"), "the key did not come");
+    running.pids = family(running.pids[0], other);
+    await quit(running);
+  });
+  console.log("All of it holds.");
+} catch (err) {
+  console.error(`FAILED ${step}\n${err.stack}`);
+  process.exitCode = 1;
+  for (const page of running?.app.windows() ?? []) await shot(page, "failed").catch(() => {});
+  running?.app.process().kill("SIGKILL");
+} finally {
+  if (existsSync(path.join(home, "logs"))) cpSync(path.join(home, "logs"), path.join(results, "logs"), { recursive: true });
+  process.exit();
+}

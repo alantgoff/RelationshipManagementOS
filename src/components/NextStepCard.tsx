@@ -8,17 +8,16 @@ import { askHref } from "./deal-display";
 import { LogInteractionDialog } from "./LogInteractionDialog";
 import { AdvanceLpButton, FollowUpDoneButton, PassToldButton, ReminderControls, UseCadenceButton } from "./QuickControls";
 
-const URGENCY_STYLE: Record<NextStep["urgency"], string> = {
-  now: "bg-red-50 text-red-800",
-  soon: "bg-amber-50 text-amber-800",
-  later: "bg-background text-muted",
+const URGENCY_CHIP = {
+  now: { label: "Now", style: "bg-red-50 text-red-800" },
+  soon: { label: "Soon", style: "bg-amber-50 text-amber-800" },
 };
-const URGENCY_LABEL: Record<NextStep["urgency"], string> = { now: "Now", soon: "Soon", later: "Later" };
 
 /** "Now" or "Soon" ahead of a step's title; a step that can wait carries no chip. */
 export function UrgencyChip({ urgency }: { urgency: NextStep["urgency"] }) {
   if (urgency === "later") return null;
-  return <span className={`mr-2 rounded px-1.5 py-0.5 text-xs ${URGENCY_STYLE[urgency]}`}>{URGENCY_LABEL[urgency]}</span>;
+  const { label, style } = URGENCY_CHIP[urgency];
+  return <span className={`mr-2 rounded px-1.5 py-0.5 text-xs ${style}`}>{label}</span>;
 }
 
 /** A deal as the page loaded it: "Move Acme to Met" moves it only from this stage, so a stale tap changes nothing. */
@@ -34,19 +33,13 @@ interface Props {
   features: FeatureFlags;
   people: { id: string; fullName: string }[];
   /**
-   * The person's LP stage as this page loaded it. "Move to <stage>" moves them
-   * only from this stage, so a stale tap changes nothing; without it the
-   * button is not offered.
+   * The person's LP stage, their schedule in days (null: none set) and the deal
+   * at their company, as this page loaded them. A one-tap move starts only from
+   * these, so a stale tap changes nothing.
    */
-  currentStage?: LpStage | null;
-  /**
-   * The person's schedule in days as this page loaded it (null: none set). "Use
-   * every 6 weeks" sets a suggested schedule only from this one, so a stale tap
-   * changes nothing; without it the button is not offered.
-   */
-  currentCadence?: number | null;
-  /** The deal at the person's company as this page loaded it; without it "Move <company> to <stage>" is not offered. */
-  deal?: LoadedDeal | null;
+  currentStage: LpStage | null;
+  currentCadence: number | null;
+  deal: LoadedDeal | null;
 }
 
 /**
@@ -93,9 +86,9 @@ export function NextStepCard({ personId, personName, steps, features, people, cu
 
 const editHref = (personId: string) => `/people/${personId}/edit`;
 
-/** "Use every 6 weeks" for a step that suggests a schedule, with the edit page one link away; null when there is no one-tap offer. */
-function cadenceOffer(step: NextStep, personId: string, currentCadence: number | null | undefined) {
-  if (!step.suggestedCadence || currentCadence === undefined) return null;
+/** "Use every 6 weeks" for a step that suggests a schedule, with the edit page one link away; null when the step suggests none. */
+function cadenceOffer(step: NextStep, personId: string, currentCadence: number | null) {
+  if (!step.suggestedCadence) return null;
   return (
     <span className="flex flex-wrap items-center gap-2">
       <UseCadenceButton personId={personId} from={currentCadence} to={step.suggestedCadence.days} label={step.suggestedCadence.label} />
@@ -109,7 +102,7 @@ function cadenceOffer(step: NextStep, personId: string, currentCadence: number |
  * the page loaded; null when the step proposes no move, the deal-flow tools are
  * locked, or the page did not load that company's deal.
  */
-export function dealMoveOffer(step: NextStep, features: Pick<FeatureFlags, "dealFlow">, deal: LoadedDeal | null | undefined) {
+export function dealMoveOffer(step: NextStep, features: Pick<FeatureFlags, "dealFlow">, deal: LoadedDeal | null) {
   if (!features.dealFlow || !step.dealStageTo || !step.company || !deal || deal.companyId !== step.companyId) return null;
   return <AdvanceDealButton companyId={deal.companyId} company={step.company} from={deal.stage} to={step.dealStageTo} named />;
 }
@@ -121,7 +114,9 @@ export function askMoveOffer(step: NextStep, features: Pick<FeatureFlags, "portf
 }
 
 function StepAction({ step, personId, personName, features, people, currentStage, currentCadence, deal }: { step: NextStep } & Omit<Props, "steps">) {
-  const logTestId = `next-step-log-${personId}`;
+  const logIt = (label = "Done? Log it") => (
+    <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label={label} className="btn" testId={`next-step-log-${personId}`} />
+  );
   switch (step.kind) {
     case "keep_promise":
     case "promise_soon":
@@ -136,7 +131,7 @@ function StepAction({ step, personId, personName, features, people, currentStage
     case "raise_next":
       return (
         <span className="flex flex-wrap gap-2">
-          <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Log it" className="btn" testId={logTestId} />
+          {logIt("Log it")}
           {step.nextStage && currentStage && <AdvanceLpButton personId={personId} from={currentStage} to={step.nextStage} />}
         </span>
       );
@@ -145,8 +140,7 @@ function StepAction({ step, personId, personName, features, people, currentStage
       // way out where talking is not what is left: they already know it's a pass, or the choice is made on the deal.
       const move = dealMoveOffer(step, features, deal);
       if (move) return move;
-      const log = <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Done? Log it" className="btn" testId={logTestId} />;
-      if (!features.dealFlow || !step.companyId || !step.dealOffer) return log;
+      if (!features.dealFlow || !step.companyId || !step.dealOffer) return logIt();
       return (
         <span className="flex flex-wrap gap-2">
           {step.dealOffer === "open" ? (
@@ -156,7 +150,7 @@ function StepAction({ step, personId, personName, features, people, currentStage
           ) : (
             <PassToldButton companyId={step.companyId} />
           )}
-          {log}
+          {logIt()}
         </span>
       );
     }
@@ -168,21 +162,16 @@ function StepAction({ step, personId, personName, features, people, currentStage
       if (step.findSomeone) return asks;
       return (
         <span className="flex flex-wrap gap-2">
-          {askMoveOffer(step, features, personName) ?? (
-            <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Done? Log it" className="btn" testId={logTestId} />
-          )}
+          {askMoveOffer(step, features, personName) ?? logIt()}
           {asks}
         </span>
       );
     }
-    case "reach_out":
-    case "slipping":
-    case "first_contact":
-    case "meet_intro":
-    case "close_intro_loop":
-    case "source_loop":
-      return <LogInteractionDialog personId={personId} personName={personName} people={people} features={features} label="Done? Log it" className="btn" testId={logTestId} />;
-    default:
+    // Nothing to do here: a draft is ticked off by a reply on iMessage.
+    case "send_draft":
+    case "all_good":
       return null;
+    default:
+      return logIt();
   }
 }

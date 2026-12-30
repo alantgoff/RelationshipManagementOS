@@ -1,4 +1,4 @@
-import { daysSince, dealNeed, lastSpoke, ownerDay, roundAndSector, stageAge, usd } from "@/components/deal-display";
+import { daysSince, dealNeed, lastSpoke, ownerDay, roundAndSector, SETTLED_STAGES, siteHref, stageAge, usd } from "@/components/deal-display";
 import { shortDay } from "@/domain/calendar-days";
 import { COMPANY_KIND_LABELS, DEAL_STAGE_LABELS, HEALTH_LABELS, INTERACTION_TYPE_LABELS, LP_STAGE_LABELS, ROLE_LABELS, ROLE_ORDER, ROUND_LABELS, type DealStage } from "@/domain/enums";
 import { companyNode, dealNode, linksOf, personNode, type Network } from "@/domain/network";
@@ -30,7 +30,7 @@ const person = (p: { id: string; name: string } | null): Cell | null => (p ? { t
 /** Only a web address may become a link out. */
 const website = (domain: string | null): Cell | null => {
   if (!domain?.trim()) return null;
-  const href = /^https?:\/\//i.test(domain) ? domain : `https://${domain}`;
+  const href = siteHref(domain);
   return { text: domain, ...(URL.canParse(href) ? { href } : {}) };
 };
 const nextStep = (step: NextStep | null): Fields => {
@@ -43,13 +43,13 @@ function linksFrom(id: string, net: Network): RecordView["links"] {
   return linksOf(id, net).map((g) => ({ label: g.label, to: g.ids.map((i) => ({ id: i, type: node.get(i)!.type, label: node.get(i)!.label })) }));
 }
 
-/** An event with its moment, until the list is in order. */
-type Dated = Activity & { at: Date };
-const inOrder = (events: Dated[]): Activity[] =>
+/** An event with its moment and what it was, until the list is in order and each says its day. */
+type Dated = Omit<Activity, "meta"> & { at: Date; what: string };
+const inOrder = (events: Dated[], timeZone: string): Activity[] =>
   // Two at one moment: the later one listed first, as it was added.
-  events.sort((a, b) => b.at.getTime() - a.at.getTime()).map(({ key, kind, title, lines, meta }) => ({ key, kind, title, lines, meta }));
+  events.sort((a, b) => b.at.getTime() - a.at.getTime()).map(({ at, what, ...event }) => ({ ...event, meta: `${ownerDay(at, timeZone)} · ${what}` }));
 
-function talkEvent(t: Talk, day: string): Dated {
+function talkEvent(t: Talk): Dated {
   const how = t.introducedName ? `${t.personName} and ${t.introducedName}` : t.personName;
   return {
     key: t.id,
@@ -57,23 +57,19 @@ function talkEvent(t: Talk, day: string): Dated {
     kind: t.introducedName ? "intro" : "talk",
     title: t.summary,
     lines: [...(t.notes?.trim() ? [t.notes.trim()] : []), ...t.promises.map((p) => `${p.done ? "Done" : "Promised"}: ${p.description}`)],
-    meta: `${day} · ${INTERACTION_TYPE_LABELS[t.type]} with ${how}`,
+    what: `${INTERACTION_TYPE_LABELS[t.type]} with ${how}`,
   };
 }
 
 function moveTitle(stage: DealStage | null): string {
   if (stage === null) return "Taken out of your deal flow";
   if (stage === "new") return "Added to your deal flow";
-  if (stage === "won") return "Invested";
-  if (stage === "passed") return "Passed";
-  if (stage === "lost") return "Lost";
   if (stage === "tracking") return "Tracking, to check back later";
-  return `Moved to ${DEAL_STAGE_LABELS[stage]}`;
+  return SETTLED_STAGES.includes(stage) ? DEAL_STAGE_LABELS[stage] : `Moved to ${DEAL_STAGE_LABELS[stage]}`;
 }
 
 function companyActivity(h: CompanyHistory, { timeZone }: Clock): Activity[] {
   const { company: c } = h.detail;
-  const day = (at: Date) => ownerDay(at, timeZone);
   const current = c.dealStageSince?.getTime();
   return inOrder([
     ...h.moves.map((m): Dated => ({
@@ -83,15 +79,15 @@ function companyActivity(h: CompanyHistory, { timeZone }: Clock): Activity[] {
       title: moveTitle(m.stage),
       // The reason on file belongs to where the deal stands now.
       lines: m.stage === c.dealStage && m.at.getTime() === current && c.passReason ? [c.passReason] : [],
-      meta: `${day(m.at)} · Deal`,
+      what: "Deal",
     })),
     ...h.asks.flatMap((a): Dated[] => [
-      ...(a.closedAt ? [{ key: `${a.id}-closed`, at: a.closedAt, kind: "ask" as const, title: `${a.status === "done" ? "Answered" : "Dropped"}: ${a.title}`, lines: [], meta: `${day(a.closedAt)} · Ask` }] : []),
-      ...a.people.flatMap((p) => (p.introducedAt ? [{ key: p.id, at: p.introducedAt, kind: "intro" as const, title: `You introduced ${p.name}`, lines: [`For: ${a.title}`], meta: `${day(p.introducedAt)} · Ask` }] : [])),
-      { key: a.id, at: a.openedAt, kind: "ask", title: `Asked for: ${a.title}`, lines: a.detail ? [a.detail] : [], meta: `${day(a.openedAt)} · Ask` },
+      ...(a.closedAt ? [{ key: `${a.id}-closed`, at: a.closedAt, kind: "ask" as const, title: `${a.status === "done" ? "Answered" : "Dropped"}: ${a.title}`, lines: [], what: "Ask" }] : []),
+      ...a.people.flatMap((p) => (p.introducedAt ? [{ key: p.id, at: p.introducedAt, kind: "intro" as const, title: `You introduced ${p.name}`, lines: [`For: ${a.title}`], what: "Ask" }] : [])),
+      { key: a.id, at: a.openedAt, kind: "ask", title: `Asked for: ${a.title}`, lines: a.detail ? [a.detail] : [], what: "Ask" },
     ]),
-    ...h.talks.map((t) => talkEvent(t, day(t.at))),
-  ]);
+    ...h.talks.map(talkEvent),
+  ], timeZone);
 }
 
 /** A company, or the deal it carries: the same history, led by different facts. */
@@ -148,7 +144,6 @@ export function companyRecord(type: "company" | "deal", h: CompanyHistory, net: 
 }
 
 export function personRecord(p: PersonDetail, step: NextStep | null, intros: { id: string; company: string; title: string; at: Date }[], net: Network, { now, timeZone }: Clock): RecordView {
-  const day = (at: Date) => ownerDay(at, timeZone);
   const node = personNode(p.id);
   const company = p.company ? { text: p.company, ...(p.companyId ? { href: `/companies/${p.companyId}` } : {}) } : null;
   return {
@@ -171,20 +166,17 @@ export function personRecord(p: PersonDetail, step: NextStep | null, intros: { i
       ...field("Email", p.email ? { text: p.email, href: `mailto:${p.email}` } : null),
       ...field("Phone", p.phone ? { text: p.phone, href: `tel:${p.phone.replace(/[^\d+]/g, "")}` } : null),
       ...field("Labels", p.tags.join(", ")),
-      ...field("Updated", day(p.updatedAt)),
+      ...field("Updated", ownerDay(p.updatedAt, timeZone)),
     ],
     sections: [...section("Notes", p.notes), ...section("How you met", p.howWeMet), ...section("What your assistant knows", ...p.facts.map((f) => f.fact))],
     links: linksFrom(node, net),
     people: null,
     activity: inOrder([
       ...p.timeline.map((t) =>
-        talkEvent(
-          { id: t.id, type: t.type, at: t.occurredAt, summary: t.summary, notes: t.notes, personName: t.viaPersonName ?? p.fullName, introducedName: t.viaPersonName ? p.fullName : t.introducedPersonName, promises: t.followUps.map((f) => ({ description: f.description, done: f.completedAt != null })) },
-          day(t.occurredAt),
-        ),
+        talkEvent({ id: t.id, type: t.type, at: t.occurredAt, summary: t.summary, notes: t.notes, personName: t.viaPersonName ?? p.fullName, introducedName: t.viaPersonName ? p.fullName : t.introducedPersonName, promises: t.followUps.map((f) => ({ description: f.description, done: f.completedAt != null })) }),
       ),
-      ...intros.map((i): Dated => ({ key: i.id, at: i.at, kind: "intro", title: `You introduced them to ${i.company}`, lines: [`For: ${i.title}`], meta: `${day(i.at)} · Ask` })),
-      ...(p.lpStage && p.lpStageSince ? [{ key: "lp", at: p.lpStageSince, kind: "stage" as const, title: `LP stage: ${LP_STAGE_LABELS[p.lpStage]}`, lines: [], meta: `${day(p.lpStageSince)} · Raise` }] : []),
-    ]),
+      ...intros.map((i): Dated => ({ key: i.id, at: i.at, kind: "intro", title: `You introduced them to ${i.company}`, lines: [`For: ${i.title}`], what: "Ask" })),
+      ...(p.lpStage && p.lpStageSince ? [{ key: "lp", at: p.lpStageSince, kind: "stage" as const, title: `LP stage: ${LP_STAGE_LABELS[p.lpStage]}`, lines: [], what: "Raise" }] : []),
+    ], timeZone),
   };
 }

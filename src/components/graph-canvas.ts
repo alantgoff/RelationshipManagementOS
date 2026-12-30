@@ -108,17 +108,16 @@ export function drawNetwork(ctx: CanvasRenderingContext2D, scene: Scene, v: View
     ctx.stroke();
   }
 
-  // Labels: the singled-out first, then the best connected, below the node or else above; one that would cover a label or a node is left out.
+  // Labels: the node in focus first, then the best connected, below the node or else above; one that would cover a label or a node is left out.
   ctx.font = LABEL_FONT;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   ctx.fillStyle = colors.text;
-  const rank = (p: { node: PlacedNode }) => (p.node.id === focus ? 1e6 : bright?.has(p.node.id) ? 1e3 : 0) + p.node.degree;
-  /** A dimmed node may sit under a label; a bright one may not. */
+  const rank = (p: { node: PlacedNode }) => (p.node.id === focus ? 1e6 : 0) + p.node.degree;
+  /** A dimmed node has no label, and may sit under one; a bright one may not. */
   const solid = bright ? seen.filter((p) => bright.has(p.node.id)) : seen;
   const placed: { left: number; right: number; top: number }[] = [];
-  for (const p of [...seen].sort((a, b) => rank(b) - rank(a))) {
-    if (bright && !bright.has(p.node.id)) continue;
+  for (const p of [...solid].sort((a, b) => rank(b) - rank(a))) {
     const label = p.node.label.length > 28 ? `${p.node.label.slice(0, 27)}…` : p.node.label;
     const half = ctx.measureText(label).width / 2 + 3;
     const left = p.x - half;

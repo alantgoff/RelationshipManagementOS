@@ -67,6 +67,9 @@ export function ownerDay(at: Date, tz: string): string {
   return new Date(`${localDate(at, tz)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
+/** A link out to a company's site, whether or not the owner typed the scheme. */
+export const siteHref = (domain: string) => (/^https?:\/\//i.test(domain) ? domain : `https://${domain}`);
+
 /** Whole dollars as an investor says them: "$3M", "$750k", "$1.25B". */
 export function usd(n: number): string {
   const short = (value: number, unit: string) => `$${+value.toFixed(2)}${unit}`;

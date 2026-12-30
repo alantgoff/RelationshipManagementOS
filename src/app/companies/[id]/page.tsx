@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { AsksSection } from "@/components/AsksSection";
 import { DealCard } from "@/components/DealCard";
 import { CompanyArchiveButton } from "@/components/DealControls";
-import { daysSince, lastSpoke, ownerDay, roundAndSector } from "@/components/deal-display";
+import { daysSince, lastSpoke, ownerDay, roundAndSector, siteHref } from "@/components/deal-display";
 import { HealthBadge } from "@/components/HealthBadge";
 import { LogInteractionDialog } from "@/components/LogInteractionDialog";
 import { RoleChips } from "@/components/RoleChips";
@@ -16,9 +16,6 @@ import { getProgress } from "@/server/queries/progress";
 import { getSettings } from "@/server/queries/settings";
 
 export const dynamic = "force-dynamic";
-
-/** A link out to the company's site, whether or not the owner typed the scheme. */
-const siteHref = (domain: string) => (/^https?:\/\//i.test(domain) ? domain : `https://${domain}`);
 
 export default async function CompanyPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

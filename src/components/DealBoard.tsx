@@ -19,8 +19,7 @@ export function DealBoard({ rows, controls }: { rows: DealRow[]; controls: boole
     <div className="grid gap-4" data-testid="deal-board">
       {BOARD_STAGES.map((stage) => {
         const here = rows.filter((r) => r.stage === stage);
-        const open = OPEN_DEAL_STAGES.includes(stage);
-        if (here.length === 0 && !open) return null;
+        if (here.length === 0 && !OPEN_DEAL_STAGES.includes(stage)) return null;
         const heading = (
           <>
             {DEAL_STAGE_LABELS[stage]} <span className="font-normal text-muted">({here.length})</span>

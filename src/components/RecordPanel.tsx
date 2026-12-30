@@ -51,7 +51,6 @@ export function RecordPanel({ id, onChoose, onClose }: { id: string; onChoose: (
     };
   }, [id, attempt]);
 
-  // Reading starts at the top of each record.
   // Closing gives focus back to whatever opened the panel.
   useEffect(() => {
     const from = document.activeElement;

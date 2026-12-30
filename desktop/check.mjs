@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -66,12 +66,14 @@ const env = (home) => {
   return { ...pass, PATH, RMOS_HOME: home };
 };
 
-async function launch(home) {
+/** Opens the app and waits for its window, at This week unless `damaged` says that cannot be shown. `file` is the backup to pick if it asks. */
+async function launch(home, { damaged = false, file } = {}) {
   const app = await _electron.launch({ executablePath, env: env(home) });
+  if (file) await answerDialogs(app, file);
   let page;
   for (const until = Date.now() + 60_000; !page && Date.now() < until; await sleep(50)) page = app.windows().find((w) => w.url().startsWith("http://127.0.0.1:"));
   if (!page) throw new Error(`no window; the log says:\n${readFileSync(path.join(home, "logs/app.log"), "utf8")}`);
-  await expect(page.getByRole("heading", { level: 1, name: "This week" })).toBeVisible({ timeout: 30_000 });
+  if (!damaged) await expect(page.getByRole("heading", { level: 1, name: "This week" })).toBeVisible({ timeout: 30_000 });
   const pids = family(app.process().pid, home);
   must(pids.length >= 4, `expected the app, its helpers, the server and the database, found ${pids.length} processes`);
   return { app, page, pids, home, url: new URL(page.url()).origin };
@@ -84,14 +86,14 @@ async function quit({ app, pids }) {
 
 const choose = (app, id) => app.evaluate(({ Menu }, item) => Menu.getApplicationMenu().getMenuItemById(item).click(), id);
 
-/** Answers the app's dialogs with their first button, and picks `file` when asked for one. */
+/** Answers the app's dialogs with the button that restores, if there is one, or the first; and picks `file` when asked for one. */
 const answerDialogs = (app, file) =>
   app.evaluate(({ dialog }, picked) => {
     globalThis.asked = [];
     dialog.showMessageBox = async (...args) => {
       const options = args.at(-1);
       globalThis.asked.push(`${options.message}: ${options.detail}`);
-      return { response: 0, checkboxChecked: false };
+      return { response: Math.max(0, options.buttons.findIndex((b) => b.startsWith("Restore"))), checkboxChecked: false };
     };
     dialog.showOpenDialog = async () => ({ canceled: !picked, filePaths: picked ? [picked] : [] });
   }, file);
@@ -133,7 +135,12 @@ async function waitFor(what, test) {
   throw new Error(`waited for ${what}`);
 }
 
+/** Every file in the app, and when it last changed. */
+const contents = () => readdirSync(bundle, { recursive: true }).sort().map((f) => `${f} ${statSync(path.join(bundle, f)).mtimeMs}`);
+
 const home = path.join(scratch, "RelationshipOS");
+const asBuilt = contents();
+const appLog = () => readFileSync(path.join(home, "logs/app.log"), "utf8");
 let running;
 try {
   await proves("a first launch reaches This week with no Postgres, Node or Homebrew on the path", async () => {
@@ -260,10 +267,26 @@ try {
     must((await people(running.page)).includes("Priya Before"), "the person is gone");
   });
 
+  await proves("killed in the middle of a restore, it leaves nothing running or lying about, and loses nothing", async () => {
+    const before = appLog().length;
+    await answerDialogs(running.app, path.join(home, "backups", backups(home, "by hand")[0]));
+    await choose(running.app, "restore");
+    await waitFor("the restore to begin", () => appLog().slice(before).includes("Restoring your records"));
+    await sleep(200);
+    const pids = family(running.pids[0], home);
+    process.kill(running.pids[0], "SIGKILL");
+    await allGone(pids);
+    must(!appLog().slice(before).includes("Restored"), "it had finished, so this proves nothing");
+    running = await launch(home);
+    must((await people(running.page)).includes("Priya Before"), "the person is gone");
+    const left = readdirSync(path.join(home, "backups")).filter((f) => !f.endsWith(".backup"));
+    must(!left.length, `left in the backups folder: ${left}`);
+  });
+
   await proves("it opens again when only the database outlived it", async () => {
     const database = Number(readFileSync(path.join(home, "data/postmaster.pid"), "utf8").split("\n")[0]);
     const rest = running.pids.filter((pid) => pid === running.pids[0] || family(running.pids[0], home).includes(pid)).filter((pid) => !family(database, home).includes(pid));
-    for (const pid of rest) process.kill(pid, "SIGKILL");
+    for (const pid of rest.reverse()) process.kill(pid, "SIGKILL"); // The app last: what waits beside the database acts when it goes.
     await allGone(rest);
     must(alive(database), "the database went too, so this proves nothing");
     running = await launch(home);
@@ -328,6 +351,42 @@ try {
     must(readFileSync(path.join(other, "key"), "utf8") === readFileSync(path.join(home, "key"), "utf8"), "the key did not come");
     running.pids = family(running.pids[0], other);
     await quit(running);
+  });
+
+  /** The folders that records were set aside in, each with the database and its key. */
+  const setAside = () => readdirSync(home).filter((f) => f.endsWith("set aside") && ["data/PG_VERSION", "key"].every((part) => existsSync(path.join(home, f, part))));
+
+  await proves("records too damaged to back up are set aside, and a backup takes their place", async () => {
+    for (const f of readdirSync(path.join(home, "data/base"), { recursive: true })) {
+      const file = path.join(home, "data/base", f);
+      if (!statSync(file).isFile()) continue;
+      const bytes = readFileSync(file);
+      const at = bytes.indexOf("Priya Before");
+      if (at >= 0) writeFileSync(file, bytes.fill(0xff, at, at + 12));
+    }
+    const file = path.join(home, "backups", backups(home, "by hand")[0]);
+    running = await launch(home, { damaged: true });
+    await restore(running, file);
+    must((await people(running.page)).includes("Priya Before"), "the person did not come back");
+    must((await asked(running.app))[1]?.startsWith("What you have now could not be backed up: invalid page"), String(await asked(running.app)));
+    must(setAside().length === 1, "the damaged records were not kept");
+    running.pids = family(running.pids[0], home);
+    await quit(running);
+  });
+
+  await proves("a database that will not start offers a backup, and opens with it", async () => {
+    rmSync(path.join(home, "data/global/pg_control"));
+    running = await launch(home, { file: path.join(home, "backups", backups(home, "by hand")[0]) });
+    must((await asked(running.app))[0].startsWith("Relationship OS could not start"), String(await asked(running.app)));
+    must((await people(running.page)).includes("Priya Before"), "the person did not come back");
+    must(setAside().length === 2 && !existsSync(path.join(home, "restoring")), `in the folder: ${readdirSync(home)}`);
+    await quit(running);
+  });
+
+  await proves("nothing was written into the app itself, which would break its signature", () => {
+    accessSync(path.join(bundle, mac ? "Contents/Resources" : "resources", "server/.next/server"), constants.W_OK); // Or this proves nothing.
+    const changed = contents().filter((f) => !asBuilt.includes(f));
+    must(!changed.length, changed.join("\n"));
   });
   console.log("All of it holds.");
 } catch (err) {

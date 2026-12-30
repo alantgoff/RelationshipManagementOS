@@ -21,6 +21,8 @@ export interface Home {
   window: string;
   /** Left by the installer when an earlier install's records are to be copied in (scripts/mac-app.sh). */
   movingIn: string;
+  /** Where a new database is filled from a backup when the one there cannot be used (records.ts). */
+  restoring: string;
 }
 
 export const defaultRoot = (): string =>
@@ -28,7 +30,7 @@ export const defaultRoot = (): string =>
 
 export function openHome(root: string): Home {
   const at = (name: string) => path.join(root, name);
-  const home = { root, data: at("data"), run: at("run"), key: at("key"), backups: at("backups"), logs: at("logs"), window: at("window"), movingIn: at("moving-in.json") };
+  const home = { root, data: at("data"), run: at("run"), key: at("key"), backups: at("backups"), logs: at("logs"), window: at("window"), movingIn: at("moving-in.json"), restoring: at("restoring") };
   for (const dir of [root, home.backups, home.logs, home.window]) {
     mkdirSync(dir, { recursive: true });
     chmodSync(dir, 0o700);
@@ -36,18 +38,17 @@ export function openHome(root: string): Home {
   return home;
 }
 
-const fromBackup = (key: string, aside: string) =>
-  `Put the file back if you have a copy. If not, your backups hold ${key}: move ${aside} somewhere else, open this app again, and choose Restore from Backup in the File menu.`;
+const fromBackup = "Put the file back if you have a copy. If not, choose Restore from Backup: your backups hold a good one.";
 
 /** The encryption key, made once. Without it what is encrypted cannot be read again, so a lost one is said, never quietly replaced. */
 export function openKey(home: Home): string {
   if (existsSync(home.key)) {
     const key = readFileSync(home.key, "utf8").trim();
-    if (Buffer.from(key, "base64").length !== 32) throw new Plain(`The key that unlocks your messages is damaged: ${home.key}. ${fromBackup("a good one", `that file and ${home.data}`)}`);
+    if (Buffer.from(key, "base64").length !== 32) throw new Plain(`The key that unlocks your messages is damaged: ${home.key}. ${fromBackup}`);
     return key;
   }
   if (existsSync(home.data)) {
-    throw new Plain(`Your records are here, but the key that unlocks your messages is missing: ${home.key}. ${fromBackup("it", home.data)}`);
+    throw new Plain(`Your records are here, but the key that unlocks your messages is missing: ${home.key}. ${fromBackup}`);
   }
   const key = randomBytes(32).toString("base64");
   writePrivate(home.key, key);
@@ -69,4 +70,11 @@ export function logFile(home: Home, name: string): string {
   return file;
 }
 
-export const logTo = (file: string) => (line: string) => appendFileSync(file, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
+/** Never fails: it is called where something has already gone wrong, and a full disk must not stop the app from quitting. */
+export const logTo = (file: string) => (line: string) => {
+  try {
+    appendFileSync(file, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
+  } catch {
+    // Nowhere left to say so.
+  }
+};

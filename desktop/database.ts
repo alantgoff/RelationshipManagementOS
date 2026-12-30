@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,6 +15,19 @@ const PORT = 5432;
 const MAJOR = "16";
 /** A socket's whole path has to fit in 104 bytes on macOS, the ending zero included. */
 const MAX_SOCKET_PATH = 103;
+/** A fixed plain locale: with none set, Postgres on macOS can refuse to start. */
+const ENV = { PATH: "/usr/bin:/bin", LC_ALL: "C" } as unknown as NodeJS.ProcessEnv;
+/**
+ * Starts the database, then waits beside it for as long as the app runs. When
+ * the app goes without quitting (it crashed, or was forced to quit) its end of
+ * the pipe closes, and this stops the database it left running.
+ */
+const KEEPER = `
+"$1" start -w -s -t 120 -D "$2" -l "$3" || exit 1
+trap "" PIPE
+echo started
+read -r quit
+exec "$1" stop -w -s -m fast -D "$2"`;
 /** Above any process number a computer hands out. */
 const NO_PROCESS = "2147483647";
 
@@ -44,6 +57,7 @@ export const settings = (socketDir: string): string =>
 /** The app's own Postgres, started and stopped with it. */
 export class Database {
   private socketDir = "";
+  private keeper: ChildProcess | null = null;
 
   constructor(
     private readonly bin: string,
@@ -51,17 +65,23 @@ export class Database {
     private readonly log: string,
   ) {}
 
-  /** A fixed plain locale: with none set, Postgres on macOS can refuse to start. */
   private async tool(name: string, ...args: string[]): Promise<void> {
-    const env = { PATH: "/usr/bin:/bin", LC_ALL: "C" } as unknown as NodeJS.ProcessEnv;
-    await run(path.join(this.bin, name), args, { env }).catch((err: Error & { stderr?: string }) => {
+    await run(path.join(this.bin, name), args, { env: ENV }).catch((err: Error & { stderr?: string }) => {
       throw new Error(`${name}: ${err.stderr?.trim() || err.message}`);
     });
   }
 
-  /** The command that stops it, for the keeper (keeper.ts) to run if the app dies. */
-  stopCommand(): string[] {
-    return [path.join(this.bin, "pg_ctl"), "stop", "-w", "-s", "-m", "fast", "-D", this.home.data];
+  private async launch(): Promise<void> {
+    // In a session of its own, so that whatever ends the app's other processes with it leaves this one to do its work.
+    const keeper = spawn("/bin/sh", ["-c", KEEPER, "sh", path.join(this.bin, "pg_ctl"), this.home.data, this.log], { env: ENV, detached: true });
+    this.keeper = keeper;
+    let said = "";
+    keeper.stderr.on("data", (text) => (said += text));
+    await new Promise<void>((started, failed) => {
+      keeper.stdout.once("data", () => started());
+      keeper.once("error", failed);
+      keeper.once("close", () => failed(new Error(said.trim() || "pg_ctl did not start it")));
+    });
   }
 
   /** What postgres-js needs to find it, here and in the app's server (which has no host in its DATABASE_URL). */
@@ -83,24 +103,24 @@ export class Database {
       const partial = `${data}.partial`;
       rmSync(partial, { recursive: true, force: true });
       const locale = ["--encoding=UTF8", "--locale=C", "--locale-provider=icu", "--icu-locale=en-US"];
-      await this.tool("initdb", "-D", partial, `--username=${DATABASE_USER}`, "--auth=trust", ...locale, "--no-instructions");
+      await this.tool("initdb", "-D", partial, `--username=${DATABASE_USER}`, "--auth=trust", ...locale, "--data-checksums", "--no-instructions");
       renameSync(partial, data);
     }
     this.socketDir = socketFolder(this.home);
     writeFileSync(path.join(data, "postgresql.conf"), settings(this.socketDir));
-    await this.tool("pg_ctl", "start", "-w", "-s", "-t", "120", "-D", data, "-l", this.log);
+    await this.launch();
     await this.refreshSorting();
   }
 
   async stop(): Promise<void> {
     const pidFile = path.join(this.home.data, "postmaster.pid");
     if (existsSync(pidFile)) {
-      const [, ...args] = this.stopCommand();
-      await this.tool("pg_ctl", ...args).catch((err) => {
+      await this.tool("pg_ctl", "stop", "-w", "-s", "-m", "fast", "-D", this.home.data).catch((err) => {
         // It may have been stopping already, and be gone by now.
         if (existsSync(pidFile)) throw err;
       });
     }
+    this.keeper?.kill();
     if (this.socketDir) rmSync(this.socketDir, { recursive: true, force: true });
   }
 

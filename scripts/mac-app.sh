@@ -33,8 +33,9 @@ build() {
   trap 'rm -rf "${scratch:?}"' EXIT
   # Tracked files only, as committed, so no .env file or half-made change can get into the app.
   git -C "$source" archive HEAD | tar -x -C "$scratch"
-  (cd "$scratch" && npm ci --include=dev --no-audit --no-fund)
-  (cd "$scratch/desktop" && npm ci --include=dev --no-audit --no-fund && npm run -s typecheck && node build.mjs "$out")
+  # The bash that comes with macOS does not stop at a failed ( ... ) by itself.
+  (cd "$scratch" && npm ci --include=dev --no-audit --no-fund) || exit 1
+  (cd "$scratch/desktop" && npm ci --include=dev --no-audit --no-fund && npm run -s typecheck && node build.mjs "$out") || exit 1
 }
 
 app_running() { pgrep -f "^$APP/Contents/" >/dev/null; }

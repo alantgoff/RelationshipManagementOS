@@ -1,7 +1,7 @@
 import { cpSync, createReadStream, createWriteStream, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pipeline } from "node:stream/promises";
+import { finished, pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
@@ -75,16 +75,21 @@ async function describe(tx: TransactionSql, info: { app: string; key: string | n
 
 async function* copyOut(tx: TransactionSql, table: Header["tables"][number]): AsyncGenerator<Buffer> {
   const rows = await tx.unsafe(`copy ${columnList(table)} to stdout`).readable();
-  yield* rows;
-  // When a table ends while its rows are still being taken, postgres-js leaves the connection paused for good. This wakes it.
-  rows._read(0);
+  try {
+    yield* rows.iterator({ destroyOnReturn: false });
+  } finally {
+    // When a table ends while its rows are still being taken, postgres-js leaves the connection paused for good. This wakes it.
+    rows._read(0);
+    // A backup that fails partway (a full disk) still takes the rest: until then the connection can do nothing else, not even close.
+    await finished(rows.resume()).catch(() => {});
+  }
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** "2026-12-30 14.05.33 before restore.backup": when, by the clock on the wall, and why. */
-export const backupName = (at: Date, reason: string): string =>
-  `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}.${two(at.getMinutes())}.${two(at.getSeconds())} ${reason}.${EXTENSION}`;
+/** "2026-12-30 14.05.33 before restore": when, by the clock on the wall, and why. */
+export const nameFor = (at: Date, reason: string): string =>
+  `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}.${two(at.getMinutes())}.${two(at.getSeconds())} ${reason}`;
 
 /** Backups, newest first. By the file's own time: names follow the clock, which changes with travel. */
 const backups = (dir: string) =>
@@ -96,9 +101,23 @@ const backups = (dir: string) =>
 /** When the last backup was made, in milliseconds; 0 when there is none. */
 export const lastBackupAt = (dir: string): number => backups(dir)[0]?.at ?? 0;
 
-/** Writes one backup, all of it as of one moment, and lets go of the oldest beyond 30. */
+/**
+ * Lets go of the oldest beyond 30 of each kind, so that many of one (an update
+ * tried again and again) never push out the others. `keep` stays whatever its
+ * age, and so does a file the owner named.
+ */
+export function prune(dir: string, keep?: string): void {
+  const seen: Record<string, number> = {};
+  for (const { file } of backups(dir)) {
+    const kind = path.basename(file).replace(/^[\d-]{10} [\d.]{8} /, "");
+    seen[kind] = (seen[kind] ?? 0) + 1;
+    if (seen[kind] > KEEP && file !== keep) rmSync(file, { force: true });
+  }
+}
+
+/** Writes one backup, all of it as of one moment. */
 export async function writeBackup(sql: Sql, dir: string, reason: string, info: { app: string; key: string | null }): Promise<string> {
-  const file = path.join(dir, backupName(new Date(), reason));
+  const file = path.join(dir, `${nameFor(new Date(), reason)}.${EXTENSION}`);
   const partial = `${file}.partial`;
   try {
     await sql.begin("isolation level repeatable read read only", async (tx) => {
@@ -114,7 +133,6 @@ export async function writeBackup(sql: Sql, dir: string, reason: string, info: {
   } finally {
     rmSync(partial, { force: true });
   }
-  for (const old of backups(dir).slice(KEEP)) rmSync(old.file, { force: true });
   return file;
 }
 
@@ -244,6 +262,7 @@ export interface Place {
   keyFile: string;
   /** The folder of migrations this version of the app has. */
   migrations: string;
+  log: (line: string) => void;
 }
 
 /**
@@ -272,7 +291,8 @@ export async function restoreBackup(file: string, connect: Connect, to: Place): 
     await settle(connect, to).catch(() => {}); // The next start tries again; what went wrong first is what matters.
     throw err;
   }
-  await settle(connect, to);
+  // The backup is the live one from here on, so nothing after this makes it a failure: the next start finishes what is left.
+  await settle(connect, to).catch((err) => to.log(`The restore is not quite finished: ${(err as Error).message}`));
 }
 
 /** Ends the app's connections to a database: one in use cannot be renamed or dropped, and a server just stopped may not have let go yet. */
@@ -294,21 +314,26 @@ async function swapIn(connect: Connect, database: string): Promise<void> {
 
 /**
  * Finishes a restore, or clears away one that did not get as far as the swap.
- * The replaced database is there from the swap until the new key has followed,
- * so its presence says which. Run at every start too, in case the computer
- * stopped halfway.
+ * A new key is only ever written beside a filled incoming database, so with
+ * that gone the swap has happened and the key follows it. Run at every start
+ * too, in case the computer stopped halfway.
  */
-export async function settle(connect: Connect, to: Pick<Place, "database" | "keyFile">): Promise<void> {
+export async function settle(connect: Connect, to: Place): Promise<void> {
   const admin = connect("postgres");
   try {
     const key = `${to.keyFile}.incoming`;
     if (existsSync(key)) {
-      if (await exists(admin, previous(to.database))) renameSync(key, to.keyFile);
-      else rmSync(key);
+      if (await exists(admin, incoming(to.database))) rmSync(key);
+      else renameSync(key, to.keyFile);
     }
     for (const name of [incoming(to.database), previous(to.database)]) {
-      await disconnect(admin, name);
-      await admin`drop database if exists ${admin(name)}`;
+      try {
+        await disconnect(admin, name);
+        await admin`drop database if exists ${admin(name)}`;
+      } catch (err) {
+        // It only takes up room, and a full disk is one reason it could not go. The next start tries again.
+        to.log(`${name} was not cleared away: ${(err as Error).message}`);
+      }
     }
   } finally {
     await admin.end();

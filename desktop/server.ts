@@ -70,10 +70,10 @@ export class AppServer {
   }
 
   /** Starts it and waits until it answers. `died` is called if it later goes without being asked to. */
-  static async start(o: { keeper: string; entry: string; stopDatabase: string[]; database: Record<string, string>; secrets: ServerSecrets; log: string; died: () => void }): Promise<AppServer> {
+  static async start(o: { keeper: string; entry: string; database: Record<string, string>; secrets: ServerSecrets; log: string; died: () => void }): Promise<AppServer> {
     const port = await freePort();
     const log = openSync(o.log, "a", 0o600);
-    const child = fork(o.keeper, [o.entry, ...o.stopDatabase], { env: serverEnv(o.database, port, o.secrets), execArgv: [], stdio: ["ignore", log, log, "ipc"] });
+    const child = fork(o.keeper, [o.entry], { env: serverEnv(o.database, port, o.secrets), execArgv: [], stdio: ["ignore", log, log, "ipc"] });
     closeSync(log);
     const server = new AppServer(child, port);
     let answered = false;

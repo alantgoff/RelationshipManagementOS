@@ -1,13 +1,13 @@
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { app, BrowserWindow, dialog, Menu, nativeTheme, Notification, powerMonitor, screen, session, shell, type MessageBoxOptions, type WebPreferences } from "electron";
-import { EXTENSION, readHeader, restoreBackup } from "./backup";
-import { briefToShow, osascriptArgs } from "./brief";
+import { EXTENSION, readHeader } from "./backup";
+import { briefToShow } from "./brief";
 import { Database, DATABASE } from "./database";
 import { defaultRoot, logFile, logTo, openHome, openKey, Plain } from "./home";
-import { backUp, backupDue, openRecords, type RecordsOptions } from "./records";
+import { backUp, backupDue, NotSaved, openRecords, restore, startOver, type RecordsOptions } from "./records";
 import { APP_HEADER, AppServer, type ServerSecrets } from "./server";
 import { opensOutside, placeOn, sameOrigin, waitingPage } from "./window";
 
@@ -19,6 +19,8 @@ const MOMENT = 700;
 const FIRST_TICK = 30_000;
 const TICK = 10 * 60_000;
 const TICK_WAIT = 3 * 60_000;
+/** How long quitting waits for a backup or a restore. Either can be cut short safely: the next start clears up. */
+const QUIT_WAIT = 30_000;
 const SAFE: WebPreferences = { contextIsolation: true, sandbox: true, nodeIntegration: false };
 
 process.umask(0o077); // Whatever the app writes is the owner's alone.
@@ -27,9 +29,10 @@ const appLog = logFile(home, "app.log");
 const log = logTo(appLog);
 const placeFile = path.join(home.window, "place.json");
 const inApp = (...parts: string[]) => path.join(process.resourcesPath, ...parts);
+const postgresBin = inApp("postgres", "bin");
 const newSecret = () => randomBytes(32).toString("hex");
 const secrets: ServerSecrets = { app: newSecret(), cron: newSecret(), encryption: "" };
-const database = new Database(inApp("postgres", "bin"), home, logFile(home, "database.log"));
+const database = new Database(postgresBin, home, logFile(home, "database.log"));
 
 let server: AppServer | null = null;
 let win: BrowserWindow | null = null;
@@ -48,7 +51,7 @@ function inTurn<T>(job: () => Promise<T>): Promise<T> {
   return next;
 }
 
-const records = (): RecordsOptions => ({ home, database: DATABASE, migrations: inApp("migrations"), keyFile: home.key, key: secrets.encryption, app: app.getVersion(), say });
+const records = (): RecordsOptions => ({ home, database: DATABASE, migrations: inApp("migrations"), keyFile: home.key, key: secrets.encryption, app: app.getVersion(), say, log });
 
 // Starting and stopping
 
@@ -59,13 +62,18 @@ async function startAll(): Promise<void> {
     secrets.encryption = openKey(home);
     doing = "starting its database";
     await database.start();
-    doing = "opening your records";
-    await openRecords(database.connect, records());
-    await startServer();
-    await show("/");
+    await openUp();
   } finally {
     doneWaiting();
   }
+}
+
+/** The rest of a start, once the database is running. */
+async function openUp(): Promise<void> {
+  doing = "opening your records";
+  await openRecords(database.connect, records());
+  await startServer();
+  await show("/");
 }
 
 async function startServer(): Promise<void> {
@@ -74,7 +82,6 @@ async function startServer(): Promise<void> {
   server = await AppServer.start({
     keeper: inApp("app", "keeper.js"),
     entry: inApp("server", "server.js"),
-    stopDatabase: database.stopCommand(),
     database: database.env(),
     secrets,
     log: appLog,
@@ -113,10 +120,15 @@ const reason = (err: unknown) => (err instanceof Error ? err.message.trim() : St
 
 async function cannotStart(err: unknown): Promise<void> {
   log(`Could not start, ${doing}: ${err instanceof Error ? (err.stack ?? err.message) : err}`);
+  if (quitting) return;
   const why = err instanceof Plain ? err.message : `It stopped while ${doing}: ${reason(err)}`;
   await stopAll().catch((e) => log(`Did not stop cleanly: ${reason(e)}`));
-  const choice = await ask({ type: "error", message: `${TITLE} could not start`, detail: `${why}\n\nYour backups are in ${home.backups}, and the log is in ${home.logs}.`, buttons: ["Quit", "Show Log"] });
-  if (choice === 1) await shell.openPath(home.logs);
+  const choice = await ask({ type: "error", message: `${TITLE} could not start`, detail: `${why}\n\nIf this keeps happening, you can go back to a backup. The log is in ${home.logs}.`, buttons: ["Quit", "Restore from Backup…", "Show Log"] });
+  if (choice === 1) {
+    const file = await pickBackup(`Nothing is lost: ${SET_ASIDE}`);
+    return file ? restoreAnyway(file) : cannotStart(err);
+  }
+  if (choice === 2) await shell.openPath(home.logs);
   app.quit();
 }
 
@@ -136,7 +148,8 @@ function say(what: string): void {
 }
 
 function showWaiting(): void {
-  waiting = new BrowserWindow({ width: 380, height: 120, frame: false, resizable: false, webPreferences: SAFE });
+  waiting = new BrowserWindow({ width: 380, height: 120, frame: false, resizable: false, closable: false, webPreferences: SAFE });
+  waiting.on("closed", () => (waiting = null));
   void waiting.loadURL(waitingPage(waitingFor));
 }
 
@@ -157,7 +170,13 @@ function savedPlace() {
   return placeOn(saved, screen.getAllDisplays().map((d) => d.workArea));
 }
 
-const savePlace = () => win && writeFileSync(placeFile, JSON.stringify(win.getNormalBounds()));
+function savePlace(): void {
+  try {
+    if (win) writeFileSync(placeFile, JSON.stringify(win.getNormalBounds()));
+  } catch (err) {
+    log(`Did not save the window's place: ${reason(err)}`); // A full disk must not keep the app from closing.
+  }
+}
 
 function makeWindow(): BrowserWindow {
   // The page's own background, so nothing flashes while it loads.
@@ -242,45 +261,87 @@ async function backUpNow(): Promise<void> {
   }
 }
 
-async function restoreFromBackup(): Promise<void> {
-  if (!server) return;
+const SET_ASIDE = `what you have now is kept as it is, in a folder of its own in ${home.root}.`;
+
+/** Asks for a backup and whether to go back to it; `now` says what becomes of what is there. */
+async function pickBackup(now: string): Promise<string | null> {
   const picked = await dialog.showOpenDialog(...(parent() as [BrowserWindow]), { defaultPath: home.backups, filters: [{ name: "Backups", extensions: [EXTENSION] }], properties: ["openFile"] });
   const file = picked.filePaths[0];
-  if (!file) return;
-  let swapped = false;
+  if (!file) return null;
   try {
     const { createdAt } = await readHeader(file, inApp("migrations"));
     const from = new Date(createdAt).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" });
     const go = await ask({
       type: "warning",
       message: "Go back to this backup?",
-      detail: `Your records will be as they were on ${from}. What you have now is backed up first, so you can undo this the same way.`,
+      detail: `Your records will be as they were on ${from}. ${now}`,
       buttons: ["Restore", "Cancel"],
       defaultId: 1,
       cancelId: 1,
     });
-    if (go !== 0) return;
+    return go === 0 ? file : null;
+  } catch (err) {
+    await notRestored(err);
+    return null;
+  }
+}
+
+async function notRestored(err: unknown): Promise<void> {
+  log(`Restore failed: ${reason(err)}`);
+  await ask({ type: "error", message: "The backup was not restored", detail: `${reason(err)}\n\nNothing was changed.`, buttons: ["OK"] });
+}
+
+async function restoreFromBackup(): Promise<void> {
+  if (!server) return;
+  const file = await pickBackup("What you have now is backed up first, so you can undo this the same way.");
+  if (!file) return;
+  let restored = false;
+  try {
     await inTurn(async () => {
       win?.hide();
       say("Restoring your records…");
       await stopServer();
       try {
-        await backUp(database.connect, records(), "before restore");
-        await restoreBackup(file, database.connect, records());
-        swapped = true;
+        await restore(file, database.connect, records());
+        restored = true;
         log(`Restored ${file}`);
       } finally {
-        await startServer();
-        await show("/");
+        await openUp();
         doneWaiting();
       }
     });
   } catch (err) {
-    log(`Restore failed: ${reason(err)}`);
     if (!server) return cannotStart(err);
-    if (!swapped) await ask({ type: "error", message: "The backup was not restored", detail: `${reason(err)}\n\nNothing was changed.`, buttons: ["OK"] });
+    if (restored) return log(`After a restore: ${reason(err)}`);
+    if (!(err instanceof NotSaved)) return notRestored(err);
+    log(`Nothing was restored, because what is there could not be backed up: ${reason(err)}`);
+    const go = await ask({
+      type: "warning",
+      message: "What you have now could not be backed up",
+      detail: `${reason(err)}\n\nSo nothing has been restored yet. If you restore anyway, ${SET_ASIDE}`,
+      buttons: ["Restore Anyway", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (go === 0) await restoreAnyway(file);
   }
 }
+
+/** For records that cannot be opened or backed up: they are set aside, whole, and the backup starts afresh. */
+const restoreAnyway = (file: string): Promise<void> =>
+  inTurn(async () => {
+    win?.hide();
+    say("Restoring your records…");
+    await stopAll();
+    try {
+      log(`What was there is in ${await startOver(file, postgresBin, records())}`);
+      log(`Restored ${file}`);
+    } catch (err) {
+      doneWaiting();
+      await notRestored(err);
+    }
+    await startAll();
+  }).catch(cannotStart);
 
 // The morning brief
 
@@ -295,8 +356,9 @@ async function tick(): Promise<void> {
     if (backupDue(home)) {
       await makeBackup("daily").catch((err) => {
         log(`Daily backup failed: ${reason(err)}`);
-        if (!toldOfBackup) notify("Today's backup did not work", reason(err));
+        if (toldOfBackup || !win?.isVisible()) return; // Said in the window, as notifications can be off.
         toldOfBackup = true;
+        void ask({ type: "warning", message: "Today's backup did not work", detail: `${reason(err)}\n\nYour records are not affected. The app keeps trying.`, buttons: ["OK"] });
       });
     }
     if (!server) return;
@@ -317,14 +379,9 @@ async function tick(): Promise<void> {
 const shown = new Set<Notification>(); // Held on to, or a click on one can be lost.
 
 function notify(title: string, body: string, page?: string): void {
-  // macOS can refuse an app that has no Apple developer signature; its own script runner may still show it.
-  const byScript = () => mac && execFile("/usr/bin/osascript", osascriptArgs(title, body), (err) => err && log(`Notification failed: ${reason(err)}`));
   const note = new Notification({ title, body });
   note.on("click", () => void show(page));
-  note.on("failed", (_event, why) => {
-    log(`macOS refused a notification: ${why}`);
-    byScript();
-  });
+  note.on("failed", (_event, why) => log(`macOS did not show a notification: ${why}`)); // The owner may have said no; the brief is in Assistant either way.
   shown.add(note);
   note.show();
 }
@@ -396,7 +453,7 @@ else {
     if (quitting) return;
     quitting = true;
     savePlace();
-    void work
+    void Promise.race([work, sleep(QUIT_WAIT)])
       .then(stopAll)
       .catch((err) => log(`Did not stop cleanly: ${reason(err)}`))
       .finally(() => app.exit(0));
@@ -410,13 +467,11 @@ else {
       event?.preventDefault();
       app.quit();
     });
-    await inTurn(startAll).then(
-      () => {
-        setTimeout(() => void tick(), FIRST_TICK);
-        setInterval(() => void tick(), TICK);
-        powerMonitor.on("resume", () => void tick());
-      },
-      (err) => cannotStart(err),
-    );
+    await inTurn(startAll).catch(cannotStart);
+    // macOS asks whether the app may notify when it first does. Better now, with the owner looking, than with the first brief, which that would swallow.
+    if (server && !existsSync(placeFile)) notify(`${TITLE} is ready`, "Your morning brief will come like this, on weekdays.");
+    setTimeout(() => void tick(), FIRST_TICK);
+    setInterval(() => void tick(), TICK);
+    powerMonitor.on("resume", () => void tick());
   });
 }

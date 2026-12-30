@@ -1,13 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import postgres, { type Sql } from "postgres";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyMigrations, databaseExists, migrationsApplied, migrationsKnown, restoreBackup, settle, writeBackup, type Header } from "../../desktop/backup";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyMigrations, databaseExists, migrationsApplied, migrationsKnown, nameFor, prune, restoreBackup, settle, writeBackup, type Header } from "../../desktop/backup";
 import { openHome, openKey, writePrivate, type Home } from "../../desktop/home";
-import { openRecords } from "../../desktop/records";
+import { NotSaved, openRecords, restore } from "../../desktop/records";
 import { decrypt, encrypt } from "@/lib/crypto";
 
 /** The Mac app's backups and restores, on databases of their own beside the test one. */
@@ -35,7 +35,10 @@ async function on<T>(database: string, run: (sql: Sql) => Promise<T>): Promise<T
 
 const drop = () =>
   on("postgres", async (sql) => {
-    for (const name of [DATABASE, `${DATABASE}_incoming`, `${DATABASE}_previous`, EARLIER]) await sql`drop database if exists ${sql(name)}`;
+    for (const name of [DATABASE, `${DATABASE}_incoming`, `${DATABASE}_previous`, EARLIER]) {
+      if (await databaseExists(connect, name)) await sql`alter database ${sql(name)} is_template false`;
+      await sql`drop database if exists ${sql(name)}`;
+    }
   });
 
 const create = (database: string, migrations: string, count?: number) =>
@@ -51,7 +54,8 @@ const everything = (sql: Sql) =>
 
 let dir: string;
 let home: Home;
-const place = (migrations = MIGRATIONS) => ({ database: DATABASE, keyFile: home.key, migrations });
+let logged: string[];
+const place = (migrations = MIGRATIONS) => ({ database: DATABASE, keyFile: home.key, migrations, log: (line: string) => void logged.push(line) });
 const options = (migrations = MIGRATIONS) => ({ ...place(migrations), home, app: "1.0.0", key: openKey(home), say: () => {} });
 const backUp = (reason = "by hand", key: string | null = openKey(home)) => on(DATABASE, (sql) => writeBackup(sql, home.backups, reason, { app: "1.0.0", key }));
 const names = async (database = DATABASE) => on(database, async (sql) => (await sql`select full_name from people order by 1`).map((r) => r.full_name));
@@ -73,9 +77,11 @@ beforeEach(async () => {
   await drop();
   dir = mkdtempSync(path.join(tmpdir(), "rmos desk "));
   home = openHome(path.join(dir, "RelationshipOS"));
+  logged = [];
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await drop();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -163,19 +169,65 @@ describe("backup and restore", () => {
     });
   });
 
-  it("keeps the newest thirty", async () => {
-    await create(DATABASE, MIGRATIONS);
-    for (let i = 1; i <= 31; i++) {
-      const file = path.join(home.backups, `2026-01-${String(i).padStart(2, "0")} 09.00.00 daily.backup`);
-      writeFileSync(file, "");
-      utimesSync(file, i, i);
+  it("keeps the newest thirty of each kind, and whatever the owner named", () => {
+    for (let day = 1; day <= 32; day++) for (const why of ["daily", "before update"]) emptyBackup(day, why);
+    for (const name of ["2025-01-01-120000.dump", "Before the big clean-up.backup"]) {
+      writeFileSync(path.join(home.backups, name), "");
+      utimesSync(path.join(home.backups, name), 0, 0);
     }
-    writeFileSync(path.join(home.backups, "2025-01-01-120000.dump"), "from the earlier install");
-    const newest = await backUp();
+    prune(home.backups, path.join(home.backups, dayName(1, "daily")));
     const left = readdirSync(home.backups);
-    expect(left).toHaveLength(31);
-    expect(left).toEqual(expect.arrayContaining([path.basename(newest), "2025-01-01-120000.dump", "2026-01-03 09.00.00 daily.backup"]));
-    expect(left).not.toContain("2026-01-02 09.00.00 daily.backup");
+    expect(left).toHaveLength(63);
+    expect(left).toEqual(expect.arrayContaining(["2025-01-01-120000.dump", "Before the big clean-up.backup", dayName(1, "daily"), dayName(3, "daily"), dayName(3, "before update")]));
+  });
+
+  it("goes back to the oldest of a full month of backups, and only then lets it go", async () => {
+    await create(DATABASE, MIGRATIONS);
+    await on(DATABASE, (sql) => addPerson(sql, "Priya"));
+    const oldest = path.join(home.backups, dayName(1, "before restore"));
+    renameSync(await backUp("before restore"), oldest);
+    utimesSync(oldest, 1, 1);
+    for (let day = 2; day <= 30; day++) emptyBackup(day, "before restore");
+    await on(DATABASE, (sql) => sql`delete from people`);
+    await restore(oldest, connect, options());
+    expect(await names()).toEqual(["Priya"]);
+    expect(existsSync(oldest)).toBe(true);
+  });
+});
+
+const dayName = (day: number, why: string) => `${nameFor(new Date(2026, 0, day, 9), why)}.backup`;
+function emptyBackup(day: number, why: string): void {
+  const file = path.join(home.backups, dayName(day, why));
+  writeFileSync(file, "");
+  utimesSync(file, day, day);
+}
+
+describe("when the disk is full", () => {
+  /** The next backup goes to a device that is always full. */
+  function fillDisk(reason: string): void {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 0, 2, 9) });
+    symlinkSync("/dev/full", path.join(home.backups, `${dayName(2, reason)}.partial`));
+  }
+
+  it.skipIf(!existsSync("/dev/full"))("a backup says so and lets go of the database, and a restore changes nothing", async () => {
+    await create(DATABASE, MIGRATIONS);
+    // Far more than fits in the pipes between the database and the file, so it fails with rows still on their way.
+    await on(DATABASE, (sql) => sql`insert into people (user_id, full_name, notes) select ${OWNER}, 'Person ' || n, repeat(md5(n::text), 100) from generate_series(1, 5000) n`);
+    fillDisk("by hand");
+    const sql = connect(DATABASE);
+    await expect(writeBackup(sql, home.backups, "by hand", { app: "1.0.0", key: null })).rejects.toThrow(/ENOSPC/);
+    expect(Number((await sql`select count(*) as n from people`)[0].n)).toBe(5000);
+    await sql.end();
+    vi.useRealTimers();
+
+    const good = await backUp();
+    const before = await on(DATABASE, everything);
+    fillDisk("before restore");
+    const failure = await restore(good, connect, options()).catch((err) => err);
+    expect(failure).toBeInstanceOf(NotSaved);
+    expect(failure.message).toMatch(/ENOSPC/);
+    expect(await on(DATABASE, everything)).toEqual(before);
+    expect(readdirSync(home.backups)).toEqual([path.basename(good)]);
   });
 });
 
@@ -244,6 +296,30 @@ describe("a restore the computer stopped halfway", () => {
     expect(openKey(home)).toBe(mine);
     expect(await databaseExists(connect, `${DATABASE}_incoming`)).toBe(false);
   });
+
+  it("is done once the records are swapped, even when the old ones cannot be cleared away yet", async () => {
+    await create(DATABASE, MIGRATIONS);
+    await on(DATABASE, (sql) => addPerson(sql, "Priya"));
+    const file = await backUp("by hand", theirs);
+    await on(DATABASE, (sql) => addPerson(sql, "Since then"));
+    // Postgres refuses to drop a template, as it does when it has no room to do it.
+    await on("postgres", (sql) => sql`alter database ${sql(DATABASE)} is_template true`);
+    await restoreBackup(file, connect, place());
+    expect(await names()).toEqual(["Priya"]);
+    expect(openKey(home)).toBe(theirs);
+    expect(logged).toEqual([expect.stringContaining(`${DATABASE}_previous was not cleared away`)]);
+
+    // The next start opens all the same, and another restore that finds it there changes nothing.
+    await openRecords(connect, options());
+    await on(DATABASE, (sql) => addPerson(sql, "Sam"));
+    await expect(restoreBackup(await backUp(), connect, place())).rejects.toThrow(/already exists/);
+    expect(await names()).toEqual(["Priya", "Sam"]);
+    expect(openKey(home)).toBe(theirs);
+
+    await on("postgres", (sql) => sql`alter database ${sql(`${DATABASE}_previous`)} is_template false`);
+    await openRecords(connect, options());
+    expect(await databaseExists(connect, `${DATABASE}_previous`)).toBe(false);
+  });
 });
 
 describe("opening the records", () => {
@@ -259,6 +335,14 @@ describe("opening the records", () => {
     expect(await on(DATABASE, (sql) => sql`select full_name, favourite_tea from people`.then((r) => [...r]))).toEqual([{ full_name: "Priya", favourite_tea: "mint" }]);
 
     await expect(openRecords(connect, options())).rejects.toThrow(/newer version/);
+  });
+
+  it("clears away what a backup or a restore cut short left behind", async () => {
+    writeFileSync(path.join(home.backups, `${dayName(1, "daily")}.partial`), "records and the key");
+    mkdirSync(home.restoring);
+    await openRecords(connect, options());
+    expect(readdirSync(home.backups)).toEqual([]);
+    expect(existsSync(home.restoring)).toBe(false);
   });
 
   it("copies the earlier install's records in once, and leaves its database as it was", async () => {

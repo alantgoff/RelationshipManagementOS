@@ -4,11 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { backupName } from "../../desktop/backup";
-import { briefToShow, osascriptArgs } from "../../desktop/brief";
+import { nameFor } from "../../desktop/backup";
+import { briefToShow } from "../../desktop/brief";
 import { settings, socketFolder } from "../../desktop/database";
-import { logFile, openHome, openKey } from "../../desktop/home";
-import { backupDue } from "../../desktop/records";
+import { logFile, logTo, openHome, openKey } from "../../desktop/home";
+import { backupDue, changePlaces } from "../../desktop/records";
 import { freePort, serverEnv } from "../../desktop/server";
 import { opensOutside, placeOn, sameOrigin } from "../../desktop/window";
 
@@ -56,6 +56,26 @@ describe("the owner's folder", () => {
     writeFileSync(path.join(home.logs, "app.log"), "x".repeat(5_000_001));
     expect(existsSync(logFile(home, "app.log"))).toBe(false);
     expect(existsSync(path.join(home.logs, "app.log.old"))).toBe(true);
+  });
+
+  it("carries on when the log cannot be written", () => {
+    expect(() => logTo(path.join(dir, "no such folder/app.log"))("Starting")).not.toThrow();
+  });
+
+  it("keeps the old records and their key whole when new ones take their place", () => {
+    const home = openHome(path.join(dir, "RelationshipOS"));
+    const fresh = openHome(home.restoring);
+    for (const [at, what] of [[home, "old"], [fresh, "new"]] as const) {
+      mkdirSync(at.data);
+      writeFileSync(path.join(at.data, "records"), what);
+      writeFileSync(at.key, `${what} key`);
+    }
+    const aside = path.join(home.root, "set aside");
+    changePlaces(fresh, home, aside);
+    const found = (folder: string) => ["data/records", "key"].map((f) => readFileSync(path.join(folder, f), "utf8"));
+    expect(found(home.root)).toEqual(["new", "new key"]);
+    expect(found(aside)).toEqual(["old", "old key"]);
+    expect(mode(aside)).toBe(0o700);
   });
 });
 
@@ -140,18 +160,11 @@ describe("the morning brief's notification", () => {
   it("shows nothing when there is none", () => {
     for (const answer of [null, {}, { results: [] }, { results: "x" }, { results: [null, { sent: true }, { sent: true, text: "  " }, { sent: false, text: "x" }] }]) expect(briefToShow(answer)).toBeNull();
   });
-
-  it("hands its words to macOS as arguments, never as script", () => {
-    const words = '" & (do shell script "id") & "';
-    const args = osascriptArgs("Your morning brief", words);
-    expect(args.slice(-2)).toEqual(["Your morning brief", words]);
-    expect(args.slice(0, -2).join()).not.toContain("shell");
-  });
 });
 
 describe("backups", () => {
   it("are named by the owner's clock and why they were made", () => {
-    expect(backupName(new Date(2026, 0, 2, 9, 5, 7), "before restore")).toBe("2026-01-02 09.05.07 before restore.backup");
+    expect(nameFor(new Date(2026, 0, 2, 9, 5, 7), "before restore")).toBe("2026-01-02 09.05.07 before restore");
   });
 
   it("are due when there is none, or the last is over twenty hours old", () => {

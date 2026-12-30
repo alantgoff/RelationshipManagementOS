@@ -9,7 +9,3 @@ export function briefToShow(answer: unknown): string | null {
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, MAX_LINES).join("\n");
   return lines.length > MAX_LENGTH ? `${lines.slice(0, MAX_LENGTH - 1).trimEnd()}…` : lines;
 }
-
-/** Shows a notification through macOS's own script runner. The words travel as arguments, so nothing in them is ever run. */
-export const osascriptArgs = (title: string, body: string): string[] =>
-  ["on run argv", "display notification (item 2 of argv) with title (item 1 of argv)", "end run"].flatMap((line) => ["-e", line]).concat(title, body);

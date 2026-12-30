@@ -33,6 +33,7 @@ export const specificTitle = (s: NextStep | undefined): string | null => (s && !
 
 /** The newest `max` things remembered about each of these people, looked up by person id. */
 export async function factsAbout(userId: string, who: { id: string }[], max: number): Promise<(personId: string) => string[]> {
+  if (!who.length) return () => [];
   const facts = await getDb()
     .select({ personId: memoryFacts.personId, fact: memoryFacts.fact })
     .from(memoryFacts)

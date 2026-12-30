@@ -60,7 +60,7 @@ retire_earlier() {
       database="$(plutil -extract EnvironmentVariables.DATABASE_URL raw -o - "$AGENTS/$OLD_SERVER.plist")" ||
         die "could not read where the earlier install keeps its records ($AGENTS/$OLD_SERVER.plist). Nothing was changed."
       printf '{ "database": "%s" }\n' "$database" > "$HOME_DIR/moving-in.json"
-      echo "The app copies your records in when it first opens. The earlier database stays as it is."
+      echo "The earlier install keeps its own database, untouched. The new app copies your records from it when it first opens."
     fi
   fi
   for agent in "$OLD_SERVER" "$OLD_BACKUP"; do

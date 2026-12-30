@@ -1,8 +1,9 @@
 import { inArray } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { agentActions, agentTurns } from "@/db/schema";
+import { appChannel } from "@/channels/app";
 import type { ChannelAdapter, InboundMessage } from "@/channels/types";
-import { runAsOwner } from "@/server/auth";
+import { onOwnComputer, runAsOwner } from "@/server/auth";
 import { briefIsEmpty, composeBrief, gatherBriefData, renderBriefFallback } from "./brief";
 import { HELP_TEXT, isTapbackShaped, parseCommand, type Command } from "./commands";
 import { approveDraft, rejectDraft } from "./drafts";
@@ -39,8 +40,13 @@ export interface AgentDeps {
   llm: (req: ChatRequest) => Promise<ChatResult>;
   media: MediaDeps;
   now: () => Date;
-  /** Longest one model call may take; a model on the owner's own computer is given longer. */
+  /** Longest one model call may take, in a turn or beside it; a model on the owner's own computer is given longer. */
   callCapMs?: number;
+  /**
+   * Longest each message may take, however many came before it. Unset, a run's
+   * messages share its deadline, because a server cuts the run itself short.
+   */
+  turnMs?: number;
   /** Our line in E.164; inbound messages addressed elsewhere are ignored. */
   lineNumber?: string;
   /**
@@ -205,35 +211,32 @@ export async function drainOwner(deps: AgentDeps, userId: string): Promise<void>
  * Answer ready messages until none are left or the budget runs low, then keep
  * the thread summary caught up. Whoever holds the owner's lock also picks up
  * its channel's messages that arrive meanwhile; a run that can't get the lock in
- * time leaves its message for the holder. A holder that ends with some of its
- * own still queued, or with another channel's that came in meanwhile, hands them
- * to a fresh run (or, failing that, to the tick). Another channel's older ones are
- * nobody's to answer now (a phone since disconnected): handed on, they would go
- * round forever. Must be called inside runAsOwner.
+ * time leaves its message for the holder. A holder that ends with some still
+ * queued hands them to a fresh run; failing that, the tick picks up a text, and
+ * the Assistant page what was said there. A run that found nothing of its own to
+ * answer hands on nothing of another channel's: with nobody to answer that (a
+ * phone since disconnected), it would go round forever. Must be called inside
+ * runAsOwner.
  */
 export async function drainQueue(deps: AgentDeps, userId: string, to: string, deadline: number): Promise<void> {
-  const started = Date.now();
-  await withOwnerLock(userId, deadline - Date.now() - MIN_TURN_MS, async () => {
+  const emptied = await withOwnerLock(userId, deadline - Date.now() - MIN_TURN_MS, async () => {
     const attempted = new Set<string>();
-    let folded = false;
     for (;;) {
       const ready = await readyUnprocessed(userId, deps.adapter.name);
-      if (ready.length && !attempted.has(ready[0].id)) {
-        if (await processNext(deps, userId, to, ready, deadline, attempted)) continue;
-        break;
-      }
-      if (ready.length || folded || deadline - Date.now() < MIN_FOLD_MS) break;
-      // Queue empty: fold older conversation into the summary while there's time (HA-7).
-      folded = true;
-      await maybeUpdateThreadSummary(deps, userId, deps.now(), Math.min(15_000, deadline - Date.now() - 2_000)).catch((err) =>
-        console.error("[agent] summary update failed", err),
-      );
+      if (!ready.length || attempted.has(ready[0].id)) break;
+      if (!(await processNext(deps, userId, to, ready, deps.turnMs ? Date.now() + deps.turnMs : deadline, attempted))) break;
     }
-    const left = deps.handOff ? await readyUnprocessed(userId) : [];
-    if (deps.handOff && left.some((m) => answeredBy(deps.adapter.name, m.provider) || m.createdAt.getTime() >= started)) {
-      await deps.handOff(userId).catch((err) => console.error("[agent] hand-off failed; the tick will pick it up", err));
+    const left = await readyUnprocessed(userId);
+    const mine = left.some((m) => answeredBy(deps.adapter.name, m.provider));
+    if (deps.handOff && (mine || (left.length && attempted.size))) {
+      await deps.handOff(userId).catch((err) => console.error("[agent] hand-off failed; it will be picked up later", err));
     }
+    return !mine;
   });
+  // Queue empty: fold older conversation into the summary while there's time (HA-7), without holding up what comes next.
+  const left = deps.callCapMs ?? deadline - Date.now();
+  if (!emptied || left < MIN_FOLD_MS) return;
+  await maybeUpdateThreadSummary(deps, userId, deps.now(), deps.callCapMs ?? Math.min(15_000, left - 2_000)).catch((err) => console.error("[agent] summary update failed", err));
 }
 
 /** How many of the agent's latest delivered messages (bubbles) a tapback may quote. */
@@ -273,8 +276,10 @@ async function processNext(deps: AgentDeps, userId: string, to: string, ready: S
   const command = await commandFor(userId, first);
   if (command) {
     attempted.add(first.id);
-    // Commands run at most once: mark first, so a crash can't replay an undo.
-    await markProcessed([first.id], { kind: command.kind === "reaction" ? "reaction" : "command" });
+    // Commands run at most once: mark first, so a crash can't replay an undo. A brief changes
+    // nothing and takes the model a while, so it is still waiting for its answer until it has one.
+    const done = () => markProcessed([first.id], { kind: command.kind === "reaction" ? "reaction" : "command" });
+    if (command.kind !== "brief") await done();
     try {
       const reply = await runCommand(deps, userId, first, command, deadline);
       if (reply !== null) await sendOut(deps, userId, to, reply, command.kind === "brief" ? "brief" : "command", deadline);
@@ -282,6 +287,7 @@ async function processNext(deps: AgentDeps, userId: string, to: string, ready: S
       console.error("[agent] command failed", err);
       await sendOut(deps, userId, to, "Sorry, something broke on my side while doing that. Say \"why\" to see what I last changed.", "system", deadline).catch(() => {});
     }
+    if (command.kind === "brief") await done();
     return true;
   }
 
@@ -352,7 +358,9 @@ async function runCommand(deps: AgentDeps, userId: string, m: StoredMessage, com
     case "start": {
       const prefs = await getAgentPrefs(userId);
       await updateAgentPrefs(userId, { proactiveEnabled: true, pausedUntil: null });
-      return `Back on. Your brief comes weekdays at ${prefs.briefTime}.`;
+      // A hosted copy writes a brief only to a phone.
+      const comes = deps.adapter.name !== appChannel.name || onOwnComputer() || (await getBinding(userId))?.verifiedAt;
+      return comes ? `Back on. Your brief comes weekdays at ${prefs.briefTime}.` : "Back on. To get a brief on weekday mornings, connect your phone in Settings.";
     }
     case "pause": {
       const until = new Date(now.getTime() + command.minutes * 60_000);
@@ -368,7 +376,7 @@ async function runCommand(deps: AgentDeps, userId: string, m: StoredMessage, com
       const prefs = await getAgentPrefs(userId);
       const data = await gatherBriefData(userId, now, prefs.timezone);
       if (briefIsEmpty(data)) return "Nothing due and nobody going cold. Enjoy the quiet.";
-      const timeoutMs = Math.min(30_000, deadline - Date.now() - SEND_RESERVE_MS);
+      const timeoutMs = deps.callCapMs ?? Math.min(30_000, deadline - Date.now() - SEND_RESERVE_MS);
       return timeoutMs < 3_000 ? renderBriefFallback(data) : (await composeBrief(deps.llm, data, timeoutMs)).text;
     }
     case "approve":

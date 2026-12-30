@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useId, useState, useTransition, type FormEvent } from "react";
 import { resolvePlan } from "@/domain/language/resolve";
 import type { CapturePlan, PlanChoice, PlanChoices, PreviewLine } from "@/domain/language/types";
-import { act } from "@/lib/act";
+import { act, HAND_OVER } from "@/lib/act";
 import { commitCapture, previewCapture, undoCapture, type Preview } from "@/server/actions/capture";
 
 type Ask = NonNullable<PreviewLine["ask"]>;
@@ -169,7 +169,7 @@ export function CaptureBox({ label, hint, subjectId }: CaptureBoxProps) {
           </div>
         )}
         {preview?.askAssistant && (
-          <Link href={`/assistant?ask=${encodeURIComponent(text.trim())}`} className="btn w-fit">Ask your assistant</Link>
+          <Link href="/assistant" className="btn w-fit" onClick={() => sessionStorage.setItem(HAND_OVER, text.trim())}>Ask your assistant</Link>
         )}
         {outcome && (
           <p className="text-sm" data-testid="capture-saved">

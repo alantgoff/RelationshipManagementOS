@@ -157,7 +157,7 @@ export async function markProcessed(messageIds: string[], update: { kind?: strin
 }
 
 /** A stored body, or `fallback` when it can't be decrypted. */
-function readBody(bodyEnc: string, fallback: string): string {
+export function readBody(bodyEnc: string, fallback: string): string {
   try {
     return decrypt(bodyEnc);
   } catch {
@@ -269,14 +269,14 @@ export async function conversationSince(
 }
 
 /** The newest `limit` messages either way as the owner would recall them, oldest first: without reactions, or copies sent again later. */
-export async function recentMessages(userId: string, limit: number): Promise<(StoredMessage & { waiting: boolean })[]> {
+export async function recentMessages(userId: string, limit: number): Promise<(StoredMessage & { waiting: boolean; answeredAt: Date | null })[]> {
   const rows = await getDb()
     .select()
     .from(channelMessages)
     .where(and(eq(channelMessages.userId, userId), sql`${channelMessages.kind} <> 'reaction'`, sql`${channelMessages.error} is distinct from ${RESENT}`))
     .orderBy(desc(channelMessages.createdAt), desc(channelMessages.id))
     .limit(limit);
-  return rows.reverse().map((r) => ({ ...toStored(r), waiting: r.direction === "in" && !r.processedAt && !r.error }));
+  return rows.reverse().map((r) => ({ ...toStored(r), waiting: r.direction === "in" && !r.processedAt && !r.error, answeredAt: r.processedAt }));
 }
 
 export async function countConversationSince(userId: string, after: Date | null, kinds: string[]): Promise<number> {

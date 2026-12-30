@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { after } from "next/server";
-import { answerInApp, appDeps } from "@/agent/app";
+import { pickUpInApp } from "@/agent/app";
 import { AssistantChat } from "@/components/AssistantChat";
 import { ModelSettings } from "@/components/ModelSettings";
 import { encryptionReady } from "@/lib/crypto";
@@ -8,27 +8,25 @@ import { requireUserId } from "@/server/auth";
 import { getModelStatus, getThread } from "@/server/queries/assistant";
 
 export const dynamic = "force-dynamic";
-/** Room for the answer to what is said here, which is worked out after the response. */
+/** Room to pick up a message that was left waiting. */
 export const maxDuration = 60;
 
-export default async function AssistantPage({ searchParams }: { searchParams: Promise<{ ask?: string | string[] }> }) {
+export default async function AssistantPage() {
   const userId = await requireUserId();
   if (!encryptionReady()) {
     return (
       <div className="grid max-w-2xl gap-4">
         <h1 className="text-xl font-semibold">Assistant</h1>
-        <p className="text-sm">What you say here is kept encrypted, and this copy of the app has no key to do that with. Set RMOS_ENCRYPTION_KEY and start it again.</p>
+        <p className="text-sm">What you say here is kept encrypted, and this copy of the app has no key it can do that with. Set RMOS_ENCRYPTION_KEY (32 bytes, base64) and start it again.</p>
       </div>
     );
   }
-  const [{ ask }, thread, model] = await Promise.all([searchParams, getThread(), getModelStatus()]);
+  const [thread, model] = await Promise.all([getThread(), getModelStatus()]);
   // The app was closed, or cut off, before it answered: pick it up again.
-  if (thread.stalled) {
-    after(() => answerInApp(appDeps(), userId).catch((err) => console.error("[agent] picking up a waiting message failed", err)));
-  }
+  if (thread.stalled) after(() => pickUpInApp(userId));
   const answering = model.saved?.model ?? model.fromEnv;
   return (
-    <div className="mx-auto grid w-full max-w-2xl gap-4">
+    <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-xl font-semibold">Assistant</h1>
         {answering && (
@@ -45,7 +43,7 @@ export default async function AssistantPage({ searchParams }: { searchParams: Pr
           <ModelSettings status={model} />
         </section>
       )}
-      <AssistantChat initial={thread} opening={typeof ask === "string" ? ask.slice(0, 2_000) : ""} />
+      <AssistantChat initial={thread} />
     </div>
   );
 }

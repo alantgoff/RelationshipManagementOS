@@ -1,9 +1,11 @@
 import { appChannel } from "@/channels/app";
+import { getDb } from "@/db/client";
 import { runAsOwner } from "@/server/auth";
 import { briefIsEmpty, briefScheduleCheck, composeBrief, gatherBriefData, type BriefSkipReason } from "./brief";
 import { drainQueue, MIN_TURN_MS, WORK_BUDGET_MS, type AgentDeps } from "./runtime";
 import {
   attachNotificationMessage,
+  briefClaimed,
   claimBriefSlot,
   expireOldDrafts,
   getAgentPrefs,
@@ -123,8 +125,8 @@ export async function tickOwner(deps: AgentDeps, userId: string, to: string, tic
         if (!inApp) redelivered = await redeliver(deps, userId, to);
         recovered = await recoverStuck(deps, userId, to, tickDeadline);
         await expireOldDrafts(userId, now);
-        if (tickDeadline - Date.now() > MIN_TURN_MS) {
-          await maybeUpdateThreadSummary(deps, userId, now, Math.min(20_000, tickDeadline - Date.now() - SEND_RESERVE_MS));
+        if (deps.callCapMs || tickDeadline - Date.now() > MIN_TURN_MS) {
+          await maybeUpdateThreadSummary(deps, userId, now, deps.callCapMs ?? Math.min(20_000, tickDeadline - Date.now() - SEND_RESERVE_MS));
         }
       } catch (err) {
         console.error("[agent] tick maintenance failed", userId, err);
@@ -137,14 +139,22 @@ export async function tickOwner(deps: AgentDeps, userId: string, to: string, tic
     if (skip) return withRecovered({ userId, sent: false, skipped: skip });
     const data = await gatherBriefData(userId, now, prefs.timezone);
     if (briefIsEmpty(data)) return withRecovered({ userId, sent: false, skipped: "nothing_due" });
-    const timeoutMs = Math.max(3_000, Math.min(30_000, tickDeadline - Date.now() - SEND_RESERVE_MS));
-    if (opts.dryRun) {
-      const { text } = await composeBrief(deps.llm, data, timeoutMs);
-      return { userId, sent: false, preview: text };
+    const compose = () => composeBrief(deps.llm, data, deps.callCapMs ?? Math.max(3_000, Math.min(30_000, tickDeadline - Date.now() - SEND_RESERVE_MS)));
+    if (opts.dryRun) return { userId, sent: false, preview: (await compose()).text };
+    if (inApp) {
+      if (await briefClaimed(userId, now, prefs.timezone)) return withRecovered({ userId, sent: false, skipped: "already_sent" });
+      const { text } = await compose();
+      // Written and claimed in one step: the app may be closed while the model writes, and the day must not count as done.
+      const written = await getDb().transaction(async (tx) => {
+        const slot = await claimBriefSlot(userId, now, prefs.timezone, tx);
+        if (slot) await attachNotificationMessage(slot, await insertOutbound({ userId, provider: appChannel.name, body: text, kind: "brief" }, tx), tx);
+        return slot !== null;
+      });
+      return withRecovered(written ? { userId, sent: true, text } : { userId, sent: false, skipped: "already_sent" });
     }
     const logId = await claimBriefSlot(userId, now, prefs.timezone);
     if (!logId) return withRecovered({ userId, sent: false, skipped: "already_sent" });
-    const { text } = await composeBrief(deps.llm, data, timeoutMs);
+    const { text } = await compose();
     let providerMessageId: string | undefined;
     try {
       ({ providerMessageId } = await deps.adapter.sendText(to, text));
@@ -155,18 +165,10 @@ export async function tickOwner(deps: AgentDeps, userId: string, to: string, tic
       return withRecovered({ userId, sent: false, skipped: "error" });
     }
     // Delivered: keep the slot even if recording it fails, so the owner never gets two briefs.
-    // In the app the record is the delivery, so there a failure frees the slot.
-    try {
-      const messageId = await insertOutbound({ userId, provider: deps.adapter.name, providerMessageId, body: text, kind: "brief" });
-      await attachNotificationMessage(logId, messageId);
-    } catch (err) {
-      console.error("[agent] brief sent but not recorded", err);
-      if (inApp) {
-        await releaseNotification(logId);
-        return withRecovered({ userId, sent: false, skipped: "error" });
-      }
-    }
-    return withRecovered({ userId, sent: true, ...(inApp ? { text } : {}) });
+    await insertOutbound({ userId, provider: deps.adapter.name, providerMessageId, body: text, kind: "brief" })
+      .then((messageId) => attachNotificationMessage(logId, messageId))
+      .catch((err) => console.error("[agent] brief sent but not recorded", err));
+    return withRecovered({ userId, sent: true });
   }).catch((err): BriefTickResult => {
     console.error("[agent] tick failed for owner", userId, err);
     return { userId, sent: false, skipped: "error" };

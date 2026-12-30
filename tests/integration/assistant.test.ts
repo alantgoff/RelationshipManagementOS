@@ -2,12 +2,16 @@ import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerInApp, receiveInApp, settleInApp } from "@/agent/app";
 import { ownerChat, savedConnection } from "@/agent/model";
-import { createBindingCode, insertInbound, insertOutbound, NOT_DELIVERED, updateAgentPrefs } from "@/agent/store";
+import type { ChatRequest } from "@/agent/llm";
+import { splitMessage } from "@/agent/runtime";
+import { createBindingCode, insertInbound, insertOutbound, NOT_DELIVERED, updateAgentPrefs, withOwnerLock } from "@/agent/store";
 import { TICK_BUDGET_MS, tickOwner } from "@/agent/tick";
+import { GET as askThread, POST as sayToThread } from "@/app/api/assistant/route";
 import { GET as tick } from "@/app/api/cron/tick/route";
 import { appChannel } from "@/channels/app";
 import { getDb } from "@/db/client";
-import { channelMessages, interactions, modelSettings, pendingActions } from "@/db/schema";
+import { channelMessages, interactions, modelSettings, pendingActions, threadSummaries } from "@/db/schema";
+import { encrypt } from "@/lib/crypto";
 import { connectModel, disconnectModel, findModels, say as sayInApp, settleDraft } from "@/server/actions/assistant";
 import { previewCapture } from "@/server/actions/capture";
 import { createPerson } from "@/server/actions/people";
@@ -102,9 +106,75 @@ describe("talking to it", () => {
   });
 
   it("marks what is waiting, and what waited so long nothing can be answering it", async () => {
-    await insertInbound({ userId: OWNER, provider: "app", providerMessageId: "a1", body: "hello", createdAt: new Date(now.getTime() - 60_000) });
-    expect(await getThread(now)).toMatchObject({ waiting: true, stalled: false });
-    expect(await getThread(new Date(now.getTime() + 5 * 60_000))).toMatchObject({ waiting: true, stalled: true });
+    const id = (await insertInbound({ userId: OWNER, provider: "app", providerMessageId: "a1", body: "hello" }))!;
+    expect(await getThread()).toMatchObject({ waiting: true, stalled: false });
+    expect(await getThread(new Date(Date.now() + 5 * 60_000))).toMatchObject({ waiting: true, stalled: true });
+    // On the owner's own computer, the app was closed since: nobody is working on it, however recent.
+    await getDb().update(channelMessages).set({ createdAt: new Date(Date.now() - process.uptime() * 1000 - 1_000) }).where(eq(channelMessages.id, id));
+    expect(await getThread(new Date(Date.now() - process.uptime() * 1000))).toMatchObject({ stalled: true });
+  });
+
+  it("the page's own question picks up what was left waiting, once however often it asks", async () => {
+    vi.stubEnv("LLM_PRIMARY_BASE_URL", "");
+    await insertInbound({ userId: OWNER, provider: "app", providerMessageId: "a1", body: "help", createdAt: new Date(Date.now() - 10 * 60_000) });
+    expect(await (await askThread()).json()).toMatchObject({ waiting: true, stalled: true });
+    await askThread();
+    await Promise.all(afterTasks.map((task) => task()));
+    expect(await (await askThread()).json()).toMatchObject({ waiting: false, stalled: false, messages: [{ body: "help" }, { from: "assistant" }] });
+  });
+
+  it("takes what the page sends, in JSON only, and says why it refuses", async () => {
+    const post = (body: string, type = "application/json") => sayToThread(new Request("http://localhost/api/assistant", { method: "POST", headers: { "content-type": type }, body }));
+    expect((await post('{"text":"help"}', "text/plain")).status).toBe(415);
+    expect((await post("nonsense")).status).toBe(400);
+    expect(await (await post(JSON.stringify({ text: "x".repeat(20_001) }))).json()).toEqual({ ok: false, error: "That's too long to read in one go. Send it in parts." });
+    expect(await getDb().$count(channelMessages)).toBe(0);
+    expect(await (await post('{"text":"help"}')).json()).toMatchObject({ ok: true, value: { waiting: true, messages: [{ body: "help" }] } });
+  });
+
+  it("a brief it was asked for is still on its way while the model writes it", async () => {
+    await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"] });
+    let during: unknown;
+    const { deps } = app([]);
+    await tell({ ...deps, llm: async () => {
+      during = (await getThread()).waiting;
+      return { message: say("Morning! Priya is going cold."), finishReason: "stop", provider: "primary", model: "m", latencyMs: 1 };
+    } }, "Brief");
+    expect(during).toBe(true);
+    expect(await getThread()).toMatchObject({ waiting: false, messages: [{ body: "Brief" }, { kind: "brief", body: "Morning! Priya is going cold." }] });
+  });
+
+  it("gives a slow model its time for each message and for the summary, which holds up nothing", async () => {
+    for (let i = 0; i < 26; i++) await insertOutbound({ userId: OWNER, provider: "app", body: `line ${i}`, kind: "chat" });
+    await insertInbound({ userId: OWNER, provider: "app", providerMessageId: "a1", body: "how is Priya?", createdAt: new Date(Date.now() - 10 * 60_000) });
+    const given: (number | undefined)[] = [];
+    let free: boolean | null = null;
+    const { deps } = app([]);
+    const slow = { ...deps, turnMs: 300_000, callCapMs: 120_000, llm: async (req: ChatRequest) => {
+      given.push(req.timeoutMs);
+      if (!req.tools) free = await withOwnerLock(OWNER, 0, async () => true);
+      return { message: say("Fine."), finishReason: "stop", provider: "primary" as const, model: "m", latencyMs: 1 };
+    } };
+    // Even from a tick with little time of its own left.
+    await tickOwner(slow, OWNER, "", Date.now() + 30_000);
+    expect(given.slice(0, 2)).toEqual([120_000, 120_000]);
+    expect(free).toBe(true);
+    expect((await getDb().select().from(threadSummaries))[0].coversThrough).toBeInstanceOf(Date);
+  });
+
+  it("sends a model its own reasoning back with the tools it called", async () => {
+    const { deps, model } = app([{ ...toolCall("search_people", { query: "priya" }), reasoning_content: "Look Priya up." }, say("Nobody by that name.")]);
+    await tell(deps, "who is priya?");
+    expect(model.requests[1].messages.find((m) => m.tool_calls)).toMatchObject({ reasoning_content: "Look Priya up." });
+  });
+
+  it("only promises a brief where one can come", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    await runAsOwner(OWNER, "channel", () => tell(app([]).deps, "start"));
+    expect((await runAsOwner(OWNER, "channel", getThread)).messages.at(-1)?.body).toMatch(/connect your phone in Settings/);
+    vi.stubEnv("NODE_ENV", "test");
+    await tell(app([]).deps, "start");
+    expect((await getThread()).messages.at(-1)?.body).toMatch(/^Back on\. Your brief comes weekdays at/);
   });
 
   it("shows a forwarded picture as a note, a text that never arrived as such, and only this owner's messages", async () => {
@@ -139,6 +209,15 @@ describe("drafts", () => {
     expect((await getDb().select().from(pendingActions))[0].status).toBe("pending");
   });
 
+  it("a long one sent by text in parts is one message here, whole", async () => {
+    const { draft } = await drafted();
+    const whole = `Hi Priya,\n\n${"The deck is attached. ".repeat(70)}\n\nCould we talk Friday?`;
+    await getDb().update(pendingActions).set({ bodyEnc: encrypt(whole) });
+    await getDb().delete(channelMessages);
+    for (const part of splitMessage(whole)) await insertOutbound({ userId: OWNER, provider: "test", body: part, kind: "draft", refId: draft.id });
+    expect((await getThread()).messages).toMatchObject([{ body: whole, byPhone: true, draft: { id: draft.id } }]);
+  });
+
   it("'Skip' drops it and logs nothing; another owner's draft is out of reach", async () => {
     const { deps, draft } = await drafted();
     expect(await settleInApp(deps, "someone-else", draft.id, "approve")).toBe(true);
@@ -161,6 +240,13 @@ describe("the morning brief in the app", () => {
     expect(await run(deps)).toEqual({ userId: OWNER, sent: true, text: "Morning! Priya is going cold." });
     expect(await run(deps)).toMatchObject({ sent: false, skipped: "already_sent" });
     expect((await getThread(at(11, 45))).messages).toMatchObject([{ kind: "brief", body: "Morning! Priya is going cold." }]);
+  });
+
+  it("LA-7 comes on the next tick when the app was closed while it was being written", async () => {
+    await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"] });
+    void run({ ...app([], at(8)).deps, llm: () => new Promise(() => {}) });
+    await vi.waitFor(async () => expect(await run(app([say("Morning! Priya is going cold.")], at(9)).deps)).toMatchObject({ sent: true }));
+    expect((await getThread(at(9))).messages).toHaveLength(1);
   });
 
   it("LA-7 not after noon, nor when turned off", async () => {
@@ -192,10 +278,10 @@ describe("connecting a model", () => {
   const KEY = "sk-test-key-1234567890";
   const OK = { baseUrl: "https://models.test/v1", apiKey: KEY, model: "good-model" };
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-  /** A provider that passes the check: it calls the tool with the word it was given. */
+  /** A provider that passes the check: it calls the tool with the word it was given. Like Anthropic, it lists models only for a request that names its version. */
   function provider(answer?: (body: { model: string; messages: { content: string }[]; tools?: unknown[] }) => Response) {
     const mock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url).endsWith("/models")) return reply({ data: [{ id: "old", created: 1 }, { id: "text-embedding-x", created: 9 }, { id: "good-model", created: 5, name: "Good" }] });
+      if (String(url).endsWith("/models")) return !new Headers(init?.headers).get("anthropic-version") ? reply({ error: { message: "anthropic-version: header is required" } }, 400) : reply({ data: [{ id: "old", created: 1 }, { id: "text-embedding-x", created: 9 }, { id: "good-model", created: 5, name: "Good" }] });
       const body = JSON.parse(String(init?.body)) as Parameters<NonNullable<typeof answer>>[0];
       if (answer) return answer(body);
       const word = /The word is (\w+)/.exec(body.messages[0].content)?.[1];
@@ -209,7 +295,7 @@ describe("connecting a model", () => {
     vi.stubEnv("LLM_PRIMARY_BASE_URL", "https://env.test/v1");
     vi.stubEnv("LLM_PRIMARY_MODEL", "env-model");
     const mock = provider();
-    expect(await findModels(OK)).toEqual([{ id: "good-model", name: "Good" }, { id: "old" }]);
+    expect(await findModels(OK)).toEqual({ models: [{ id: "good-model", name: "Good" }, { id: "old" }] });
     expect((await getProgressFor(OWNER)).assistant).toBe(false);
     await connectModel({ ...OK, baseUrl: " models.test/v1/chat/completions/ " });
     const [row] = await getDb().select().from(modelSettings);
@@ -241,10 +327,41 @@ describe("connecting a model", () => {
     ["no credit", 429, "quota", /out of credit or over its limit/],
     ["an unknown model", 404, "The model does not exist", /has no model called good-model/],
     ["a model without tools", 400, "good-model does not support tools", /can't use tools, which the assistant needs/],
+    ["a model without tools, as OpenRouter says it", 404, "No endpoints found that support tool use.", /can't use tools, which the assistant needs/],
+    ["a refused key, as Google says it", 400, "API key not valid. Please pass a valid API key.", /refused that key/],
+    ["a model for other work", 404, "This is not a chat model and thus not supported in the v1/chat/completions endpoint.", /isn't made for conversations/],
+    ["too little context", 400, "The model is loaded with context length of only 4096 tokens. Try to load it with a larger context length.", /longer context \(32k or more\)/],
+    ["a page that isn't a model", 200, "Unexpected endpoint", /Check the address: it usually ends in \/v1/],
+    ["a redirect elsewhere", 307, "", /passes requests on to another address/],
+    ["anything else, in its own words", 500, "Our \"cluster\" is down", /error \(500\)\. It says: Our "cluster" is down Try again/],
   ])("LA-3 says what is wrong in plain words and saves nothing: %s", async (_, status, message, words) => {
     provider(() => reply({ error: { message } }, status));
     await expect(connectModel(OK)).rejects.toThrow(words);
     expect(await getDb().select().from(modelSettings)).toHaveLength(0);
+  });
+
+  it("LA-3 refuses a model that uses the tool but can't go on from there", async () => {
+    provider((body) => {
+      if (body.messages.length > 3) return reply({ error: { message: "No such luck" } }, 400);
+      const word = /The word is (\w+)/.exec(body.messages[0].content)?.[1];
+      return reply({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c", type: "function", function: { name: "report_word", arguments: JSON.stringify({ word }) } }] } }] });
+    });
+    await expect(connectModel(OK)).rejects.toThrow(/It says: No such luck/);
+    expect(await getDb().select().from(modelSettings)).toHaveLength(0);
+  });
+
+  it("lets a model's name be typed when the provider's list is no use, but not when the key is", async () => {
+    const answers = (status: number, body: unknown) => vi.stubGlobal("fetch", vi.fn(async () => reply(body, status)));
+    answers(404, {});
+    expect(await findModels(OK)).toEqual({ models: [], problem: "Nothing answers at that address on models.test. Check the address." });
+    answers(200, { error: "Unexpected endpoint" });
+    expect(await findModels(OK)).toMatchObject({ models: [], problem: expect.stringContaining("usually ends in /v1") });
+    answers(200, [{ id: "bare-list" }]);
+    expect(await findModels(OK)).toEqual({ models: [{ id: "bare-list" }] });
+    answers(400, { error: { message: "API key not valid" } });
+    await expect(findModels(OK)).rejects.toThrow(/refused that key/);
+    answers(307, {});
+    await expect(findModels(OK)).rejects.toThrow(/passes requests on/);
   });
 
   it("LA-3 refuses a model that ignores the tool, or on this computer one that drops the start of a long message", async () => {
@@ -261,6 +378,7 @@ describe("connecting a model", () => {
     for (const baseUrl of ["", "http://models.test/v1", "ftp://models.test", "https://user:pw@models.test/v1", "https://models.test/v1?key=abc", "http://localhost.evil.test/v1"]) {
       await expect(connectModel({ ...OK, baseUrl }), baseUrl).rejects.toThrow();
     }
+    for (const apiKey of ["sk-ant-…igAA", "sk ant", "sk-\u200bant"]) await expect(connectModel({ ...OK, apiKey }), apiKey).rejects.toThrow(/character that doesn't belong/);
     expect(mock).not.toHaveBeenCalled();
   });
 
@@ -282,7 +400,9 @@ describe("the 'What happened?' box", () => {
     expect(await previewCapture("blah blah")).toMatchObject({ kind: "plan", askAssistant: true });
     expect((await previewCapture("Coffee with Dana today")).askAssistant).toBeFalsy();
     expect((await previewCapture("who needs me?")).askAssistant).toBeFalsy();
-    vi.stubEnv("RMOS_ENCRYPTION_KEY", "");
-    expect((await previewCapture("blah blah")).askAssistant).toBe(false);
+    for (const unusable of ["", "a".repeat(64)]) {
+      vi.stubEnv("RMOS_ENCRYPTION_KEY", unusable);
+      expect((await previewCapture("blah blah")).askAssistant).toBe(false);
+    }
   });
 });

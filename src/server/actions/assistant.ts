@@ -4,7 +4,7 @@ import { after } from "next/server";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { appDeps, receiveInApp, settleInApp } from "@/agent/app";
-import { checkModel, listModels, savedConnection, type ModelChoice } from "@/agent/model";
+import { checkModel, listModels, savedConnection } from "@/agent/model";
 import { getDb } from "@/db/client";
 import { modelSettings } from "@/db/schema";
 import { encrypt, encryptionReady } from "@/lib/crypto";
@@ -19,7 +19,7 @@ import { uuid } from "@/server/validation";
 
 const words = z.string().trim().min(1, "Write something first").max(20_000, "That's too long to read in one go. Send it in parts.");
 
-/** Say something to the assistant. Comes back at once; the answer is worked out after, and read with GET /api/assistant. */
+/** Say something to the assistant (POST /api/assistant). Comes back at once; the answer is worked out after, and read with GET. */
 export async function say(raw: string): Promise<Thread> {
   const userId = await requireUserId();
   const { answer } = await receiveInApp(appDeps(), userId, words.parse(raw));
@@ -31,7 +31,7 @@ export async function settleDraft(id: string, how: "sent" | "skip"): Promise<Thr
   const userId = await requireUserId();
   uuid.parse(id);
   const done = await settleInApp(appDeps(), userId, id, how === "sent" ? "approve" : "reject");
-  if (!done) throw new UserError("The assistant is still busy with your last message. Try again in a moment.");
+  if (!done) throw new UserError("The assistant is in the middle of something. Try again in a moment.");
   revalidateApp();
   return getThread();
 }
@@ -56,7 +56,9 @@ const address = z
     if (url.protocol !== "https:" && !isLocalHost(url.host)) return refuse("The address must start with https, or your key could be read on the way");
     return `${url.origin}${url.pathname}`.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
   });
-const provider = z.object({ baseUrl: address, apiKey: z.string().trim().max(500).default("") });
+/** Keys are plain characters: anything else came along with a careless copy, and can't even be sent. */
+const key = z.string().trim().max(500).regex(/^[!-~]*$/, "That key has a character that doesn't belong. Copy the whole key again.");
+const provider = z.object({ baseUrl: address, apiKey: key.default("") });
 const connection = provider.extend({ model: z.string().trim().min(1, "Pick a model").max(200) });
 
 /**
@@ -66,7 +68,7 @@ const connection = provider.extend({ model: z.string().trim().min(1, "Pick a mod
 async function ownComputerOwner(): Promise<string> {
   const userId = await requireUserId();
   if (!onOwnComputer()) throw new UserError("This copy takes its model from the server's settings.");
-  if (!encryptionReady()) throw new UserError("There is nowhere safe to keep a key: set RMOS_ENCRYPTION_KEY and start the app again.");
+  if (!encryptionReady()) throw new UserError("There is nowhere safe to keep a key: set RMOS_ENCRYPTION_KEY (32 bytes, base64) and start the app again.");
   return userId;
 }
 
@@ -77,7 +79,7 @@ async function withSavedKey<T extends { baseUrl: string; apiKey: string }>(userI
   return saved?.baseUrl === c.baseUrl ? { ...c, apiKey: saved.apiKey } : c;
 }
 
-export async function findModels(raw: z.input<typeof provider>): Promise<ModelChoice[]> {
+export async function findModels(raw: z.input<typeof provider>): ReturnType<typeof listModels> {
   const userId = await ownComputerOwner();
   return listModels(await withSavedKey(userId, provider.parse(raw)));
 }

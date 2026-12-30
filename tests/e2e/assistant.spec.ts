@@ -100,6 +100,56 @@ test("what the \"What happened?\" box can't read goes to the assistant, unsent",
   await page.getByRole("link", { name: "Ask your assistant" }).click();
   await expect(box(page)).toHaveValue("who should meet whom at the dinner?");
   await expect(page.getByText("Working on it…")).toHaveCount(0);
+  await page.reload();
+  await expect(box(page)).toHaveValue("");
+});
+
+test("what is typed while a message is on its way is kept, and so is a message that never got there", async ({ page }) => {
+  await page.goto("/assistant");
+  let online = true;
+  await page.route("**/api/assistant", async (route) => {
+    if (route.request().method() === "GET") return route.continue();
+    await new Promise((done) => setTimeout(done, 400));
+    return online ? route.continue() : route.abort();
+  });
+  await box(page).fill("help");
+  await box(page).press("Enter");
+  await box(page).pressSequentially("and Priya");
+  await expect(said(page, "undo")).toBeVisible();
+  await expect(box(page)).toHaveValue("and Priya");
+  online = false;
+  await box(page).press("Enter");
+  await box(page).pressSequentially("later");
+  await expect(page.getByRole("alert").filter({ hasText: "No connection" })).toBeVisible();
+  await expect(box(page)).toHaveValue("and Priya\nlater");
+  await expect(box(page)).toBeFocused();
+});
+
+test("a long link stays inside the screen", async ({ page }) => {
+  await page.goto("/assistant");
+  await box(page).fill(`https://docs.example.com/document/d/${"a1B2c3".repeat(40)}/edit`);
+  await box(page).press("Enter");
+  await expect(page.getByTestId("from-you").filter({ hasText: "docs.example.com" }).last()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+});
+
+test("an answer that arrives while older messages are being read says so, and leaves the page where it is", async ({ page }) => {
+  const line = (n: number) => ({ id: `m${n}`, from: n % 2 ? "assistant" : "you", kind: "chat", body: `Line ${n}`, day: "Today", time: "9:00 AM", byPhone: false, undelivered: false });
+  let answered = false;
+  await page.route("**/api/assistant", (route) =>
+    route.fulfill({ json: { messages: Array.from({ length: answered ? 42 : 41 }, (_, n) => line(n)), waiting: !answered, stalled: false, more: false } }),
+  );
+  await page.goto("/assistant");
+  await expect(page.getByText("Working on it…")).toBeInViewport();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.getByText("Line 1", { exact: true })).toBeInViewport();
+  answered = true;
+  const jump = page.getByRole("button", { name: "New message below" });
+  await expect(jump).toBeVisible();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await jump.click();
+  await expect(page.getByText("Line 41", { exact: true })).toBeInViewport();
+  await expect(jump).toHaveCount(0);
 });
 
 test("the conversation needs the app's own page: another site's request is refused", async ({ request }) => {

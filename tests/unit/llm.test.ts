@@ -180,6 +180,25 @@ describe("settings a model refuses", () => {
     ]);
   });
 
+  it("turns thinking off for a model that can't think and use tools here", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(refusal("Function tools with reasoning_effort are not supported for deep in /v1/chat/completions. Use /v1/responses or set reasoning_effort to 'none'.")).mockImplementation(async () => ok("hi"));
+    vi.stubGlobal("fetch", fetchMock);
+    const tools = [{ type: "function" as const, function: { name: "t", description: "d", parameters: {} } }];
+    await chat({ messages: [], tools }, only("deep"));
+    await chat({ messages: [], tools }, only("deep"));
+    await chat({ messages: [] }, only("deep"));
+    expect(bodies(fetchMock).map((b) => b.reasoning_effort)).toEqual([undefined, "none", "none", undefined]);
+  });
+
+  it("follows no redirect, and keeps the key out of what it reports", async () => {
+    const provider = { ...only("moved")[0], apiKey: "sk-long-enough-key" };
+    const fetchMock = vi.fn(async () => new Response('{"error":{"message":"Incorrect API key provided: sk-long-enough-key"}}', { status: 401 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const err = await chat({ messages: [] }, [provider]).catch((e: unknown) => e as Error);
+    expect((err as Error).message).toContain("Incorrect API key provided: [key]");
+    expect(fetchMock).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ redirect: "manual" }));
+  });
+
   it("gives up when the refusal stands, or is about something else", async () => {
     const fetchMock = vi.fn(async () => refusal("temperature is wrong"));
     vi.stubGlobal("fetch", fetchMock);

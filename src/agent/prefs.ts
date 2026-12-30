@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { notificationLog, userSettings } from "@/db/schema";
 import { localDate, safeTimeZone } from "@/lib/time";
+import type { Executor } from "@/server/people-helpers";
 
 /** Agent preferences (brief time, quiet hours, pause) and the unprompted-message budget (HA-8). */
 
@@ -39,8 +40,8 @@ export async function unpromptedCountToday(userId: string, now: Date, tz: string
  * Claim today's brief slot before composing it, so two overlapping cron ticks
  * can't both send. Returns null if another tick already claimed it.
  */
-export async function claimBriefSlot(userId: string, now: Date, tz: string): Promise<string | null> {
-  const rows = await getDb()
+export async function claimBriefSlot(userId: string, now: Date, tz: string, db: Executor = getDb()): Promise<string | null> {
+  const rows = await db
     .insert(notificationLog)
     .values({ userId, kind: "brief", localDate: localDate(now, tz), sentAt: now })
     .onConflictDoNothing()
@@ -48,8 +49,13 @@ export async function claimBriefSlot(userId: string, now: Date, tz: string): Pro
   return rows[0]?.id ?? null;
 }
 
-export async function attachNotificationMessage(logId: string, messageId: string): Promise<void> {
-  await getDb().update(notificationLog).set({ messageId }).where(eq(notificationLog.id, logId));
+/** Whether today's brief is written, or being written. */
+export async function briefClaimed(userId: string, now: Date, tz: string): Promise<boolean> {
+  return (await getDb().$count(notificationLog, and(eq(notificationLog.userId, userId), eq(notificationLog.kind, "brief"), eq(notificationLog.localDate, localDate(now, tz))))) > 0;
+}
+
+export async function attachNotificationMessage(logId: string, messageId: string, db: Executor = getDb()): Promise<void> {
+  await db.update(notificationLog).set({ messageId }).where(eq(notificationLog.id, logId));
 }
 
 export async function releaseNotification(logId: string): Promise<void> {

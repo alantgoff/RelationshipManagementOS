@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { providersFromEnv } from "@/agent/llm";
-import { getAgentPrefs, recentMessages } from "@/agent/store";
+import { getAgentPrefs, readBody, recentMessages } from "@/agent/store";
 import { STALE_READY_MS } from "@/agent/tick";
 import { appChannel } from "@/channels/app";
 import { getDb } from "@/db/client";
@@ -36,6 +36,10 @@ export interface Thread {
 }
 
 const THREAD_LENGTH = 100;
+/** A command is marked done just before it runs, so for a moment its answer is still to come. */
+const COMMAND_MS = 5_000;
+/** On the owner's own computer, what was waiting before this process started has nobody working on it. */
+const STARTED = new Date(Date.now() - process.uptime() * 1000);
 const dayName = dayWriter({ weekday: "short", month: "short", day: "numeric" });
 
 /** What someone forwarded by text is stored in tags for the model; the owner reads it as a note. */
@@ -49,32 +53,47 @@ export async function getThread(now = new Date()): Promise<Thread> {
   const draftIds = rows.flatMap((m) => (m.refId ? [m.refId] : []));
   const drafts = draftIds.length
     ? await getDb()
-        .select({ id: pendingActions.id, to: people.fullName, channel: pendingActions.channel, status: pendingActions.status })
+        .select({ id: pendingActions.id, to: people.fullName, channel: pendingActions.channel, status: pendingActions.status, bodyEnc: pendingActions.bodyEnc })
         .from(pendingActions)
         .innerJoin(people, eq(people.id, pendingActions.personId))
         .where(and(eq(pendingActions.userId, userId), inArray(pendingActions.id, draftIds)))
     : [];
-  const waiting = rows.find((m) => m.waiting && m.provider === appChannel.name);
+  const inApp = rows.filter((m) => m.provider === appChannel.name);
+  const waiting = inApp.find((m) => m.waiting);
+  const last = inApp.at(-1);
+  const answering = last?.direction === "in" && last.kind === "command" && last.answeredAt !== null && now.getTime() - last.answeredAt.getTime() < COMMAND_MS;
   const today = localDate(now, timezone);
   const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: timezone });
   const dayOf = (at: Date) => {
     const day = localDate(at, timezone);
     return day === today ? "Today" : day === addDays(today, -1) ? "Yesterday" : dayName(day);
   };
-  return {
-    messages: rows.map((m) => ({
+  const messages: ThreadMessage[] = [];
+  for (const m of rows) {
+    const undelivered = m.direction === "out" && m.error !== null;
+    const found = drafts.find((d) => d.id === m.refId);
+    const before = messages.at(-1);
+    if (found && before?.draft?.id === found.id) {
+      // A long draft goes out by text in parts. Here it is one message, so copying it takes all of it.
+      before.undelivered ||= undelivered;
+      continue;
+    }
+    messages.push({
       id: m.id,
       from: m.direction === "in" ? "you" : "assistant",
       kind: m.kind,
-      body: readable(m.body),
+      body: found ? readBody(found.bodyEnc, m.body) : readable(m.body),
       day: dayOf(m.createdAt),
       time: clock.format(m.createdAt),
       byPhone: m.provider !== appChannel.name,
-      undelivered: m.direction === "out" && m.error !== null,
-      draft: drafts.find((d) => d.id === m.refId),
-    })),
-    waiting: waiting !== undefined,
-    stalled: waiting !== undefined && now.getTime() - waiting.createdAt.getTime() > STALE_READY_MS,
+      undelivered,
+      ...(found ? { draft: { id: found.id, to: found.to, channel: found.channel, status: found.status } } : {}),
+    });
+  }
+  return {
+    messages,
+    waiting: waiting !== undefined || answering,
+    stalled: waiting !== undefined && (now.getTime() - waiting.createdAt.getTime() > STALE_READY_MS || (onOwnComputer() && waiting.createdAt < STARTED)),
     more: found.length > THREAD_LENGTH,
   };
 }

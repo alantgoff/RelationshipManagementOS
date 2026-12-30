@@ -21,8 +21,14 @@ function loadKey(): Buffer {
   return key;
 }
 
-/** Whether this copy of the app has a key at all: without one, nothing the assistant is told can be kept. */
-export const encryptionReady = (): boolean => Boolean(process.env.RMOS_ENCRYPTION_KEY);
+/** Whether this copy of the app has a key it can use: without one, nothing the assistant is told can be kept. */
+export function encryptionReady(): boolean {
+  try {
+    return loadKey().length > 0;
+  } catch {
+    return false;
+  }
+}
 
 export function encrypt(plaintext: string): string {
   const iv = randomBytes(12);

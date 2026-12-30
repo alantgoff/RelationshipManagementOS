@@ -29,6 +29,16 @@ export interface ChatMessage {
   tool_calls?: ToolCall[];
   tool_call_id?: string;
   name?: string;
+  /** What a model thought on its way to a tool call, under whichever name its provider uses. */
+  reasoning_content?: string | null;
+  reasoning?: string | null;
+  reasoning_details?: unknown;
+}
+
+/** A model's tool calls as the next call must repeat them: with its own reasoning, which some providers insist on. */
+export function repeatCalls(said: ChatMessage, content: string | null, calls: ToolCall[]): ChatMessage {
+  const own = (["reasoning_details", "reasoning_content", "reasoning"] as const).find((k) => said[k]);
+  return { role: "assistant", content, tool_calls: calls, ...(own ? { [own]: said[own] } : {}) };
 }
 
 export interface ToolSpec {
@@ -122,8 +132,8 @@ const RETRYABLE = new Set([408, 409, 429, 500, 502, 503, 504]);
 /** Longest a single primary attempt may take when a fallback is configured. */
 export const PRIMARY_ATTEMPT_CAP_MS = 30_000;
 
-/** Request settings some models refuse: a temperature, or the older name for the output limit. */
-type Refusable = "temperature" | "max_tokens";
+/** Request settings some models refuse: a temperature, the older name for the output limit, or thinking before they use a tool here. */
+type Refusable = "temperature" | "max_tokens" | "reasoning_effort";
 /** What each model has refused, learned from its own answer and kept while the app runs. */
 const refused = new Map<string, Set<Refusable>>();
 
@@ -132,8 +142,12 @@ function refusedSetting(status: number, text: string, dropped: Set<Refusable>): 
   if (status !== 400 && status !== 422) return null;
   if (/max_completion_tokens/.test(text) && !dropped.has("max_tokens")) return "max_tokens";
   if (/temperature/i.test(text) && !dropped.has("temperature")) return "temperature";
+  if (/reasoning_effort/.test(text) && !dropped.has("reasoning_effort")) return "reasoning_effort";
   return null;
 }
+
+/** A provider's words without the key it was sent: some repeat it, and errors are logged. */
+export const withoutKey = (text: string, key: string): string => (key.length < 8 ? text : text.replaceAll(key, "[key]"));
 
 /** One request to a provider, asked again without a setting the model refuses. */
 async function post(p: ProviderConfig, req: ChatRequest, signal: AbortSignal): Promise<Response> {
@@ -149,17 +163,19 @@ async function post(p: ProviderConfig, req: ChatRequest, signal: AbortSignal): P
       body: JSON.stringify({
         model: p.model,
         messages: req.messages,
-        ...(req.tools?.length ? { tools: req.tools, tool_choice: req.toolChoice ?? "auto" } : {}),
+        ...(req.tools?.length ? { tools: req.tools, tool_choice: req.toolChoice ?? "auto", ...(dropped.has("reasoning_effort") ? { reasoning_effort: "none" } : {}) } : {}),
         ...(dropped.has("temperature") ? {} : { temperature: req.temperature ?? 0.3 }),
         [dropped.has("max_tokens") ? "max_completion_tokens" : "max_tokens"]: (req.maxTokens ?? 2048) + (p.thinkingRoom ?? 0),
         ...p.extraBody,
       }),
+      // Followed, a redirect would carry the owner's records to an address nobody chose.
+      redirect: "manual",
       signal,
     });
     if (res.ok) return res;
     const body = await res.text().catch(() => "");
     const setting = refusedSetting(res.status, body, dropped);
-    if (!setting) throw new LlmError(`${p.name}: HTTP ${res.status} ${body.slice(0, 300)}`, res.status, RETRYABLE.has(res.status));
+    if (!setting) throw new LlmError(`${p.name}: HTTP ${res.status} ${withoutKey(body, p.apiKey).slice(0, 500)}`, res.status, RETRYABLE.has(res.status));
     refused.set(known, new Set([...dropped, setting]));
   }
 }

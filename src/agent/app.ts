@@ -7,10 +7,9 @@ import { insertInbound, insertOutbound, withOwnerLock } from "./store";
 /** Talking to the agent in the app (spec 0010 section 1): the same queue and turns as a text, answered in the message log. */
 
 /** On the owner's own computer nothing cuts a run short, and a model running there can be slow. */
-const OWN_COMPUTER_BUDGET_MS = 5 * 60_000;
-const OWN_COMPUTER_CALL_MS = 2 * 60_000;
+const OWN_COMPUTER = { turnMs: 5 * 60_000, callCapMs: 2 * 60_000 };
 
-export const appDeps = (): AgentDeps => ({ ...defaultAgentDeps(appChannel), ...(onOwnComputer() ? { callCapMs: OWN_COMPUTER_CALL_MS } : {}) });
+export const appDeps = (): AgentDeps => ({ ...defaultAgentDeps(appChannel), ...(onOwnComputer() ? OWN_COMPUTER : {}) });
 
 /** Take in what the owner wrote. `answer` is the slow part, to run after the page has its response. */
 export async function receiveInApp(deps: AgentDeps, userId: string, text: string): Promise<{ answer: () => Promise<void> }> {
@@ -20,8 +19,18 @@ export async function receiveInApp(deps: AgentDeps, userId: string, text: string
 
 /** Answer what is waiting in the app, if anything. */
 export async function answerInApp(deps: AgentDeps, userId: string): Promise<void> {
-  const deadline = Date.now() + (onOwnComputer() ? OWN_COMPUTER_BUDGET_MS : WORK_BUDGET_MS);
-  await runAsOwner(userId, "channel", () => drainQueue(deps, userId, "", deadline));
+  await runAsOwner(userId, "channel", () => drainQueue(deps, userId, "", Date.now() + (deps.turnMs ?? WORK_BUDGET_MS)));
+}
+
+const pickingUp = new Set<string>();
+
+/** Answer what was left waiting when the app closed or was cut off. Asked every second by an open page, so one at a time. */
+export async function pickUpInApp(userId: string): Promise<void> {
+  if (pickingUp.has(userId)) return;
+  pickingUp.add(userId);
+  await answerInApp(appDeps(), userId)
+    .catch((err) => console.error("[agent] picking up a waiting message failed", err))
+    .finally(() => pickingUp.delete(userId));
 }
 
 /** "I sent it" or "Skip" under a draft: the same as saying so, in turn with whatever the agent is doing. */

@@ -56,7 +56,8 @@ export function estimateTokens(text: string): number {
 
 export function messageTokens(m: ChatMessage): number {
   const content = typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "");
-  return estimateTokens(content) + estimateTokens(JSON.stringify(m.tool_calls ?? "")) + 4;
+  const thought = m.reasoning_details ?? m.reasoning_content ?? m.reasoning;
+  return estimateTokens(content) + estimateTokens(JSON.stringify(m.tool_calls ?? "")) + (thought ? estimateTokens(JSON.stringify(thought)) : 0) + 4;
 }
 
 /** Local clock time, HH:MM. */

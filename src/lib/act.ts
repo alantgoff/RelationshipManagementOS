@@ -3,6 +3,9 @@ import { attempt } from "@/server/actions/attempt";
 /** Fired in the browser each time an action succeeds: whatever an earlier refusal said at the foot of the page no longer applies. */
 export const ACTION_OK = "rmos:action-ok";
 
+/** Where the "What happened?" box leaves what it couldn't read, for the owner to send from the Assistant page. */
+export const HAND_OVER = "rmos:ask";
+
 /** The server could not be reached. The page still holds what the owner wrote, and must not be reloaded: there is nothing to load it from. */
 export class NoConnection extends Error {
   constructor() {

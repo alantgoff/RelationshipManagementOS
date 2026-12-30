@@ -63,6 +63,8 @@ function ConnectForm({ saved, onDone, onCancel }: { saved: ModelStatus["saved"];
   const [model, setModel] = useState(saved?.model ?? "");
   /** Null until asked for; empty when the provider lists none, and the name is typed. */
   const [models, setModels] = useState<ModelChoice[] | null>(null);
+  /** Why it listed none. */
+  const [problem, setProblem] = useState<string>();
   const { pending, error, setError, run } = useFormAction("Something went wrong. Try again.");
   const keySaved = Boolean(saved?.hasKey && saved.baseUrl === baseUrl);
 
@@ -73,8 +75,9 @@ function ConnectForm({ saved, onDone, onCancel }: { saved: ModelStatus["saved"];
   };
   const find = () =>
     run(async () => {
-      const found = await act(findModels, { baseUrl, apiKey });
+      const { models: found, problem: why } = await act(findModels, { baseUrl, apiKey });
       setModels(found);
+      setProblem(why);
       if (!found.some((m) => m.id === model)) setModel((provider.prefer && found.find((m) => provider.prefer!.test(m.id))?.id) || (found.length === 1 ? found[0].id : ""));
     });
   const connect = () =>
@@ -101,6 +104,8 @@ function ConnectForm({ saved, onDone, onCancel }: { saved: ModelStatus["saved"];
           const next = PROVIDERS.find((p) => p.id === id)!;
           setProvider(next);
           setBaseUrl(next.baseUrl);
+          // A key for one provider is never sent to another.
+          setApiKey("");
           setModel("");
           startOver();
         }}
@@ -131,7 +136,12 @@ function ConnectForm({ saved, onDone, onCancel }: { saved: ModelStatus["saved"];
           {models.map((m) => <option key={m.id} value={m.id}>{m.name ?? m.id}</option>)}
         </SelectField>
       )}
-      {models?.length === 0 && <Field id="model-name" label="Model name (this provider gave no list)" value={model} disabled={pending} autoComplete="off" spellCheck={false} onChange={setModel} />}
+      {models?.length === 0 && (
+        <div className="grid gap-1">
+          <p role="status" className="text-sm">{problem ?? "This provider lists no models for that key."} If you know the model&apos;s name, type it here.</p>
+          <Field id="model-name" label="Model name" value={model} disabled={pending} autoComplete="off" spellCheck={false} onChange={setModel} />
+        </div>
+      )}
       <p className="text-xs text-muted">
         {provider.id === "ollama"
           ? "Nothing you ask leaves this computer. Smaller models make more mistakes, so check what they save."

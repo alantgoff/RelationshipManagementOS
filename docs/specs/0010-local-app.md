@@ -17,27 +17,32 @@ messages.
 **Assistant page** (`/assistant`). The conversation, a box to write in, and
 under each draft: Copy, I sent it, Skip. Sending returns at once; the answer is
 worked out after the response and the page asks for it every second, so leaving
-the page loses nothing.
+the page loses nothing. What was left waiting when the app closed is picked up
+as soon as the page is open again. On the owner's own computer every message
+gets its full time, so a slow model there is waited for.
 
 **Without a model** the page still works: it saves what it can read for certain
 and answers two questions by rule (spec 0006 section 4), and offers to connect
 a model.
 
 **Connecting a model** (on the page, and in Settings). Pick a provider, paste a
-key, pick from the models that key can use, Connect. Nothing is saved until a
-real call with a tool has worked. Any provider with an OpenAI-style API works,
+key, pick from the models that key can use (or type a name, when the provider
+lists none), Connect. Nothing is saved until the model has used a tool and gone
+on from its result. Any provider with an OpenAI-style API works,
 including one on this computer (Ollama, LM Studio), which needs no key. The key
 is encrypted (`model_settings`) and never sent back to the page. A saved model
-is used instead of the `LLM_*` environment, never together with it, so records
-go only where the owner said.
+is used instead of the `LLM_*` environment, never together with it, and a
+redirect is refused, so records go only where the owner said.
 
 This is offered only on the owner's own computer. A hosted copy takes its model
 from the environment: letting a signed-in visitor name an address for the
 server to call would let them reach what the server can reach.
 
 **Any provider.** Current models refuse settings older ones need. The gateway
-drops `temperature`, or sends `max_completion_tokens` for `max_tokens`, when a
-model refuses them, and remembers it. A saved model gets extra room in the
+drops `temperature`, sends `max_completion_tokens` for `max_tokens`, or turns
+thinking off where a model can't think and use tools, when it is refused, and
+remembers it. A model's own reasoning goes back to it with the tools it called,
+which some insist on. A saved model gets extra room in the
 output limit, because models that think count it against that limit.
 
 **Morning brief.** On the owner's computer it is written into the conversation

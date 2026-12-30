@@ -1,10 +1,10 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { agentTurns, pendingActions, threadSummaries } from "@/db/schema";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { localDate } from "@/lib/time";
 import { assembleContext, estimateTokens, HISTORY_KEEP, HISTORY_MAX, localTime, messageTokens, threadSummary } from "./context";
-import { whyNoAnswer, type ChatMessage, type ChatResult } from "./llm";
+import { repeatCalls, whyNoAnswer, type ChatMessage, type ChatResult } from "./llm";
 import { answerWithoutModel } from "./plain";
 import type { AgentDeps } from "./runtime";
 import { conversationSince, countConversationSince, getAgentPrefs, insertOutbound, NOT_DELIVERED, oldestQueuedInbound, type StoredMessage } from "./store";
@@ -72,7 +72,8 @@ export interface TurnResult {
   sent: boolean;
 }
 
-const textOf = (m: ChatMessage) => (typeof m.content === "string" ? m.content : "");
+/** A reply's text; a few providers send it in parts, with the model's thinking in others. */
+const textOf = (m: ChatMessage) => (typeof m.content === "string" ? m.content : (m.content ?? []).map((p) => (p.type === "text" ? p.text : "")).join(""));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -257,7 +258,7 @@ export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnRe
         reply = cleanReply(raw);
         break;
       }
-      const assistant: ChatMessage = { role: "assistant", content: raw || null, tool_calls: calls };
+      const assistant = repeatCalls(res.message, raw || null, calls);
       const assistantTokens = messageTokens(assistant);
       // A round that can't fit even as skipped stubs plus the final note isn't run.
       if (tokens + assistantTokens + calls.length * STUB_TOKENS + NOTE_TOKENS > LOOP_TOKEN_LIMIT) {
@@ -413,9 +414,11 @@ export async function maybeUpdateThreadSummary(deps: AgentDeps, userId: string, 
   const summary = stripReasoning(textOf(res.message)).slice(0, 1500);
   if (!summary) return false;
   const row = { summaryEnc: encrypt(summary), coversThrough: older[older.length - 1].createdAt, updatedAt: now };
-  await getDb()
+  // Another run may have moved it meanwhile: its summary covers what this one was written from.
+  const moved = await getDb()
     .insert(threadSummaries)
     .values({ userId, ...row })
-    .onConflictDoUpdate({ target: threadSummaries.userId, set: row });
-  return true;
+    .onConflictDoUpdate({ target: threadSummaries.userId, set: row, setWhere: after ? eq(threadSummaries.coversThrough, after) : sql`false` })
+    .returning({ userId: threadSummaries.userId });
+  return moved.length > 0;
 }

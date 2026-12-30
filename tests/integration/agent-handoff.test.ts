@@ -138,6 +138,17 @@ describe("hand-off when a run's budget runs out", () => {
     expect(handOffs).toEqual([OWNER]); // the fresh run drained everything: no second hand-off
   });
 
+  it("hands on what the app was told while the phone was being answered, but never what it found with nothing of its own to do", async () => {
+    const { line, deps, handOffs } = await setup([say("Logged.")]);
+    await insertInbound({ userId: OWNER, provider: "app", providerMessageId: "said-1", body: "help" });
+    await runAsOwner(OWNER, "channel", () => drainQueue(deps, OWNER, OWNER_PHONE, Date.now() + 60_000));
+    expect(handOffs).toEqual([]); // nobody may be there to answer it: handed on, it would go round forever
+    await queued("Had coffee with Priya");
+    await runAsOwner(OWNER, "channel", () => drainQueue(deps, OWNER, OWNER_PHONE, Date.now() + 60_000));
+    expect(line.texts()).toEqual(["Logged."]);
+    expect(handOffs).toEqual([OWNER]);
+  });
+
   it("never hands off when the queue drained: a concurrent burst, then a command", async () => {
     const { line, model, deps, handOffs } = await setup([say("Logged coffee with Priya; deck reminder Friday.")], { delayMs: 100 });
     const a = await receiveInbound(deps, inbound("Had coffee with Priya"));

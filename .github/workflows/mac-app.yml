@@ -1,0 +1,79 @@
+name: Mac app
+
+# Builds and installs the Mac app the way its owner does, then drives it
+# (desktop/check.mjs). The same check runs on Linux; only a Mac can prove the
+# install, the signature and the window's Mac manners.
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - "scripts/mac-app.sh"
+      - "next.config.ts"
+      - "src/proxy.ts"
+      - "src/db/migrations/**"
+      - ".github/workflows/mac-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      APP: /Users/runner/Applications/Relationship OS.app
+      RECORDS: /Users/runner/Library/Application Support/RelationshipOS
+      RESULTS: ${{ github.workspace }}/mac-app-results
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - name: Install what the check itself needs
+        run: npm ci --no-audit --no-fund
+      - name: Install the app
+        run: npm run mac:install
+      - name: It opened by itself
+        run: |
+          mkdir -p "$RESULTS"
+          for _ in $(seq 1 60); do
+            if grep -q "Ready at" "$RECORDS/logs/app.log" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          sleep 3
+          screencapture -x "$RESULTS/0-installed.png" || true
+          grep "Ready at" "$RECORDS/logs/app.log"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+      - name: It holds up
+        run: node desktop/check.mjs "$APP" "$RESULTS"
+      - name: Uninstalling quits it, leaves nothing running and keeps the records
+        run: |
+          pgrep -f "$APP/Contents/" > /dev/null
+          npm run mac:uninstall
+          if pgrep -fl "$APP/Contents/"; then echo "left running"; exit 1; fi
+          test ! -e "$APP"
+          test -f "$RECORDS/data/PG_VERSION"
+          test -f "$RECORDS/key"
+      - name: Gather the logs
+        if: always()
+        run: |
+          mkdir -p "$RESULTS/installed-logs"
+          cp -R "$RECORDS/logs/" "$RESULTS/installed-logs/" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-app
+          path: mac-app-results/
+          retention-days: 7

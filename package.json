@@ -18,7 +18,6 @@
     "eval": "tsx scripts/eval.ts",
     "check:sendblue": "tsx scripts/sendblue-check.ts",
     "mac:install": "bash scripts/mac-app.sh install",
-    "mac:backup": "bash scripts/mac-app.sh backup",
     "mac:uninstall": "bash scripts/mac-app.sh uninstall",
     "seed:demo": "tsx scripts/seed-demo.ts"
   },

@@ -44,7 +44,7 @@ const leftAlone = (text: string): PlanWarning => ({ code: "left_alone", text });
 export function settleCompany(news: CompanyNews, file: KnownCompany | undefined, today: string, worksAt: (who: PersonRef) => string | undefined): Settled {
   const { ref } = news;
   // A fund's "seed" is what it backs, not what it is raising.
-  const facts: CompanyFacts = !file && news.investor ? { ...(news.facts.sector ? { sector: news.facts.sector } : {}) } : news.facts;
+  const facts: CompanyFacts = !file && news.investor ? (news.facts.sector ? { sector: news.facts.sector } : {}) : news.facts;
   const none: Settled = { items: [], warnings: [], dealCue: false };
   const said = Object.keys(facts).length > 0 || news.move || news.checkBack || news.source;
   if (file?.archived) {
@@ -60,10 +60,9 @@ export function settleCompany(news: CompanyNews, file: KnownCompany | undefined,
   const items: PlanItem[] = [];
   const warnings: PlanWarning[] = [];
   const from = file?.dealStage ?? null;
-  const today30 = addDays(today, TRACKING_FROM_DAYS);
 
   const mayPark = !news.move && CAN_PARK.includes(from) && (file ? file.kind === "startup" : !news.investor);
-  const parks = news.checkBack && mayPark && (news.checkBack.date === null || news.checkBack.date >= today30);
+  const parks = news.checkBack && mayPark && (news.checkBack.date === null || news.checkBack.date >= addDays(today, TRACKING_FROM_DAYS));
   if (news.checkBack && !parks && news.move?.stage !== "tracking") news.checkBack.remind();
 
   const dealCue = Boolean(facts.round || facts.raisingUsd !== undefined || news.move || news.checkBack) && !(file === undefined && news.investor);

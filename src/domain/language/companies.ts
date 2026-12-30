@@ -108,16 +108,14 @@ export function findCompanies(text: string, known: readonly KnownCompany[], peop
     }
   }
   // One company, one key, however often it is named.
-  const refs: CompanyRef[] = [];
   const key = new Map<string, string>();
-  for (const { slot, ...f } of found.sort((a, b) => a.span.start - b.span.start)) {
+  return found.sort((a, b) => a.span.start - b.span.start).map(({ slot, ...f }) => {
     const id = f.companyId ?? spelling(f.label);
     if (!key.has(id)) key.set(id, `c${key.size + 1}`);
     const ref = { ...f, key: key.get(id)! };
     slotsOf.set(ref, slot);
-    refs.push(ref);
-  }
-  return refs;
+    return ref;
+  });
 }
 
 /* ───────────── What the words say a company is ───────────── */

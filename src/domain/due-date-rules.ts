@@ -78,12 +78,12 @@ const THE_NTH = String.raw`the\s+(?<nth>\d{1,2})${ORDINAL}\b(?!\s+(?:${NUMBERED}
 /* ───────────── Calendar ───────────── */
 
 /** Monday = 0 … Sunday = 6. */
-const weekdayOf = (day: string) => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
-const weekdayNamed = (word: string) => WEEKDAYS.indexOf(word.slice(0, 3).toLowerCase());
-const monthNamed = (word: string) => MONTHS.indexOf(word.slice(0, 3).toLowerCase()) + 1;
+export const weekdayOf = (day: string) => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
+export const weekdayNamed = (word: string) => WEEKDAYS.indexOf(word.slice(0, 3).toLowerCase());
+export const monthNamed = (word: string) => MONTHS.indexOf(word.slice(0, 3).toLowerCase()) + 1;
 
 /** YYYY-MM-DD when the day exists; "13/45" and Feb 30 do not. */
-function realDate(year: number, month: number, day: number): string | null {
+export function realDate(year: number, month: number, day: number): string | null {
   const d = new Date(Date.UTC(year, month - 1, day));
   return d.getUTCMonth() === month - 1 && d.getUTCDate() === day ? d.toISOString().slice(0, 10) : null;
 }
@@ -164,10 +164,10 @@ const rule = (pattern: string, day: Rule["day"], kind: Pick<Rule, "weak" | "whol
 /** `(back)? ` before a phrase: the look-back word is captured so the rule can refuse the match, and a later phrase is still found. */
 const AFTER_LOOK_BACK = String.raw`(?:\b(?<back>${LOOKS_BACK})\s+)?`;
 
-/** "3 days", "a month" as days: a month is 30, and nothing beyond a year is a due date. */
-function daysIn(g: Groups): number | null {
+/** "3 days", "a month" counted from `start`: a month is 30 days, and nothing beyond a year is a due date. */
+function spanFrom(start: string, g: Groups): string | null {
   const days = (COUNT[g.n.toLowerCase()] ?? Number(g.n)) * UNIT_DAYS[g.unit.toLowerCase()];
-  return days <= MAX_DAYS_AHEAD ? days : null;
+  return days <= MAX_DAYS_AHEAD ? addDays(start, days) : null;
 }
 
 const monthAndDay: Rule["day"] = (g, today) => monthDay(today, monthNamed(g.month), Number(g.day), g.year);
@@ -203,18 +203,9 @@ export const RULES: Rule[] = [
   rule(String.raw`\b(?:${END_OF_DAY_ON})?(?<weekday>${WEEKDAY})\s+(?:of\s+)?next\s+week\b`, (g, today) => inNextWeek(today, g.weekday)),
   rule(String.raw`\bnext\s+week\s+(?:on\s+)?(?<weekday>${WEEKDAY})\b`, (g, today) => inNextWeek(today, g.weekday)),
   // 2. "in 3 days", "a week from tomorrow".
-  rule(String.raw`(?:\b(?<verb>${VERB_WITH_IN})\s+)?\b(?<phrase>in\s+${SPAN})`, (g, today) => {
-    const days = g.verb ? null : daysIn(g);
-    return days == null ? null : addDays(today, days);
-  }),
-  rule(
-    String.raw`\b${SPAN}\s+from\s+(?<start>today|now|tomorrow|tmrw)\b`,
-    (g, today) => {
-      const days = daysIn(g);
-      return days == null ? null : addDays(today, days + (/^tom|^tmrw/i.test(g.start) ? 1 : 0));
-    },
-    { whole: true },
-  ),
+  rule(String.raw`(?:\b(?<verb>${VERB_WITH_IN})\s+)?\b(?<phrase>in\s+${SPAN})`, (g, today) => (g.verb ? null : spanFrom(today, g))),
+  rule(String.raw`\b${SPAN}\s+from\s+(?:today|now)\b`, (g, today) => spanFrom(today, g), { whole: true }),
+  rule(String.raw`\b${SPAN}\s+from\s+(?:tomorrow|tmrw)\b`, (g, today) => spanFrom(addDays(today, 1), g), { whole: true }),
   // 3. A week means its Friday; from Friday on, "this week" is today.
   rule(String.raw`\bnext\s+week\b`, (_, today) => addDays(today, 11 - weekdayOf(today))),
   rule(String.raw`\b(?:this\s+week|end\s+of\s+(?:the\s+)?week|eow)\b`, (_, today) => addDays(today, Math.max(4 - weekdayOf(today), 0))),

@@ -125,13 +125,6 @@ function wordsOf(text: string | null | undefined): Map<string, string> {
 /** The words of a text that could match, in the one form a word and its plural share. */
 export const matchWords = (text: string | null | undefined): string[] => [...wordsOf(text).keys()];
 
-/** The words of an ask that say who could help, each as the owner wrote it. */
-function wordsOfAsk(ask: AskToMatch): Map<string, string> {
-  const words = wordsOf(`${ask.title}\n${ask.detail ?? ""}`);
-  for (const w of KIND_WORDS[ask.kind]) words.delete(stem(w));
-  return words;
-}
-
 const sameText = (a: string | null, b: string | null) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 interface Scored extends Suggestion {
@@ -200,7 +193,9 @@ function score(ask: AskToMatch, askWords: ReadonlyMap<string, string>, company: 
  * candidate). Ties go to whoever the owner spoke to most recently.
  */
 export function suggestCandidates(ask: AskToMatch, company: AskingCompany, people: readonly PersonToMatch[], taken: ReadonlySet<string> = new Set()): Suggestion[] {
-  const askWords = wordsOfAsk(ask);
+  // The words of the ask that say who could help, each as the owner wrote it.
+  const askWords = wordsOf(`${ask.title}\n${ask.detail ?? ""}`);
+  for (const w of KIND_WORDS[ask.kind]) askWords.delete(stem(w));
   return people
     .filter((p) => !p.archived && p.companyId !== company.id && !taken.has(p.id))
     .flatMap((p) => score(ask, askWords, company, p) ?? [])

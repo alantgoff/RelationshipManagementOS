@@ -24,13 +24,8 @@ export function defaultCadenceForRoles(
   roles: readonly Role[],
   overrides: Partial<Record<Role, number>> = {},
 ): number | null {
-  let best: number | null = null;
-  for (const role of roles) {
-    const days = overrides[role] ?? DEFAULT_CADENCE_DAYS[role];
-    if (days == null) continue;
-    if (best === null || days < best) best = days;
-  }
-  return best;
+  const defaults = roles.map((role) => overrides[role] ?? DEFAULT_CADENCE_DAYS[role]).filter((days) => days != null);
+  return defaults.length > 0 ? Math.min(...defaults) : null;
 }
 
 export function daysBetween(from: Date, to: Date): number {
@@ -69,11 +64,9 @@ export interface DashboardSortable {
 
 /** Sort per FR-11: health rank, then shortest cadence, then name. */
 export function compareForDashboard(a: DashboardSortable, b: DashboardSortable): number {
-  const ra = DASHBOARD_HEALTH_ORDER.indexOf(a.health);
-  const rb = DASHBOARD_HEALTH_ORDER.indexOf(b.health);
-  if (ra !== rb) return ra - rb;
-  const ca = a.cadenceDays ?? Number.MAX_SAFE_INTEGER;
-  const cb = b.cadenceDays ?? Number.MAX_SAFE_INTEGER;
-  if (ca !== cb) return ca - cb;
-  return a.fullName.localeCompare(b.fullName);
+  return (
+    DASHBOARD_HEALTH_ORDER.indexOf(a.health) - DASHBOARD_HEALTH_ORDER.indexOf(b.health) ||
+    (a.cadenceDays ?? Number.MAX_SAFE_INTEGER) - (b.cadenceDays ?? Number.MAX_SAFE_INTEGER) ||
+    a.fullName.localeCompare(b.fullName)
+  );
 }

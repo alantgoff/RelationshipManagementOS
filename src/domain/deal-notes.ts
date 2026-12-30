@@ -1,6 +1,6 @@
 import { addDays, localDate, safeTimeZone, zonedParts } from "@/lib/time";
+import { calendarDaysBetween, shortDay } from "./calendar-days";
 import { DEAL_STAGE_LABELS, OPEN_DEAL_STAGES, ROUND_LABELS, type DealStage, type Round } from "./enums";
-import { calendarDaysBetween } from "./next-steps";
 
 /**
  * This week's deal flow as plain text for the Monday meeting (spec 0007
@@ -37,10 +37,7 @@ function addedLine(l: DealLine): string {
 const waitingLine = (company: string, title: string) => (title.includes(company) ? title : `${company}: ${title}`);
 
 /** The Monday of the week `now` falls in, as "Dec 21". */
-function weekOf(now: Date, tz: string): string {
-  const monday = addDays(localDate(now, tz), -((zonedParts(now, tz).weekday + 6) % 7));
-  return new Date(`${monday}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-}
+const weekOf = (now: Date, tz: string) => shortDay(addDays(localDate(now, tz), -((zonedParts(now, tz).weekday + 6) % 7)));
 
 /**
  * The notes: companies added in the last 7 days (with who sent them), stage

@@ -3,7 +3,7 @@ import type { Role } from "@/domain/enums";
 import { addDays } from "@/lib/time";
 import { COMPANY, PERSON, type Clause } from "./clauses";
 import { factsIn } from "./companies";
-import { looksLikeAMove, tidy, type DealRead } from "./deals";
+import { looksLikeAMove, readDeal, sentence, tidy } from "./deals";
 import { contactType, TITLE } from "./lexicon";
 import { isTopic } from "./names";
 import { Mentions } from "./mentions";
@@ -27,7 +27,6 @@ function cutAtWord(s: string, max: number): string {
   const cut = s.slice(0, max);
   return cut.slice(0, cut.lastIndexOf(" ") > max / 2 ? cut.lastIndexOf(" ") : max).trimEnd();
 }
-const sentence = (s: string) => upperFirst(tidy(s));
 
 export function parseCapture(text: string, input: CaptureInput): CapturePlan {
   if (!text.trim()) return { ...EMPTY, leftover: [] };
@@ -38,7 +37,8 @@ export function parseCapture(text: string, input: CaptureInput): CapturePlan {
 class Reader extends Mentions {
   private readonly leftover: Leftover[] = [];
   private readonly warnings: PlanWarning[] = [];
-  private lastDated: { date: string } | null = null;
+  /** The day the last dated conversation was on; an undated one is on the same day. */
+  private lastDay = this.today;
   private about: CompanyRef | null = null;
   private readonly introducers = new Set<string>();
   private readonly titles = new Map<string, string>();
@@ -47,7 +47,7 @@ class Reader extends Mentions {
 
   read(): CapturePlan {
     this.linkEmployers();
-    this.clauses.forEach((c, i) => this.readClause(c, this.moves.get(i)));
+    this.clauses.forEach((c) => this.readClause(c));
     this.settle();
     return this.plan();
   }
@@ -66,9 +66,10 @@ class Reader extends Mentions {
     for (const m of this.masked.matchAll(new RegExp(String.raw`(?<p>${PERSON}),\s+(?:the\s+|a\s+)?(?<t>${TITLE})(?=\s*(?:[,.;]|$))`, "gi"))) link(m.groups!.p, undefined, m.groups!.t);
   }
 
-  private readClause(c: Clause, move: DealRead | undefined): void {
+  private readClause(c: Clause): void {
     const raw = this.raw(c);
     const companies = this.companiesIn(c.text);
+    const move = readDeal(c.text, raw, this.today);
     if (move) {
       const target = (move.mark ? this.companyOf(move.mark) : null) ?? this.about ?? (this.subject ? this.companyOfPerson(this.subject) : null);
       if (!target) return this.skip(raw);
@@ -126,7 +127,7 @@ class Reader extends Mentions {
     const last = this.lastTalk();
     return (last && this.people.find((p) => p.key === last.who)) ?? this.named[0] ?? null;
   }
-  private lastTalk = () => this.items.filter((i): i is Interaction => i.kind === "interaction").pop();
+  private lastTalk = (who?: PersonRef) => this.items.filter((i): i is Interaction => i.kind === "interaction" && (!who || i.who === who.key)).pop();
 
   private remind(who: PersonRef, flavor: "promise" | "reminder" | "waiting_on", reason: string, due: { date: string; phrase?: string } | null, span: Span, extra: { planNotPast?: boolean; joins?: boolean } = {}): void {
     this.items.push({
@@ -166,18 +167,13 @@ class Reader extends Mentions {
       this.talk(this.personOf(byMe.groups!.a), "intro", c, raw);
       return true;
     }
-    const direct = INTRO.aToB.exec(m);
+    const direct = INTRO.aToB.exec(m) ?? INTRO.sentMe.exec(m);
     if (direct) {
-      const a = direct.groups!.a ? this.personOf(direct.groups!.a) : this.pronoun(c.start + direct.index);
+      const { a: by, b: person, c: company } = direct.groups!;
+      const a = by ? this.personOf(by) : this.pronoun(c.start + direct.index);
       if (!a) return false;
-      this.introduce(a, this.personOf(direct.groups!.b), c, raw);
-      return true;
-    }
-    const sent = INTRO.sentMe.exec(m);
-    if (sent) {
-      const a = sent.groups!.a ? this.personOf(sent.groups!.a) : this.pronoun(c.start + sent.index);
-      if (!a) return false;
-      this.credit(a, this.companyOf(sent.groups!.c), c, raw);
+      if (person) this.introduce(a, this.personOf(person), c, raw);
+      else this.credit(a, this.companyOf(company), c, raw);
       return true;
     }
     const from = INTRO.from.exec(m);
@@ -196,7 +192,7 @@ class Reader extends Mentions {
     const us = INTRO.us.exec(m);
     if (us) {
       const a = this.personOf(us.groups!.a);
-      const b = [...this.named].reverse().find((p) => p.key !== a.key) ?? (this.subject && this.subject.key !== a.key ? this.subject : null);
+      const b = this.named.findLast((p) => p.key !== a.key) ?? (this.subject && this.subject.key !== a.key ? this.subject : null);
       if (b) this.introduce(a, b, c, raw);
       else this.talk(a, "intro", c, raw);
       return true;
@@ -237,13 +233,10 @@ class Reader extends Mentions {
     if (!m) return false;
     const { who, co, pron, what } = m.groups!;
     const ref = who ? this.personOf(who) : co ? this.personAt(this.companyOf(co)) : pron ? this.pronoun(c.start) : null;
-    if (!ref) {
-      this.skip(raw, co ? `Who at ${this.companyOf(co).label}?` : undefined);
-      return true;
-    }
     const due = suggestDueDate(raw, this.today);
     const words = tidy(without(raw.slice(raw.length - what.length), due?.phrase));
-    this.remind(ref, "waiting_on", words, due, c);
+    if (ref) this.remind(ref, "waiting_on", words, due, c);
+    else this.skip(raw, co ? `Who at ${this.companyOf(co).label}?` : undefined);
     return true;
   }
 
@@ -255,12 +248,9 @@ class Reader extends Mentions {
     // "Follow up with Dana" and no day is a promise like any other.
     if (follow && !due) return false;
     const who = this.addressee(c) ?? this.anyone();
-    if (!who) {
-      this.skip(raw, "Who is this about?");
-      return true;
-    }
     const words = m ? raw.slice(raw.length - m.groups!.what.length) : raw.replace(/^(?:(?:i['’]ll|we['’]ll|i\s+will|need\s+to)\s+)/i, "");
-    this.remind(who, "reminder", sentence(without(words, due?.phrase)), due, c);
+    if (who) this.remind(who, "reminder", sentence(without(words, due?.phrase)), due, c);
+    else this.skip(raw, "Who is this about?");
     return true;
   }
 
@@ -275,7 +265,7 @@ class Reader extends Mentions {
       return true;
     }
     const description = sentence(without(raw.slice(start), due?.phrase));
-    const talk = this.items.filter((i): i is Interaction => i.kind === "interaction" && i.who === who.key).pop();
+    const talk = this.lastTalk(who);
     if (talk) talk.followUps.push({ description: cutAtWord(description, 500), dueOn: due?.date ?? null, ...(due ? { duePhrase: due.phrase } : {}) });
     else {
       const joins = who.key.startsWith("q:") && who.candidates.every((x) => this.items.some((i) => i.kind === "interaction" && i.who === x.id));
@@ -342,8 +332,8 @@ class Reader extends Mentions {
 
   private talk(p: PersonRef, type: Interaction["type"], c: Clause, raw: string, introduced?: PersonRef, assumedType = false): void {
     const when = whenHappened(raw, this.today);
-    const occurredOn = when && !when.future ? when.date : (this.lastDated?.date ?? this.today);
-    if (when && !when.future) this.lastDated = { date: when.date };
+    const past = when?.future ? null : when;
+    if (past) this.lastDay = past.date;
     // "Log a call with Dana" is an instruction about the call, not its name.
     const said = raw.replace(/^\s*(?:please\s+)?(?:log|record|note)\s+(?:(?:a|an|the|my|that)\s+)?(?=\S)/i, "");
     const whole = sentence(without(said, when?.phrase)) || sentence(raw);
@@ -352,8 +342,8 @@ class Reader extends Mentions {
       kind: "interaction",
       who: p.key,
       type,
-      occurredOn,
-      ...(when && !when.future ? { datePhrase: when.phrase } : {}),
+      occurredOn: this.lastDay,
+      ...(past ? { datePhrase: past.phrase } : {}),
       summary,
       ...(summary.length < whole.length ? { notes: whole } : {}),
       ...(introduced ? { introducedWho: introduced.key } : {}),
@@ -409,13 +399,11 @@ class Reader extends Mentions {
   }
 
   private plan(): CapturePlan {
+    const used = new Set<string>();
     for (const i of this.items) {
       if (i.kind === "interaction" && i.assumedType) this.warnings.push({ code: "assumed_type", text: "I read this as a meeting" });
       if (i.kind === "reminder" && i.assumedDate) this.warnings.push({ code: "assumed_date", text: `no date given: I'll use ${i.dueOn}` });
       if (i.kind === "reminder" && i.planNotPast) this.warnings.push({ code: "plan_not_past", text: "That hasn't happened yet, so it's a reminder" });
-    }
-    const used = new Set<string>();
-    for (const i of this.items) {
       if ("who" in i) used.add(i.who);
       if (i.kind === "interaction" && i.introducedWho) used.add(i.introducedWho);
       if (i.kind === "deal" && i.source) used.add(i.source);

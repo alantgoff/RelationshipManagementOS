@@ -250,10 +250,8 @@ export function nextSteps(c: ContactSnapshot, now: Date, f: FeatureFlags, timeZo
     }
     const delta = days(now, fu.dueAt);
     const why = `You promised this; ${dueText(delta)}.`;
-    if (delta < 0) steps.push({ kind: "keep_promise", title, why, urgency: "now", score: 100 + Math.min(-delta, 30), followUpId: fu.id });
-    else if (delta === 0) steps.push({ kind: "keep_promise", title, why, urgency: "now", score: 97, followUpId: fu.id });
-    else if (delta === 1) steps.push({ kind: "promise_soon", title, why, urgency: "soon", score: 65, followUpId: fu.id });
-    else if (delta <= 7) steps.push({ kind: "promise_soon", title, why, urgency: "soon", score: 45, followUpId: fu.id });
+    if (delta <= 0) steps.push({ kind: "keep_promise", title, why, urgency: "now", score: delta < 0 ? 100 + Math.min(-delta, 30) : 97, followUpId: fu.id });
+    else if (delta <= 7) steps.push({ kind: "promise_soon", title, why, urgency: "soon", score: delta === 1 ? 65 : 45, followUpId: fu.id });
   }
 
   // Reminders due today or earlier, capped below any overdue promise.

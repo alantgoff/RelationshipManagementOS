@@ -1,10 +1,11 @@
-import { localDate, safeTimeZone } from "@/lib/time";
+import { safeTimeZone } from "@/lib/time";
+import { calendarDaysBetween } from "./calendar-days";
 import type { LpStage } from "./enums";
 
 /**
  * The clock on an LP stage (spec 0005 §2): how long someone has sat where they
- * are in the raise, and when that is too long. A leaf module; the decision
- * model applies its own "the owner already has a plan" check on top.
+ * are in the raise, and when that is too long. The decision model applies its
+ * own "the owner already has a plan" check on top.
  */
 
 /** Days at a stage before it counts as stalled; twice this is stuck. Committed and passed have no clock. */
@@ -27,9 +28,7 @@ export type StallLevel = "none" | "stalled" | "stuck";
  * from the record's last edit, so this is a lower bound: say "at least".
  */
 export function stageDays(lpStageSince: Date | null | undefined, now: Date, timeZone: string): number | null {
-  if (!lpStageSince) return null;
-  const tz = safeTimeZone(timeZone);
-  return (Date.parse(localDate(now, tz)) - Date.parse(localDate(lpStageSince, tz))) / 86_400_000;
+  return lpStageSince ? calendarDaysBetween(lpStageSince, now, safeTimeZone(timeZone)) : null;
 }
 
 export function stallLevel(stage: LpStage, days: number | null): StallLevel {

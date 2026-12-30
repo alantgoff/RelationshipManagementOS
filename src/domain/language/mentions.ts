@@ -1,6 +1,6 @@
 import { COMPANY, companyMark, PERSON, personMark, splitClauses, type Clause } from "./clauses";
 import { findCompanies, slotsOf } from "./companies";
-import { readDeal, type DealRead } from "./deals";
+import { readDeal } from "./deals";
 import { TITLE } from "./lexicon";
 import { findPeople } from "./names";
 import { PRONOUN } from "./reads";
@@ -23,7 +23,6 @@ export class Mentions {
   protected readonly companyMarks: string[] = [];
   protected readonly masked: string;
   protected readonly clauses: Clause[];
-  protected readonly moves = new Map<number, DealRead>();
   protected readonly items: PlanItem[] = [];
   protected readonly news = new Map<string, CompanyNews>();
   /** The company each person is said to work at, by ref key. */
@@ -71,10 +70,6 @@ export class Mentions {
     this.companies = companies;
     this.masked = mask(text, [...companies.map((c) => ({ span: c.span, mark: this.companyMark(c) })), ...spans]);
     this.clauses = splitClauses(this.masked);
-    this.clauses.forEach((c, i) => {
-      const move = readDeal(c.text, this.raw(c), this.today);
-      if (move) this.moves.set(i, move);
-    });
   }
 
   /* ───────────── Names and marks ───────────── */
@@ -131,12 +126,9 @@ export class Mentions {
   }
 
   protected companyNews(c: CompanyRef): CompanyNews {
-    let n = this.news.get(c.key);
-    if (!n) {
-      n = { ref: c, facts: {}, employs: false, founder: false, investor: false, spoke: false };
-      this.news.set(c.key, n);
-    }
-    return n;
+    const news = this.news.get(c.key) ?? { ref: c, facts: {}, employs: false, founder: false, investor: false, spoke: false };
+    this.news.set(c.key, news);
+    return news;
   }
   protected companyOfPerson(p: PersonRef): CompanyRef | null {
     const said = this.known(p)?.companyId ? undefined : this.worksAt.get(p.key);

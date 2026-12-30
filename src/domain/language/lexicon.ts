@@ -38,7 +38,7 @@ export const WORD_NAMES = set(
 );
 /** Company names that are everyday words. */
 export const WORD_COMPANIES = set(
-  "ramp front notion scale square stripe match clay linear mercury block target gap apple harvest compass wonder hinge even current level ladder stash branch bolt flex pilot beam arc box bench brex carrot clear column common dash drift fast figure forward found future gem glean gong grid guide handle harness hopper honey ideal impulse index instant intercom lattice layer lead ledger line loom merge method mode monday next noon open orbit order pave persona pipe point post pulse relay remote render rho ro rally root route runway sage scout shift sierra signal slack snap source spring sprout stage standard statement stream summit sunday swift tally tempo thread toast trace track truth unit upstart vault vanta wave wing with work zip acme".replace(" acme", ""),
+  "ramp front notion scale square stripe match clay linear mercury block target gap apple harvest compass wonder hinge even current level ladder stash branch bolt flex pilot beam arc box bench brex carrot clear column common dash drift fast figure forward found future gem glean gong grid guide handle harness hopper honey ideal impulse index instant intercom lattice layer lead ledger line loom merge method mode monday next noon open orbit order pave persona pipe point post pulse relay remote render rho ro rally root route runway sage scout shift sierra signal slack snap source spring sprout stage standard statement stream summit sunday swift tally tempo thread toast trace track truth unit upstart vault vanta wave wing with work zip",
 );
 
 /** Never part of a new name, however they are capitalised. */

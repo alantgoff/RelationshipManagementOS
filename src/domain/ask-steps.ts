@@ -67,47 +67,41 @@ export function askSteps(c: ContactSnapshot, now: Date, timeZone: string, featur
   // A conversation on a later day than `at`: the same day is the act itself (asking them, making the intro).
   const spokenSince = (at: Date) => c.lastContactAt != null && days(at, c.lastContactAt) > 0;
   const out: Proposal[] = [];
+  const propose = ({ askId, companyId, company }: OpenAsk | Candidacy, since: Date, step: Omit<NextStep, "kind">) =>
+    out.push({ since, step: { kind: "ask", askId, companyId, company, ...step } });
 
   for (const a of c.asks ?? []) {
-    const about = { kind: "ask" as const, askId: a.askId, companyId: a.companyId, company: a.company };
     const age = days(a.openedAt);
     if (a.live === 0 && age >= FIND_SOMEONE_DAYS.soon) {
       const late = age >= FIND_SOMEONE_DAYS.now;
-      out.push({
-        since: a.openedAt,
-        step: {
-          ...about,
-          title: `Find someone for ${a.company}: ${a.title}`,
-          why: a.declined > 0
-            ? `You took this on ${ago(age)}; nobody suggested so far was a fit.`
-            : late
-              ? `You took this on ${ago(age)} and haven't suggested anyone.`
-              : `You took this on ${ago(age)}; nobody suggested yet.`,
-          urgency: late ? "now" : "soon",
-          score: late ? 67 : 57,
-          findSomeone: true,
-        },
+      propose(a, a.openedAt, {
+        title: `Find someone for ${a.company}: ${a.title}`,
+        why: a.declined > 0
+          ? `You took this on ${ago(age)}; nobody suggested so far was a fit.`
+          : late
+            ? `You took this on ${ago(age)} and haven't suggested anyone.`
+            : `You took this on ${ago(age)}; nobody suggested yet.`,
+        urgency: late ? "now" : "soon",
+        score: late ? 67 : 57,
+        findSomeone: true,
       });
     }
     // One question per ask: about the intro that has waited longest.
     const made = a.introduced.filter((i) => days(i.at) >= HOW_IT_WENT_DAYS && !spokenSince(i.at)).sort((x, y) => x.at.getTime() - y.at.getTime())[0];
     if (made) {
-      out.push({ since: made.at, step: { ...about, title: `Ask ${c.name} how it went with ${made.name}`, why: `You introduced them ${ago(days(made.at))}.`, urgency: "soon", score: 62 } });
+      propose(a, made.at, { title: `Ask ${c.name} how it went with ${made.name}`, why: `You introduced them ${ago(days(made.at))}.`, urgency: "soon", score: 62 });
     }
   }
 
   for (const k of c.candidacies ?? []) {
-    const about = { kind: "ask" as const, askId: k.askId, companyId: k.companyId, company: k.company };
     const waited = days(k.stateSince);
     if (k.state === "idea" && waited >= IDEA_DAYS) {
-      const step: NextStep = { ...about, title: `Ask ${c.name} if they're open to meeting ${k.company}`, why: `For ${k.company}: ${k.title}.`, urgency: "soon", score: 61, candidate: { id: k.candidateId, from: "idea", to: "asked" } };
-      out.push({ since: k.stateSince, step });
+      propose(k, k.stateSince, { title: `Ask ${c.name} if they're open to meeting ${k.company}`, why: `For ${k.company}: ${k.title}.`, urgency: "soon", score: 61, candidate: { id: k.candidateId, from: "idea", to: "asked" } });
     } else if (k.state === "asked" && spokenSince(k.stateSince)) {
       // They have had the chance to answer. A yes is worth nothing until the intro is made; a no is one tap on the ask.
-      const step: NextStep = { ...about, title: `Introduce ${c.name} to ${k.company}`, why: `You asked ${ago(waited)} and have spoken since. If they're open to it, make the intro.`, urgency: "soon", score: 63, candidate: { id: k.candidateId, from: "asked", to: "introduced" } };
-      out.push({ since: k.stateSince, step });
+      propose(k, k.stateSince, { title: `Introduce ${c.name} to ${k.company}`, why: `You asked ${ago(waited)} and have spoken since. If they're open to it, make the intro.`, urgency: "soon", score: 63, candidate: { id: k.candidateId, from: "asked", to: "introduced" } });
     } else if (k.state === "asked" && waited >= HEAR_BACK_DAYS) {
-      out.push({ since: k.stateSince, step: { ...about, title: `Hear back from ${c.name} about ${k.company}`, why: `You asked ${ago(waited)}.`, urgency: "soon", score: 61 } });
+      propose(k, k.stateSince, { title: `Hear back from ${c.name} about ${k.company}`, why: `You asked ${ago(waited)}.`, urgency: "soon", score: 61 });
     }
   }
 

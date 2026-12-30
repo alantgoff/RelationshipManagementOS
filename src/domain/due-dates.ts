@@ -27,8 +27,7 @@ function hideUnreadable(text: string, today: string): string {
   const chars = text.split("");
   const hide = (m: RegExpExecArray) => chars.fill(HIDDEN, m.index, m.index + m[0].length);
   for (const re of UNREADABLE) for (const m of text.matchAll(re)) hide(m);
-  for (const rule of RULES) {
-    if (!rule.whole) continue;
+  for (const rule of RULES.filter((r) => r.whole)) {
     for (const m of text.matchAll(rule.re)) if (!dayOf(rule, m, text, today)) hide(m);
   }
   return chars.join("");

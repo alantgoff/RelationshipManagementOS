@@ -7,7 +7,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import type { Sql, TransactionSql } from "postgres";
 import { close } from "./database";
-import { Plain, writePrivate } from "./home";
+import { Plain, reason, tidy, writePrivate } from "./home";
 
 /**
  * A backup is one gzip file: a line of JSON saying what is in it, then each
@@ -96,7 +96,7 @@ export const nameFor = (at: Date, reason: string): string =>
 const backups = (dir: string) =>
   readdirSync(dir)
     .filter((name) => name.endsWith(`.${EXTENSION}`))
-    .map((name) => ({ file: path.join(dir, name), at: statSync(path.join(dir, name)).mtimeMs }))
+    .map((name) => ({ file: path.join(dir, name), at: statSync(path.join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
     .sort((a, b) => b.at - a.at);
 
 /** When the last backup was made, in milliseconds; 0 when there is none. */
@@ -107,12 +107,12 @@ export const lastBackupAt = (dir: string): number => backups(dir)[0]?.at ?? 0;
  * tried again and again) never push out the others. `keep` stays whatever its
  * age, and so does a file the owner named.
  */
-export function prune(dir: string, keep?: string): void {
+export function prune(dir: string, log: (line: string) => void, keep?: string): void {
   const seen: Record<string, number> = {};
   for (const { file } of backups(dir)) {
     const kind = path.basename(file).replace(/^[\d-]{10} [\d.]{8} /, "");
     seen[kind] = (seen[kind] ?? 0) + 1;
-    if (seen[kind] > KEEP && file !== keep) rmSync(file, { force: true });
+    if (seen[kind] > KEEP && file !== keep) tidy(file, log);
   }
 }
 
@@ -293,7 +293,7 @@ export async function restoreBackup(file: string, connect: Connect, to: Place): 
     throw err;
   }
   // The backup is the live one from here on, so nothing after this makes it a failure: the next start finishes what is left.
-  await settle(connect, to).catch((err) => to.log(`The restore is not quite finished: ${(err as Error).message}`));
+  await settle(connect, to).catch((err) => to.log(`The restore is not quite finished: ${reason(err)}`));
 }
 
 /** Ends the app's connections to a database: one in use cannot be renamed or dropped, and a server just stopped may not have let go yet. */
@@ -333,7 +333,7 @@ export async function settle(connect: Connect, to: Place): Promise<void> {
         await admin`drop database if exists ${admin(name)}`;
       } catch (err) {
         // It only takes up room, and a full disk is one reason it could not go. The next start tries again.
-        to.log(`${name} was not cleared away: ${(err as Error).message}`);
+        to.log(`${name} was not cleared away: ${reason(err)}`);
       }
     }
   } finally {

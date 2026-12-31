@@ -27,7 +27,7 @@ import {
   withOwnerLock,
   type StoredMessage,
 } from "./store";
-import { MAX_TURN_INPUT_CHARS, maybeUpdateThreadSummary, runTurn, SEND_RESERVE_MS, sendOut } from "./turn";
+import { keepSummary, makeWay, MAX_TURN_INPUT_CHARS, runTurn, SEND_RESERVE_MS, sendOut } from "./turn";
 import { explainLastTurn, undoLastTurn } from "./undo";
 
 export { cleanReply, splitMessage } from "./text";
@@ -219,7 +219,8 @@ export async function drainOwner(deps: AgentDeps, userId: string): Promise<void>
  * runAsOwner.
  */
 export async function drainQueue(deps: AgentDeps, userId: string, to: string, deadline: number): Promise<void> {
-  const emptied = await withOwnerLock(userId, deadline - Date.now() - MIN_TURN_MS, async () => {
+  makeWay(userId);
+  const caughtUp = await withOwnerLock(userId, deadline - Date.now() - MIN_TURN_MS, async () => {
     const attempted = new Set<string>();
     for (;;) {
       const ready = await readyUnprocessed(userId, deps.adapter.name);
@@ -231,12 +232,11 @@ export async function drainQueue(deps: AgentDeps, userId: string, to: string, de
     if (deps.handOff && (mine || (left.length && attempted.size))) {
       await deps.handOff(userId).catch((err) => console.error("[agent] hand-off failed; it will be picked up later", err));
     }
-    return !mine;
+    return !mine && attempted.size > 0;
   });
-  // Queue empty: fold older conversation into the summary while there's time (HA-7), without holding up what comes next.
+  // Queue answered: fold older conversation into the summary while there's time (HA-7), without holding up what comes next.
   const left = deps.callCapMs ?? deadline - Date.now();
-  if (!emptied || left < MIN_FOLD_MS) return;
-  await maybeUpdateThreadSummary(deps, userId, deps.now(), deps.callCapMs ?? Math.min(15_000, left - 2_000)).catch((err) => console.error("[agent] summary update failed", err));
+  if (caughtUp && left >= MIN_FOLD_MS) await keepSummary(deps, userId, deps.callCapMs ?? Math.min(15_000, left - 2_000));
 }
 
 /** How many of the agent's latest delivered messages (bubbles) a tapback may quote. */

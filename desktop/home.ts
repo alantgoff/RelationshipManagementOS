@@ -1,10 +1,17 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
 /** An error whose message is written for the owner and is shown as it is. */
 export class Plain extends Error {}
+
+/** What went wrong, in one line. Beneath a failed query is what the database said, which is the part that helps. */
+export const reason = (err: unknown): string =>
+  !(err instanceof Error) ? String(err) : err.cause instanceof Error && !(err instanceof Plain) ? reason(err.cause) : err.message.trim();
+
+/** The same for the log, with where it happened. */
+export const trace = (err: unknown): string => (err instanceof Error ? `${err.stack ?? err.message}${err.cause ? `\nBecause: ${trace(err.cause)}` : ""}` : String(err));
 
 /** Everything the owner has, in one folder only they can read. Installing, updating and uninstalling leave it alone. */
 export interface Home {
@@ -59,6 +66,15 @@ export function openKey(home: Home): string {
 export function writePrivate(file: string, text: string): void {
   writeFileSync(`${file}.partial`, `${text}\n`, { mode: 0o600, flush: true });
   renameSync(`${file}.partial`, file);
+}
+
+/** Clears away something no longer needed. One that will not go (the owner locked it) only takes up room, and must not fail the work it follows. */
+export function tidy(file: string, log: (line: string) => void): void {
+  try {
+    rmSync(file, { recursive: true, force: true });
+  } catch (err) {
+    log(`${file} was not cleared away: ${reason(err)}`);
+  }
 }
 
 const MAX_LOG = 5_000_000;

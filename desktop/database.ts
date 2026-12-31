@@ -116,27 +116,35 @@ export class Database {
   }
 
   async stop(): Promise<void> {
-    const pidFile = path.join(this.home.data, "postmaster.pid");
-    if (existsSync(pidFile)) {
-      await this.tool("pg_ctl", "stop", "-w", "-s", "-m", "fast", "-D", this.home.data).catch((err) => {
+    if (await this.running()) {
+      await this.tool("pg_ctl", "stop", "-w", "-s", "-m", "fast", "-D", this.home.data).catch(async (err) => {
         // It may have been stopping already, and be gone by now.
-        if (existsSync(pidFile)) throw err;
+        if (await this.running()) throw err;
       });
     }
     this.keeper?.kill();
     if (this.socketDir) rmSync(this.socketDir, { recursive: true, force: true });
   }
 
+  /** Postgres's note of its process number. It stays behind after a power cut, when that number can go to another program. */
+  private get pidFile(): string {
+    return path.join(this.home.data, "postmaster.pid");
+  }
+
+  /** Whether the process in that note is this folder's Postgres: nothing else may ever be told to stop. */
+  private async running(): Promise<boolean> {
+    if (!existsSync(this.pidFile)) return false;
+    const pid = parseInt(readFileSync(this.pidFile, "utf8"), 10);
+    const command = await run("/bin/ps", ["-ww", "-o", "command=", "-p", String(pid)]).then((r) => r.stdout, () => "");
+    return command.includes(this.home.data);
+  }
+
   /** After the app was killed: stop a Postgres still holding the data folder, or free the folder from one that is long gone. */
   private async release(): Promise<void> {
-    const pidFile = path.join(this.home.data, "postmaster.pid");
-    if (!existsSync(pidFile)) return;
-    const lock = readFileSync(pidFile, "utf8");
-    const command = await run("/bin/ps", ["-ww", "-o", "command=", "-p", String(parseInt(lock, 10))]).then((r) => r.stdout, () => "");
-    if (command.includes(this.home.data)) return this.stop();
-    // The number may since have gone to another program, and Postgres would take that for itself and refuse to start.
+    if (await this.running()) return this.stop();
+    // Postgres would take whatever has the number now for itself and refuse to start.
     // The rest of the file stays: Postgres uses it to check that nothing else still has the data open.
-    if (existsSync(pidFile)) writeFileSync(pidFile, lock.replace(/^\d+/, NO_PROCESS));
+    if (existsSync(this.pidFile)) writeFileSync(this.pidFile, readFileSync(this.pidFile, "utf8").replace(/^\d+/, NO_PROCESS));
   }
 
   /** An app update can bring newer sorting rules; indexes on text built by the old ones are rebuilt. */

@@ -1,5 +1,6 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { openSync, closeSync } from "node:fs";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -90,6 +91,23 @@ export class AppServer {
     }
     await server.stop();
     throw new Error("the app's own server did not answer");
+  }
+
+  /**
+   * Has the server do what is due, and returns its answer. Not with fetch, which
+   * gives up after five minutes: a model on this computer may need longer. On a
+   * connection of its own, as one kept open would keep the server from stopping.
+   */
+  tick(secrets: ServerSecrets, wait: number): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const headers = { authorization: `Bearer ${secrets.cron}`, [APP_HEADER]: secrets.app };
+      const asked = request(`${this.url}/api/cron/tick`, { method: "POST", headers, agent: false, signal: AbortSignal.timeout(wait) }, (answer) => {
+        let text = "";
+        answer.setEncoding("utf8").on("data", (piece) => (text += piece)).on("error", reject);
+        answer.on("end", () => (answer.statusCode === 200 ? resolve(text) : reject(new Error(`the server answered ${answer.statusCode}`))));
+      });
+      asked.on("error", reject).end();
+    });
   }
 
   async stop(): Promise<void> {

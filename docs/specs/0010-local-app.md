@@ -18,8 +18,11 @@ messages.
 under each draft: Copy, I sent it, Skip. Sending returns at once; the answer is
 worked out after the response and the page asks for it every second, so leaving
 the page loses nothing. What was left waiting when the app closed is picked up
-as soon as the page is open again. On the owner's own computer every message
-gets its full time, so a slow model there is waited for.
+as soon as the page is open again. A message sent again because its response
+got lost is taken in once. On the owner's own computer every message
+gets its full time, so a slow model there is waited for. Such a model usually
+answers one request at a time: calls to it wait their turn, and a summary being
+written makes way for what the owner says next.
 
 **Without a model** the page still works: it saves what it can read for certain
 and answers two questions by rule (spec 0006 section 4), and offers to connect
@@ -42,7 +45,8 @@ server to call would let them reach what the server can reach.
 drops `temperature`, sends `max_completion_tokens` for `max_tokens`, or turns
 thinking off where a model can't think and use tools, when it is refused, and
 remembers it. A model's own reasoning goes back to it with the tools it called,
-which some insist on. A saved model gets extra room in the
+which some insist on, and to no other provider; it never costs the model its
+tools, as the oldest is let go first. A saved model gets extra room in the
 output limit, because models that think count it against that limit.
 
 **Morning brief.** On the owner's computer it is written into the conversation
@@ -94,7 +98,8 @@ last 30 of each kind are kept. A backup is one compressed file holding every row
 and the key, so it restores on another Mac, and anyone who gets it can read it.
 Menu: Back Up Now, Restore from Backup (takes a backup first), Show Backups.
 Records too damaged to back up or to open can still be restored over: they are
-moved into a "set aside" folder, never deleted.
+moved into a "set aside" folder, never deleted. A restore replaces all of the
+records and their key or none of them, also when the computer stops halfway.
 
 **Staying open.** Closing the window leaves the app in the Dock so the brief
 still comes; Quit stops everything. Open at Login is in the menu.

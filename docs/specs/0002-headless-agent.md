@@ -97,7 +97,8 @@ Schemas: `src/agent/tool-specs.ts`.
   instead of being redone. Replies the provider failed to deliver are re-sent
   once by the tick within 30 minutes, unless a later reply superseded them.
 - HA-7: the assembled prompt is kept under 14k estimated tokens and every model
-  call in a turn under 20k; tool results are cut or skipped to stay under it,
+  call in a turn under 20k, with up to 8k beside it for the reasoning a model
+  wants back (spec 0010); tool results are cut or skipped to stay under it,
   and the conversation is folded into the rolling summary by count or size.
 - Drafts: the owner sends them; 👍 / "sent" logs the draft just shown (when the
   agent's last message showed exactly one), a tapback logs the one draft it

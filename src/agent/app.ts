@@ -11,9 +11,13 @@ const OWN_COMPUTER = { turnMs: 5 * 60_000, callCapMs: 2 * 60_000 };
 
 export const appDeps = (): AgentDeps => ({ ...defaultAgentDeps(appChannel), ...(onOwnComputer() ? OWN_COMPUTER : {}) });
 
-/** Take in what the owner wrote. `answer` is the slow part, to run after the page has its response. */
-export async function receiveInApp(deps: AgentDeps, userId: string, text: string): Promise<{ answer: () => Promise<void> }> {
-  await insertInbound({ userId, provider: appChannel.name, providerMessageId: randomUUID(), body: text });
+/**
+ * Take in what the owner wrote. `answer` is the slow part, to run after the page
+ * has its response. `id` is the page's own, so a message sent again because its
+ * response got lost is taken in once.
+ */
+export async function receiveInApp(deps: AgentDeps, userId: string, text: string, id: string = randomUUID()): Promise<{ answer: () => Promise<void> }> {
+  await insertInbound({ userId, provider: appChannel.name, providerMessageId: id, body: text });
   return { answer: () => answerInApp(deps, userId) };
 }
 

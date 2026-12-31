@@ -1,15 +1,17 @@
-import { execFileSync } from "node:child_process";
-import { createServer } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { nameFor } from "../../desktop/backup";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { nameFor, prune } from "../../desktop/backup";
 import { briefToShow } from "../../desktop/brief";
-import { settings, socketFolder } from "../../desktop/database";
-import { logFile, logTo, openHome, openKey } from "../../desktop/home";
-import { backupDue, changePlaces } from "../../desktop/records";
-import { freePort, serverEnv } from "../../desktop/server";
+import { Database, settings, socketFolder } from "../../desktop/database";
+import { logFile, logTo, openHome, openKey, Plain, reason, trace } from "../../desktop/home";
+import { backupDue, changePlaces, putBack } from "../../desktop/records";
+import { AppServer, freePort, serverEnv } from "../../desktop/server";
 import { opensOutside, placeOn, sameOrigin } from "../../desktop/window";
 
 /** The Mac app's own logic, away from its window (spec 0010 section 2). */
@@ -21,6 +23,19 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const mode = (file: string) => statSync(file).mode & 0o777;
+
+/** Runs something while one of Node's file functions does as told. */
+function withFile<K extends "renameSync" | "rmSync">(name: K, does: (real: (typeof fs)[K]) => (typeof fs)[K], run: () => void): void {
+  const real = fs[name];
+  const spy = vi.spyOn(fs, name).mockImplementation(does(real) as never);
+  syncBuiltinESMExports();
+  try {
+    run();
+  } finally {
+    spy.mockRestore();
+    syncBuiltinESMExports();
+  }
+}
 
 describe("the owner's folder", () => {
   it("is readable only by them, also when it was there before", () => {
@@ -62,20 +77,94 @@ describe("the owner's folder", () => {
     expect(() => logTo(path.join(dir, "no such folder/app.log"))("Starting")).not.toThrow();
   });
 
-  it("keeps the old records and their key whole when new ones take their place", () => {
+});
+
+describe("records that take the place of others", () => {
+  /** An owner's folder with records, and others ready in `restoring`. */
+  function twoSets() {
     const home = openHome(path.join(dir, "RelationshipOS"));
-    const fresh = openHome(home.restoring);
-    for (const [at, what] of [[home, "old"], [fresh, "new"]] as const) {
+    for (const [at, what] of [[home, "old"], [openHome(home.restoring), "new"]] as const) {
       mkdirSync(at.data);
       writeFileSync(path.join(at.data, "records"), what);
       writeFileSync(at.key, `${what} key`);
     }
-    const aside = path.join(home.root, "set aside");
-    changePlaces(fresh, home, aside);
-    const found = (folder: string) => ["data/records", "key"].map((f) => readFileSync(path.join(folder, f), "utf8"));
+    return { home, aside: path.join(home.root, "set aside") };
+  }
+  const found = (folder: string) => ["data/records", "key"].map((f) => readFileSync(path.join(folder, f), "utf8"));
+
+  it("leave the old ones and their key whole", () => {
+    const { home, aside } = twoSets();
+    writeFileSync(`${home.key}.incoming`, "left by a restore cut short");
+    changePlaces(home, aside);
     expect(found(home.root)).toEqual(["new", "new key"]);
+    expect(existsSync(`${home.key}.incoming`)).toBe(false); // Or the next start would put it over the new key.
     expect(found(aside)).toEqual(["old", "old key"]);
     expect(mode(aside)).toBe(0o700);
+    putBack(home); // What the next start does, even when the computer stopped right here.
+    expect(found(home.root)).toEqual(["new", "new key"]);
+  });
+
+  it.each([0, 1, 2, 3, 4])("change nothing when that stops after %i moves, by an error or with the computer", (moves) => {
+    const { home, aside } = twoSets();
+    let left = moves;
+    const stops = (real: typeof fs.renameSync) => (from: fs.PathLike, to: fs.PathLike) => {
+      if (left-- <= 0) throw new Error("ENOSPC: no space left on device");
+      real(from, to);
+    };
+    // Nothing can be put back either while every move is refused: as if the computer had stopped.
+    withFile("renameSync", stops, () => (moves < 4 ? expect(() => changePlaces(home, aside)).toThrow("ENOSPC") : changePlaces(home, aside)));
+    putBack(home);
+    expect(found(home.root)).toEqual(moves < 4 ? ["old", "old key"] : ["new", "new key"]);
+    expect(existsSync(aside)).toBe(moves === 4);
+  });
+});
+
+describe("stopping the database", () => {
+  /** A stand-in for pg_ctl that notes it was called, and another program holding the process number Postgres left behind. */
+  async function stopWith(argument: string) {
+    const home = openHome(path.join(dir, "RelationshipOS"));
+    mkdirSync(home.data);
+    const called = path.join(dir, "called");
+    writeFileSync(path.join(dir, "pg_ctl"), `#!/bin/sh\ntouch "${called}"\n`, { mode: 0o700 });
+    const other = spawn("/bin/sh", ["-c", "read -r end", "sh", argument.replace("<data>", home.data)]);
+    writeFileSync(path.join(home.data, "postmaster.pid"), `${other.pid}\n${home.data}\n`);
+    await new Database(dir, home, path.join(dir, "log")).stop();
+    other.kill();
+    return existsSync(called);
+  }
+
+  it("never stops another program that has its number since a power cut, and does not fail over it", async () => {
+    expect(await stopWith("another program")).toBe(false);
+  });
+
+  it("stops the one that has these records open", async () => {
+    expect(await stopWith("<data>")).toBe(true);
+  });
+});
+
+describe("what went wrong", () => {
+  it("is what the database said, not the query it was asked", () => {
+    const failed = new Error("Failed query: CREATE TYPE deal_stage", { cause: new Error("No space left on device") });
+    expect(reason(failed)).toBe("No space left on device");
+    expect(reason(new Plain("Make some room.", { cause: failed }))).toBe("Make some room.");
+    expect(trace(failed)).toMatch(/Failed query[^]*Because: Error: No space left on device/);
+  });
+});
+
+describe("the tick", () => {
+  it("brings back the server's answer, or says it had none", async () => {
+    const seen: unknown[] = [];
+    const server = createHttpServer((req, res) => {
+      seen.push([req.method, req.url, req.headers.authorization, req.headers["x-rmos-app"], req.headers.connection]);
+      res.writeHead(seen.length === 1 ? 200 : 500).end('{"ok":true}');
+    });
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const tick = () => AppServer.prototype.tick.call({ url } as AppServer, { app: "a", cron: "c", encryption: "" }, 5_000);
+    await expect(tick()).resolves.toBe('{"ok":true}');
+    await expect(tick()).rejects.toThrow("the server answered 500");
+    expect(seen[0]).toEqual(["POST", "/api/cron/tick", "Bearer c", "a", "close"]);
+    server.close();
   });
 });
 
@@ -163,6 +252,22 @@ describe("the morning brief's notification", () => {
 });
 
 describe("backups", () => {
+  it("beyond the last thirty go, and one the owner locked fails nothing", () => {
+    const names = Array.from({ length: 33 }, (_, i) => `${nameFor(new Date(2026, 0, i + 1, 9), "daily")}.backup`);
+    names.forEach((name, i) => {
+      writeFileSync(path.join(dir, name), "");
+      fs.utimesSync(path.join(dir, name), i + 1, i + 1);
+    });
+    const locked = (real: typeof fs.rmSync) => (file: fs.PathLike, how?: fs.RmOptions) => {
+      if (String(file).endsWith(names[1])) throw new Error("EPERM: operation not permitted");
+      real(file, how);
+    };
+    const logged: string[] = [];
+    withFile("rmSync", locked, () => prune(dir, (line) => logged.push(line)));
+    expect(fs.readdirSync(dir).sort()).toEqual([names[1], ...names.slice(3)]);
+    expect(logged).toEqual([expect.stringContaining("EPERM")]);
+  });
+
   it("are named by the owner's clock and why they were made", () => {
     expect(nameFor(new Date(2026, 0, 2, 9, 5, 7), "before restore")).toBe("2026-01-02 09.05.07 before restore");
   });

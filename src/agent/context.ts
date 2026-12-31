@@ -54,10 +54,10 @@ export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
 }
 
+/** Without what a model thought on its way to a tool call, which has room of its own (THOUGHT_LIMIT in src/agent/turn.ts). */
 export function messageTokens(m: ChatMessage): number {
   const content = typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "");
-  const thought = m.reasoning_details ?? m.reasoning_content ?? m.reasoning;
-  return estimateTokens(content) + estimateTokens(JSON.stringify(m.tool_calls ?? "")) + (thought ? estimateTokens(JSON.stringify(thought)) : 0) + 4;
+  return estimateTokens(content) + estimateTokens(JSON.stringify(m.tool_calls ?? "")) + 4;
 }
 
 /** Local clock time, HH:MM. */
@@ -228,13 +228,14 @@ export async function ownerFacts(userId: string, limit = 10): Promise<string[]> 
   return rows.map((r) => r.fact);
 }
 
-export async function threadSummary(userId: string): Promise<{ summary: string; coversThrough: Date } | null> {
+/** The rolling summary. One that can't be read (its key is gone) covers nothing; `stored` still says which row is there, so it can be replaced. */
+export async function threadSummary(userId: string): Promise<{ summary: string; coversThrough: Date | null; stored: Date } | null> {
   const [row] = await getDb().select().from(threadSummaries).where(eq(threadSummaries.userId, userId));
   if (!row) return null;
   try {
-    return { summary: decrypt(row.summaryEnc), coversThrough: row.coversThrough };
+    return { summary: decrypt(row.summaryEnc), coversThrough: row.coversThrough, stored: row.coversThrough };
   } catch {
-    return null;
+    return { summary: "", coversThrough: null, stored: row.coversThrough };
   }
 }
 

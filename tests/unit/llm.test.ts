@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chat, LlmError, parseToolArguments, providersFromEnv, whyNoAnswer, type ProviderConfig } from "@/agent/llm";
+import { chat, LlmError, parseToolArguments, providersFromEnv, repeatCalls, whyNoAnswer, type ProviderConfig } from "@/agent/llm";
 
 const providers: ProviderConfig[] = [
   { name: "primary", baseUrl: "https://primary.test/v1", apiKey: "k1", model: "qwen-lora" },
@@ -115,6 +115,37 @@ describe("chat", () => {
     const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
     expect(body.tool_choice).toBe("auto");
     expect(body.tools).toHaveLength(1);
+  });
+
+  it("sends a model's reasoning back to its own provider and to no other", async () => {
+    const thinking = { choices: [{ message: { role: "assistant", content: null, reasoning_content: "Look Priya up.", tool_calls: [] }, finish_reason: "tool_calls" }] };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(thinking)))
+      .mockResolvedValueOnce(ok("hi"))
+      .mockResolvedValueOnce(new Response("gone", { status: 404 }))
+      .mockResolvedValueOnce(ok("hi"));
+    vi.stubGlobal("fetch", fetchMock);
+    const { message } = await chat({ messages: [] }, providers);
+    const next = { messages: [repeatCalls(message, null, [])] };
+    await chat(next, providers);
+    await chat(next, providers); // The primary is down by now.
+    const sent = fetchMock.mock.calls.map(([, init]) => (JSON.parse(init.body) as { messages: object[] }).messages[0]);
+    expect(sent.slice(1)).toEqual([
+      { role: "assistant", content: null, tool_calls: [], reasoning_content: "Look Priya up." },
+      { role: "assistant", content: null, tool_calls: [], reasoning_content: "Look Priya up." },
+      { role: "assistant", content: null, tool_calls: [] },
+    ]);
+  });
+
+  it("stops when it is called off, and tries nobody else", async () => {
+    const fetchMock = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason))));
+    vi.stubGlobal("fetch", fetchMock);
+    const stop = new AbortController();
+    const answer = chat({ messages: [], signal: stop.signal }, providers);
+    stop.abort();
+    await expect(answer).rejects.toThrow("primary: called off");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("errors clearly when no provider is configured", async () => {

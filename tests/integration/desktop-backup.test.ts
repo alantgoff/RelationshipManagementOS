@@ -177,7 +177,7 @@ describe("backup and restore", () => {
       writeFileSync(path.join(home.backups, name), "");
       utimesSync(path.join(home.backups, name), 0, 0);
     }
-    prune(home.backups, path.join(home.backups, dayName(1, "daily")));
+    prune(home.backups, (line) => logged.push(line), path.join(home.backups, dayName(1, "daily")));
     const left = readdirSync(home.backups);
     expect(left).toHaveLength(63);
     expect(left).toEqual(expect.arrayContaining(["2025-01-01-120000.dump", "Before the big clean-up.backup", dayName(1, "daily"), dayName(3, "daily"), dayName(3, "before update")]));

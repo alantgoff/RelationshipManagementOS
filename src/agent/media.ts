@@ -1,7 +1,7 @@
 import type { StoredMedia } from "@/db/schema";
 import type { InboundMedia } from "@/channels/types";
 import { describeContact, parseVCards } from "@/channels/vcard";
-import { chat, providersFromEnv, type ChatResult, type ProviderConfig } from "./llm";
+import { chat, providersFromEnv, textOf, type ChatResult, type ProviderConfig } from "./llm";
 import { escapeTagText, leavesAttachmentOpen, stripReasoning } from "./text";
 
 /**
@@ -105,7 +105,7 @@ async function describeImage(m: InboundMedia, deps: MediaDeps, deadline: number,
     ],
     providers,
   );
-  const text = typeof res.message.content === "string" ? stripReasoning(res.message.content) : "";
+  const text = stripReasoning(textOf(res.message));
   if (!text || res.finishReason === "length") throw new Error("image description was empty or cut off");
   return text;
 }

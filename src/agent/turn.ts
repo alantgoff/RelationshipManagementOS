@@ -4,7 +4,7 @@ import { agentTurns, pendingActions, threadSummaries } from "@/db/schema";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { localDate } from "@/lib/time";
 import { assembleContext, estimateTokens, HISTORY_KEEP, HISTORY_MAX, localTime, messageTokens, threadSummary } from "./context";
-import { repeatCalls, whyNoAnswer, type ChatMessage, type ChatResult } from "./llm";
+import { dropThought, repeatCalls, textOf, thoughtOf, whyNoAnswer, type ChatMessage, type ChatResult } from "./llm";
 import { answerWithoutModel } from "./plain";
 import type { AgentDeps } from "./runtime";
 import { conversationSince, countConversationSince, getAgentPrefs, insertOutbound, NOT_DELIVERED, oldestQueuedInbound, type StoredMessage } from "./store";
@@ -23,8 +23,10 @@ import { executeToolCall, type ToolContext } from "./tools";
 export const CONVERSATION_KINDS = ["chat", "brief", "draft", "system"];
 /** Tool-calling rounds before the model must answer in text. */
 export const MAX_STEPS = 6;
-/** HA-7: no model call in a turn is sent a prompt larger than this. */
+/** HA-7: no model call in a turn is sent a prompt larger than this, its own reasoning aside. */
 export const LOOP_TOKEN_LIMIT = 20_000;
+/** Room beside it for the reasoning a model wants back with its tool calls. The newest is always kept: thinking at length must not cost it its tools. */
+export const THOUGHT_LIMIT = 8_000;
 /** Time kept back from the deadline for sending the reply. */
 export const SEND_RESERVE_MS = 5_000;
 /** Time kept back for the final text answer, so gathered tool results always get answered. */
@@ -71,9 +73,6 @@ export interface TurnResult {
   /** False if the reply could not be delivered. */
   sent: boolean;
 }
-
-/** A reply's text; a few providers send it in parts, with the model's thinking in others. */
-const textOf = (m: ChatMessage) => (typeof m.content === "string" ? m.content : (m.content ?? []).map((p) => (p.type === "text" ? p.text : "")).join(""));
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -140,6 +139,18 @@ const NOTE_TOKENS = messageTokens(FINAL_NOTE);
 /** Least room under the limit worth running a tool for. */
 const MIN_RESULT_TOKENS = 150;
 
+/** Keep the reasoning in a turn within its room, letting the oldest go first. Returns how much is left. */
+function fitThoughts(messages: ChatMessage[]): number {
+  let total = 0;
+  for (const [i, m] of [...messages].reverse().entries()) {
+    const size = estimateTokens(thoughtOf(m));
+    // The last message is the model's newest, just added.
+    if (i > 0 && size && total + size > THOUGHT_LIMIT) dropThought(m);
+    total += estimateTokens(thoughtOf(m));
+  }
+  return total;
+}
+
 /** Cut a tool result so its message fits in `roomTokens` (see messageTokens). */
 function fitToolText(text: string, roomTokens: number): string {
   const max = (roomTokens - 5) * 4;
@@ -174,6 +185,7 @@ export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnRe
   const tools = toolSpecs();
   const messages: ChatMessage[] = [...ctx.messages];
   let tokens = ctx.contextTokens;
+  let thoughts = 0;
   let peak = tokens;
   const draftIds: string[] = [];
   const done: string[] = [];
@@ -207,7 +219,7 @@ export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnRe
       // couldn't fit under the token limit, or when only the final answer's time is left.
       const final = forceFinal || toolRounds >= MAX_STEPS || tokens + maxTokens + NOTE_TOKENS + 100 > LOOP_TOKEN_LIMIT || left - reserve < MIN_CALL_MS;
       const withNote = final && (toolRounds > 0 || forceFinal);
-      peak = Math.max(peak, tokens + (withNote ? NOTE_TOKENS : 0));
+      peak = Math.max(peak, tokens + thoughts + (withNote ? NOTE_TOKENS : 0));
       let res: ChatResult;
       try {
         res = await deps.llm({
@@ -268,6 +280,7 @@ export async function runTurn(deps: AgentDeps, input: TurnInput): Promise<TurnRe
       toolRounds++;
       messages.push(assistant);
       tokens += assistantTokens;
+      thoughts = fitThoughts(messages);
       for (const [k, call] of calls.entries()) {
         // Leave room for the stubs of the calls still to come and for the final note.
         const room = LOOP_TOKEN_LIMIT - tokens - (calls.length - k - 1) * STUB_TOKENS - NOTE_TOKENS;
@@ -363,13 +376,31 @@ function clipForFold(body: string): string {
   return leavesAttachmentOpen(cut) ? `${cut}\n</attachment>` : cut;
 }
 
+/** The summary being written for each owner. It is upkeep, so it makes way for what they say next. */
+const folding = new Map<string, AbortController>();
+
+/** Call off a summary being written: a model on the owner's computer usually answers one request at a time, and theirs comes first. */
+export const makeWay = (userId: string): void => folding.get(userId)?.abort();
+
+/** Keep the thread summary caught up, one at a time for each owner. Never fails: the next answer or tick tries again. */
+export async function keepSummary(deps: AgentDeps, userId: string, timeoutMs: number): Promise<void> {
+  if (folding.has(userId)) return;
+  const stop = new AbortController();
+  folding.set(userId, stop);
+  await maybeUpdateThreadSummary(deps, userId, deps.now(), timeoutMs, stop.signal)
+    .catch((err) => {
+      if (!stop.signal.aborted) console.error("[agent] summary update failed", err);
+    })
+    .finally(() => folding.delete(userId));
+}
+
 /**
  * When the conversation after the summary cursor passes HISTORY_MAX messages
  * or HISTORY_FOLD_TOKENS tokens, fold the oldest into the summary and keep a
  * short verbatim tail, so replayed history fits the context budget without a
  * gap between it and the summary. Returns true if the summary moved.
  */
-export async function maybeUpdateThreadSummary(deps: AgentDeps, userId: string, now: Date, timeoutMs = 30_000): Promise<boolean> {
+export async function maybeUpdateThreadSummary(deps: AgentDeps, userId: string, now: Date, timeoutMs = 30_000, signal?: AbortSignal): Promise<boolean> {
   const existing = await threadSummary(userId);
   const after = existing?.coversThrough ?? null;
   const total = await countConversationSince(userId, after, CONVERSATION_KINDS);
@@ -403,11 +434,12 @@ export async function maybeUpdateThreadSummary(deps: AgentDeps, userId: string, 
   const res = await deps.llm({
     messages: [
       { role: "system", content: SUMMARY_SYSTEM },
-      { role: "user", content: `Existing summary:\n${existing?.summary ?? "(none)"}\n\nNew messages (owner's local time):\n${transcript}` },
+      { role: "user", content: `Existing summary:\n${existing?.summary || "(none)"}\n\nNew messages (owner's local time):\n${transcript}` },
     ],
     temperature: 0.2,
     maxTokens: 800,
     timeoutMs,
+    signal,
   });
   // A cut-off summary (or cut-off reasoning) would be trusted by every later turn: keep the old one.
   if (res.finishReason === "length") return false;
@@ -418,7 +450,7 @@ export async function maybeUpdateThreadSummary(deps: AgentDeps, userId: string, 
   const moved = await getDb()
     .insert(threadSummaries)
     .values({ userId, ...row })
-    .onConflictDoUpdate({ target: threadSummaries.userId, set: row, setWhere: after ? eq(threadSummaries.coversThrough, after) : sql`false` })
+    .onConflictDoUpdate({ target: threadSummaries.userId, set: row, setWhere: existing ? eq(threadSummaries.coversThrough, existing.stored) : sql`false` })
     .returning({ userId: threadSummaries.userId });
   return moved.length > 0;
 }

@@ -33,13 +33,36 @@ export interface ChatMessage {
   reasoning_content?: string | null;
   reasoning?: string | null;
   reasoning_details?: unknown;
+  /** Which provider said it. Never sent. */
+  by?: ChatResult["provider"];
 }
+
+const THOUGHTS = ["reasoning_details", "reasoning_content", "reasoning"] as const;
 
 /** A model's tool calls as the next call must repeat them: with its own reasoning, which some providers insist on. */
 export function repeatCalls(said: ChatMessage, content: string | null, calls: ToolCall[]): ChatMessage {
-  const own = (["reasoning_details", "reasoning_content", "reasoning"] as const).find((k) => said[k]);
-  return { role: "assistant", content, tool_calls: calls, ...(own ? { [own]: said[own] } : {}) };
+  const own = THOUGHTS.find((k) => said[k]);
+  return { role: "assistant", content, tool_calls: calls, by: said.by, ...(own ? { [own]: said[own] } : {}) };
 }
+
+/** What a repeated message carries of the model's reasoning, as text. */
+export const thoughtOf = (m: ChatMessage): string => {
+  const own = THOUGHTS.find((k) => m[k]);
+  return own ? JSON.stringify(m[own]) : "";
+};
+
+/** Lets go of a message's reasoning. Where it is plain text a mark stays, for providers that refuse a call without any. */
+export function dropThought(m: ChatMessage): void {
+  delete m.reasoning_details;
+  for (const k of ["reasoning_content", "reasoning"] as const) if (m[k]) m[k] = "…";
+}
+
+/** A message as this provider gets it: another one's reasoning is not for it, and a strict one refuses fields it doesn't know. */
+const sentTo = (p: ProviderConfig, m: ChatMessage) =>
+  Object.fromEntries(Object.entries(m).filter(([k]) => k !== "by" && (m.by === p.name || !(THOUGHTS as readonly string[]).includes(k))));
+
+/** A reply's text; a few providers send it in parts, with the model's thinking in others. */
+export const textOf = (m: ChatMessage): string => (typeof m.content === "string" ? m.content : (m.content ?? []).map((p) => (p.type === "text" ? p.text : "")).join(""));
 
 export interface ToolSpec {
   type: "function";
@@ -55,6 +78,8 @@ export interface ChatRequest {
   toolChoice?: "auto" | "none";
   /** Overall budget for the call, including retries and failover. */
   timeoutMs?: number;
+  /** Ends the call early, when its answer is no longer wanted. */
+  signal?: AbortSignal;
 }
 
 export interface ChatResult {
@@ -162,7 +187,7 @@ async function post(p: ProviderConfig, req: ChatRequest, signal: AbortSignal): P
       },
       body: JSON.stringify({
         model: p.model,
-        messages: req.messages,
+        messages: req.messages.map((m) => sentTo(p, m)),
         ...(req.tools?.length ? { tools: req.tools, tool_choice: req.toolChoice ?? "auto", ...(dropped.has("reasoning_effort") ? { reasoning_effort: "none" } : {}) } : {}),
         ...(dropped.has("temperature") ? {} : { temperature: req.temperature ?? 0.3 }),
         [dropped.has("max_tokens") ? "max_completion_tokens" : "max_tokens"]: (req.maxTokens ?? 2048) + (p.thinkingRoom ?? 0),
@@ -189,17 +214,19 @@ async function callProvider(p: ProviderConfig, req: ChatRequest, timeoutMs: numb
     usage?: ChatResult["usage"];
   };
   try {
-    res = await post(p, req, AbortSignal.timeout(Math.max(1, timeoutMs)));
+    const cutOff = AbortSignal.timeout(Math.max(1, timeoutMs));
+    res = await post(p, req, req.signal ? AbortSignal.any([cutOff, req.signal]) : cutOff);
     json = await res.json();
   } catch (err) {
     if (err instanceof LlmError) throw err;
+    if (req.signal?.aborted) throw new LlmError(`${p.name}: called off`, null, false);
     const timedOut = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
     throw new LlmError(`${p.name}: ${timedOut ? `timed out after ${timeoutMs}ms` : err instanceof Error ? err.message : "network error"}`, null, !timedOut);
   }
   const choice = json.choices?.[0];
   if (!choice?.message) throw new LlmError(`${p.name}: response had no choices`, res.status, true);
   return {
-    message: { ...choice.message, content: choice.message.content ?? null },
+    message: { ...choice.message, content: choice.message.content ?? null, by: p.name },
     finishReason: choice.finish_reason ?? null,
     provider: p.name,
     model: json.model ?? p.model,
@@ -237,7 +264,7 @@ export async function chat(req: ChatRequest, providers: ProviderConfig[] = provi
         if (!e.retryable || deadline - Date.now() < 2_000) break;
       }
     }
-    if (deadline - Date.now() <= 50) break;
+    if (deadline - Date.now() <= 50 || req.signal?.aborted) break;
   }
   const last = errors.at(-1) ?? new LlmError("LLM call ran out of time before any provider answered", null, true);
   throw new LlmError(errors.length > 1 ? errors.map((e) => e.message).join(" | ") : last.message, last.status, last.retryable);

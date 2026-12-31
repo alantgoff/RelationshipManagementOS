@@ -26,10 +26,19 @@ export async function savedConnection(userId: string): Promise<Connection | null
   return row ? { baseUrl: row.baseUrl, model: row.model, apiKey: row.apiKeyEnc ? decrypt(row.apiKeyEnc) : "" } : null;
 }
 
-/** The agent's model calls. Runs as the owner whose model it is. */
+let lastLocal: Promise<unknown> = Promise.resolve();
+
+/**
+ * The agent's model calls. Runs as the owner whose model it is. A model on this
+ * computer usually answers one request at a time, so each waits here for the
+ * one before: a call's time starts when its turn comes, not in the queue.
+ */
 export async function ownerChat(req: ChatRequest): Promise<ChatResult> {
   const saved = await savedConnection(await requireUserId());
-  return chat(req, saved ? [asProvider(saved)] : providersFromEnv());
+  if (!saved || !isLocalModel(saved.baseUrl)) return chat(req, saved ? [asProvider(saved)] : providersFromEnv());
+  const answer = lastLocal.then(() => chat(req, [asProvider(saved)]));
+  lastLocal = answer.catch(() => {});
+  return answer;
 }
 
 /* ───────────── Connecting one ───────────── */

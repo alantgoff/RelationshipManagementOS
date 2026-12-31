@@ -20,9 +20,9 @@ import { uuid } from "@/server/validation";
 const words = z.string().trim().min(1, "Write something first").max(20_000, "That's too long to read in one go. Send it in parts.");
 
 /** Say something to the assistant (POST /api/assistant). Comes back at once; the answer is worked out after, and read with GET. */
-export async function say(raw: string): Promise<Thread> {
+export async function say(raw: string, id?: string): Promise<Thread> {
   const userId = await requireUserId();
-  const { answer } = await receiveInApp(appDeps(), userId, words.parse(raw));
+  const { answer } = await receiveInApp(appDeps(), userId, words.parse(raw), uuid.optional().parse(id));
   after(() => answer().catch((err) => console.error("[agent] answering in the app failed", err)));
   return getThread();
 }

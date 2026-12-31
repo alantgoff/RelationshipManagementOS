@@ -298,7 +298,35 @@ async function seed(k: number, body: string, opts: { direction?: "in" | "out"; p
 
 const summaryRow = async () => (await getDb().select().from(threadSummaries).where(eq(threadSummaries.userId, OWNER)))[0];
 
+describe("a model that thinks at length", () => {
+  it("keeps its tools: its reasoning has room of its own, and the oldest makes way", async () => {
+    const { deps, model, line } = await setup([
+      ...[4_000, 6_000, 3_000].map((tokens, i) => ({ ...round([["search_people", { query: `someone ${i}` }]]), reasoning_content: `thought ${i} ${filler(tokens * 4)}` })),
+      say("Nobody by those names."),
+    ]);
+    await text(deps, `who are they? ${filler(20_000)}`);
+    expect(model.requests.map((r) => r.toolChoice)).toEqual(["auto", "auto", "auto", "auto"]);
+    expect(line.texts()).toEqual(["Nobody by those names."]);
+    const thoughts = model.requests.map((r) => r.messages.filter((m) => m.tool_calls).map((m) => m.reasoning_content?.slice(0, 9)));
+    expect(thoughts).toEqual([[], ["thought 0"], ["…", "thought 1"], ["…", "…", "thought 2"]]);
+    for (const r of model.requests) expect(promptTokens(r)).toBeLessThanOrEqual(LOOP_TOKEN_LIMIT);
+  });
+});
+
 describe("thread summary fold (HA-7)", () => {
+  it("replaces one that can no longer be read, once", async () => {
+    actAs(OWNER);
+    await updateSettings({ timezone: NY, defaultCadences: {} });
+    await getDb().insert(threadSummaries).values({ userId: OWNER, summaryEnc: "v1:from:another:key", coversThrough: at(2), updatedAt: at(2) });
+    for (let k = 0; k < 26; k++) await seed(k, `msg-${k}`);
+    const model = scriptedModel([say("Owner is raising Fund I.")]);
+    const deps = makeDeps(new FakeLine(), model.llm);
+    expect(await maybeUpdateThreadSummary(deps, OWNER, deps.now())).toBe(true);
+    expect(await maybeUpdateThreadSummary(deps, OWNER, deps.now())).toBe(false);
+    expect(decrypt((await summaryRow()).summaryEnc)).toBe("Owner is raising Fund I.");
+    expect(String(model.requests[0].messages[1].content)).toContain("msg-0"); // What the lost one covered is read again.
+  });
+
   it("folds by size when a few messages pass HISTORY_FOLD_TOKENS, but not below it", async () => {
     actAs(OWNER);
     await updateSettings({ timezone: NY, defaultCadences: {} });

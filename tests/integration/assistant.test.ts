@@ -162,6 +162,48 @@ describe("talking to it", () => {
     expect((await getDb().select().from(threadSummaries))[0].coversThrough).toBeInstanceOf(Date);
   });
 
+  /** A long conversation, and a model that answers at once but takes its time over the summary. */
+  async function withSummaryDue() {
+    for (let i = 0; i < 26; i++) await insertOutbound({ userId: OWNER, provider: "app", body: `line ${i}`, kind: "chat" });
+    const calls: string[] = [];
+    let begun = () => {};
+    const summing = new Promise<void>((done) => (begun = done));
+    const { deps } = app([]);
+    const llm = async (req: ChatRequest) => {
+      calls.push(req.tools ? "turn" : "summary");
+      if (!req.tools) {
+        begun();
+        await new Promise((done, failed) => (setTimeout(done, 300), req.signal!.addEventListener("abort", () => (calls.push("called off"), failed(new Error("called off"))))));
+      }
+      return { message: say("Fine."), finishReason: "stop", provider: "primary" as const, model: "m", latencyMs: 1 };
+    };
+    return { deps: { ...deps, turnMs: 300_000, callCapMs: 120_000, llm }, calls, summing };
+  }
+
+  it("a summary being written makes way for what the owner says next", async () => {
+    const { deps, calls, summing } = await withSummaryDue();
+    const first = tell(deps, "how is Priya?");
+    await summing;
+    await tell(deps, "and Sam?");
+    await first;
+    expect(calls).toEqual(["turn", "summary", "called off", "turn", "summary"]);
+    expect(await getDb().$count(threadSummaries)).toBe(1);
+  });
+
+  it("several messages at once ask for one summary", async () => {
+    const { deps, calls } = await withSummaryDue();
+    await Promise.all(["one", "two", "three", "four"].map((words) => tell(deps, words)));
+    expect(calls.filter((c) => c === "summary")).toHaveLength(1);
+  });
+
+  it("a message sent again because its answer got lost is taken in once", async () => {
+    const id = "0b0f8f0e-6d5c-4c38-9a53-0c9b6d1f7a11";
+    const post = (body: object) => sayToThread(new Request("http://localhost/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }));
+    for (let i = 0; i < 2; i++) expect(await (await post({ text: "help", id })).json()).toMatchObject({ ok: true, value: { messages: [{ body: "help" }] } });
+    expect(await getDb().$count(channelMessages)).toBe(1);
+    expect(await (await post({ text: "help", id: "not one of ours" })).json()).toMatchObject({ ok: false });
+  });
+
   it("sends a model its own reasoning back with the tools it called", async () => {
     const { deps, model } = app([{ ...toolCall("search_people", { query: "priya" }), reasoning_content: "Look Priya up." }, say("Nobody by that name.")]);
     await tell(deps, "who is priya?");
@@ -242,6 +284,12 @@ describe("the morning brief in the app", () => {
     expect((await getThread(at(11, 45))).messages).toMatchObject([{ kind: "brief", body: "Morning! Priya is going cold." }]);
   });
 
+  it("LA-7 is read also from a model that answers in parts", async () => {
+    await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"] });
+    const { deps } = app([{ role: "assistant", content: [{ type: "thinking", thinking: "Hm." } as never, { type: "text", text: "Morning! Priya is going cold." }] }]);
+    expect(await tickOwner(deps, OWNER, "", Date.now() + TICK_BUDGET_MS)).toMatchObject({ sent: true, text: "Morning! Priya is going cold." });
+  });
+
   it("LA-7 comes on the next tick when the app was closed while it was being written", async () => {
     await createPerson({ fullName: "Priya Patel", roles: ["prospective_lp"] });
     void run({ ...app([], at(8)).deps, llm: () => new Promise(() => {}) });
@@ -320,6 +368,23 @@ describe("connecting a model", () => {
 
     await disconnectModel();
     expect(await getDb().select().from(modelSettings)).toHaveLength(0);
+  });
+
+  it("asks a model on this computer one thing at a time, and starts each one's clock when its turn comes", async () => {
+    provider();
+    await connectModel({ ...OK, baseUrl: "http://localhost:11434/v1", apiKey: "" });
+    let busy = 0;
+    let most = 0;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      most = Math.max(most, ++busy);
+      await new Promise((done) => setTimeout(done, 120));
+      busy--;
+      init.signal!.throwIfAborted();
+      return reply({ choices: [{ message: { role: "assistant", content: "hi" } }] });
+    });
+    const ask = () => runAsOwner(OWNER, "channel", () => ownerChat({ messages: [], timeoutMs: 200 }));
+    expect((await Promise.all([ask(), ask(), ask()])).map((r) => r.message.content)).toEqual(["hi", "hi", "hi"]);
+    expect(most).toBe(1);
   });
 
   it.each([

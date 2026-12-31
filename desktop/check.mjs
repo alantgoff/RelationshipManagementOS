@@ -422,13 +422,22 @@ try {
     await quit(running);
   });
 
-  await proves("a database that will not start offers a backup, and opens with it", async () => {
-    rmSync(path.join(home, "data/global/pg_control"));
-    running = await launch(home, { file: path.join(home, "backups", backups(home, "by hand")[0]) });
-    must((await asked(running.app))[0].startsWith("Relationship OS could not start"), String(await asked(running.app)));
-    must((await people(running.page)).includes("Priya Before"), "the person did not come back");
-    must(setAside().length === 2 && !existsSync(path.join(home, "restoring")), `in the folder: ${readdirSync(home)}`);
-    await quit(running);
+  await proves("records that will not open after a power cut offer a backup, and open with it", async () => {
+    let kept = setAside().length;
+    for (const [lost, says] of [["data/global/pg_control", "starting its database"], ["key", "is missing"]]) {
+      running = await launch(home);
+      for (const pid of family(running.pids[0], home)) process.kill(pid, "SIGKILL");
+      await allGone(running.pids);
+      must(existsSync(path.join(home, "data/postmaster.pid")), "the database had time to tidy up");
+      rmSync(path.join(home, lost));
+      running = await launch(home, { file: path.join(home, "backups", backups(home, "by hand")[0]) });
+      const said = await asked(running.app);
+      must(said.length === 2 && said[0].startsWith("Relationship OS could not start") && said[0].includes(says), `without ${lost}: ${said}`);
+      must((await people(running.page)).includes("Priya Before"), "the person did not come back");
+      kept += lost === "key" ? 0 : 1; // Set aside too, but without the key it is not counted.
+      must(setAside().length === kept && !existsSync(path.join(home, "restoring")), `in the folder: ${readdirSync(home)}`);
+      await quit(running);
+    }
   });
 
   await proves("nothing was written into the app itself, which would break its signature", () => {

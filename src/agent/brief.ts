@@ -8,7 +8,7 @@ import { getDashboard } from "@/server/queries/dashboard";
 import { thisWeek, type ThisWeek } from "@/server/queries/next-steps";
 import type { PersonRow } from "@/server/queries/people";
 import { ownerFeatures } from "@/server/queries/progress";
-import type { ChatRequest, ChatResult } from "./llm";
+import { textOf, type ChatRequest, type ChatResult } from "./llm";
 import { factsAbout, isCompanyStep, specificTitle } from "./read-tools";
 import type { AgentPrefs } from "./store";
 import { stripReasoning } from "./text";
@@ -191,7 +191,7 @@ export async function composeBrief(
       maxTokens: 700,
       timeoutMs,
     });
-    const text = typeof res.message.content === "string" ? stripReasoning(res.message.content) : "";
+    const text = stripReasoning(textOf(res.message));
     if (text.length >= 20 && res.finishReason !== "length") return { text, usedModel: true };
   } catch (err) {
     console.error("[agent] brief composition failed; using template", err);

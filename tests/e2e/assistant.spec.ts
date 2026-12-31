@@ -126,6 +126,28 @@ test("what is typed while a message is on its way is kept, and so is a message t
   await expect(box(page)).toBeFocused();
 });
 
+test("a message whose answer got lost shows that it arrived, and sending it again does not say it twice", async ({ page }) => {
+  await page.goto("/assistant");
+  let lose = true;
+  await page.route("**/api/assistant", async (route) => {
+    if (route.request().method() === "GET" || !lose) return route.continue();
+    lose = false;
+    await route.fetch();
+    await route.abort();
+  });
+  const note = uniq("Note");
+  const shown = page.getByTestId("from-you").filter({ hasText: note });
+  await box(page).fill(note);
+  await box(page).press("Enter");
+  await expect(page.getByRole("alert").filter({ hasText: "No connection" })).toBeVisible();
+  await expect(shown).toHaveCount(1);
+  await expect(box(page)).toHaveValue(note);
+  await box(page).press("Enter");
+  await expect(box(page)).toHaveValue("");
+  await expect(page.getByRole("alert").filter({ hasText: "No connection" })).toHaveCount(0);
+  await expect(shown).toHaveCount(1);
+});
+
 test("a long link stays inside the screen", async ({ page }) => {
   await page.goto("/assistant");
   await box(page).fill(`https://docs.example.com/document/d/${"a1B2c3".repeat(40)}/edit`);

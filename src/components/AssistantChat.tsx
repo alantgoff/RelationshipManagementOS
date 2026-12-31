@@ -12,8 +12,14 @@ const EXAMPLES = ["Who needs me this week?", "Coffee with Priya today, send her 
 const DRAFT_BY: Record<string, string> = { imessage: "a message", email: "an email", linkedin: "a LinkedIn message" };
 const DRAFT_STATUS: Record<string, string> = { approved: "Sent", rejected: "Skipped", expired: "Expired" };
 
-async function sayIt(text: string): Promise<Thread> {
-  const res = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) }).catch(() => {
+interface Outgoing {
+  text: string;
+  /** The same each time it is sent, so the server takes it in once. */
+  id: string;
+}
+
+async function sayIt({ text, id }: Outgoing): Promise<Thread> {
+  const res = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, id }) }).catch(() => {
     throw new NoConnection();
   });
   const said = (await res.json().catch(() => null)) as Attempt<Thread> | null;
@@ -41,6 +47,8 @@ export function AssistantChat({ initial }: { initial: Thread }) {
   const following = useRef(true);
   const box = useRef<HTMLTextAreaElement>(null);
   const end = useRef<HTMLDivElement>(null);
+  /** What was sent and got no answer: it may have arrived all the same. */
+  const unanswered = useRef<Outgoing | null>(null);
   /** Raised by everything the owner does here, so a slower answer to an earlier question is dropped. */
   const version = useRef(0);
   const { waiting } = thread;
@@ -129,7 +137,12 @@ export function AssistantChat({ initial }: { initial: Thread }) {
     setText("");
     following.current = true;
     box.current?.focus();
-    if (!(await run(() => sayIt(text)))) setText((typed) => (typed ? `${text}\n${typed}` : text));
+    const outgoing = unanswered.current?.text === text ? unanswered.current : { text, id: crypto.randomUUID() };
+    const taken = await run(() => sayIt(outgoing));
+    unanswered.current = taken ? null : outgoing;
+    if (taken) return;
+    setText((typed) => (typed ? `${text}\n${typed}` : text));
+    void load(); // It shows in the conversation if it did arrive.
   };
   const settle = async (id: string, how: "sent" | "skip") => {
     await run(() => act(settleDraft, id, how));

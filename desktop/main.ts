@@ -6,8 +6,8 @@ import { app, BrowserWindow, dialog, Menu, nativeTheme, Notification, powerMonit
 import { EXTENSION, readHeader } from "./backup";
 import { briefToShow } from "./brief";
 import { Database, DATABASE } from "./database";
-import { defaultRoot, logFile, logTo, openHome, openKey, Plain } from "./home";
-import { backUp, backupDue, NotSaved, openRecords, restore, startOver, type RecordsOptions } from "./records";
+import { defaultRoot, logFile, logTo, openHome, openKey, Plain, reason, trace } from "./home";
+import { backUp, backupDue, NotSaved, openRecords, putBack, restore, startOver, type RecordsOptions } from "./records";
 import { APP_HEADER, AppServer, type ServerSecrets } from "./server";
 import { opensOutside, placeOn, sameOrigin, waitingPage } from "./window";
 
@@ -61,6 +61,7 @@ async function startAll(): Promise<void> {
   say(`Starting ${TITLE}…`);
   try {
     doing = "looking for your records";
+    putBack(home);
     secrets.encryption = openKey(home);
     doing = "starting its database";
     await database.start();
@@ -118,22 +119,20 @@ async function serverDied(): Promise<void> {
   }).catch(cannotStart);
 }
 
-const reason = (err: unknown) => (err instanceof Error ? err.message.trim() : String(err));
-
-function hardlyAnyRoom(): boolean {
+/** The likeliest reason, to say first when there is hardly any room left. */
+function noRoom(then: string): string {
   try {
     const { bavail, bsize } = statfsSync(home.root);
-    return bavail * bsize < HARDLY_ANY_ROOM;
+    return bavail * bsize < HARDLY_ANY_ROOM ? `There is hardly any room left on the disk. Make some, then ${then}. ` : "";
   } catch {
-    return false;
+    return "";
   }
 }
 
 async function cannotStart(err: unknown): Promise<void> {
-  log(`Could not start, ${doing}: ${err instanceof Error ? (err.stack ?? err.message) : err}`);
+  log(`Could not start, ${doing}: ${trace(err)}`);
   if (quitting) return;
-  const full = hardlyAnyRoom() ? "There is hardly any room left on the disk. Make some, then open this app again. " : "";
-  const why = err instanceof Plain ? err.message : `${full}It stopped while ${doing}: ${reason(err)}`;
+  const why = err instanceof Plain ? err.message : `${noRoom("open this app again")}It stopped while ${doing}: ${reason(err)}`;
   await stopAll().catch((e) => log(`Did not stop cleanly: ${reason(e)}`));
   const choice = await ask({ type: "error", message: `${TITLE} could not start`, detail: `${why}\n\nIf this keeps happening, you can go back to a backup. The log is in ${home.logs}.`, buttons: ["Quit", "Restore from Backup…", "Show Log"] });
   if (choice === 1) {
@@ -305,8 +304,8 @@ async function pickBackup(now: string): Promise<string | null> {
 }
 
 async function notRestored(err: unknown): Promise<void> {
-  log(`Restore failed: ${reason(err)}`);
-  await ask({ type: "error", message: "The backup was not restored", detail: `${reason(err)}\n\nNothing was changed.`, buttons: ["OK"] });
+  log(`Restore failed: ${trace(err)}`);
+  await ask({ type: "error", message: "The backup was not restored", detail: `${err instanceof Plain ? "" : noRoom("try again")}${reason(err)}\n\nNothing was changed.`, buttons: ["OK"] });
 }
 
 async function restoreFromBackup(): Promise<void> {
@@ -380,12 +379,7 @@ async function tick(): Promise<void> {
       });
     }
     if (!server) return;
-    const answer = await fetch(`${server.url}/api/cron/tick`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${secrets.cron}`, [APP_HEADER]: secrets.app },
-      signal: AbortSignal.timeout(TICK_WAIT),
-    });
-    const brief = briefToShow(answer.ok ? await answer.json() : await answer.text()); // Read either way: an answer left unread keeps the server from stopping.
+    const brief = briefToShow(JSON.parse(await server.tick(secrets, TICK_WAIT)));
     if (brief) notify("Your morning brief", brief, "/assistant");
   } catch (err) {
     log(`Tick failed: ${reason(err)}`);
@@ -477,7 +471,7 @@ else {
       .finally(() => app.exit(0));
   });
   // postgres-js throws out of turn when its database goes away. Left alone, Electron stops everything to show the owner the code.
-  for (const event of ["unhandledRejection", "uncaughtException"]) process.on(event, (err) => log(`Unexpected: ${err instanceof Error ? err.stack : err}`));
+  for (const event of ["unhandledRejection", "uncaughtException"]) process.on(event, (err) => log(`Unexpected: ${trace(err)}`));
   void app.whenReady().then(async () => {
     lockDown();
     buildMenu();

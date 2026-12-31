@@ -27,7 +27,7 @@ export async function GET(): Promise<Response> {
  */
 export async function POST(req: Request): Promise<Response> {
   if (!/^application\/json\b/i.test(req.headers.get("content-type") ?? "")) return NextResponse.json({ error: "json only" }, { status: 415 });
-  const body = (await req.json().catch(() => null)) as { text?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { text?: unknown; id?: unknown } | null;
   if (typeof body?.text !== "string") return NextResponse.json({ error: "text required" }, { status: 400 });
-  return NextResponse.json(await attempt(say, body.text), noStore);
+  return NextResponse.json(await attempt(say, body.text, typeof body.id === "string" ? body.id : undefined), noStore);
 }

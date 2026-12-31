@@ -20,7 +20,7 @@ import {
   unpromptedCountToday,
   withOwnerLock,
 } from "./store";
-import { maybeUpdateThreadSummary, SEND_RESERVE_MS, sendOut } from "./turn";
+import { keepSummary, SEND_RESERVE_MS, sendOut } from "./turn";
 
 /**
  * The scheduled tick (cron, every ~15 minutes). Per owner, isolated so one
@@ -126,7 +126,7 @@ export async function tickOwner(deps: AgentDeps, userId: string, to: string, tic
         recovered = await recoverStuck(deps, userId, to, tickDeadline);
         await expireOldDrafts(userId, now);
         if (deps.callCapMs || tickDeadline - Date.now() > MIN_TURN_MS) {
-          await maybeUpdateThreadSummary(deps, userId, now, deps.callCapMs ?? Math.min(20_000, tickDeadline - Date.now() - SEND_RESERVE_MS));
+          await keepSummary(deps, userId, deps.callCapMs ?? Math.min(20_000, tickDeadline - Date.now() - SEND_RESERVE_MS));
         }
       } catch (err) {
         console.error("[agent] tick maintenance failed", userId, err);

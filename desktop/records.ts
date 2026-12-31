@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import postgres from "postgres";
 import { applyMigrations, createDatabase, databaseExists, lastBackupAt, migrationsApplied, migrationsKnown, nameFor, prune, restoreBackup, settle, writeBackup, type Connect, type Place } from "./backup";
 import { close, Database } from "./database";
-import { openHome, openKey, Plain, type Home } from "./home";
+import { openHome, openKey, Plain, reason, tidy, type Home } from "./home";
 
 const DAILY = 20 * 3_600_000;
 
@@ -19,14 +19,14 @@ export interface RecordsOptions extends Place {
 /** Makes the records ready to open: created or moved in the first time, and brought up to date with a backup first. */
 export async function openRecords(connect: Connect, o: RecordsOptions): Promise<void> {
   // What a backup or a restore cut short left behind holds records, and the key.
-  for (const name of readdirSync(o.home.backups)) if (name.endsWith(".backup.partial")) rmSync(path.join(o.home.backups, name));
-  rmSync(o.home.restoring, { recursive: true, force: true });
+  for (const name of readdirSync(o.home.backups)) if (name.endsWith(".backup.partial")) tidy(path.join(o.home.backups, name), o.log);
+  tidy(o.home.restoring, o.log);
   await settle(connect, o);
   if (!(await databaseExists(connect, o.database))) {
     if (existsSync(o.home.movingIn)) await moveIn(connect, o);
     else await createDatabase(connect, o.database);
   }
-  rmSync(o.home.movingIn, { force: true });
+  tidy(o.home.movingIn, o.log);
   const sql = connect(o.database);
   try {
     const applied = await migrationsApplied(sql);
@@ -36,7 +36,7 @@ export async function openRecords(connect: Connect, o: RecordsOptions): Promise<
     if (applied > 0) {
       o.say("Backing up before an update…");
       await writeBackup(sql, o.home.backups, "before update", o);
-      prune(o.home.backups);
+      prune(o.home.backups, o.log);
     }
     o.say("Getting your records ready…");
     await applyMigrations(sql, o.migrations);
@@ -60,7 +60,7 @@ async function moveIn(connect: Connect, o: RecordsOptions): Promise<void> {
     await restoreBackup(file, connect, o);
   } catch (err) {
     throw new Plain(
-      `Your records from the earlier install could not be copied in (${(err as Error).message}). They are safe where they were. ` +
+      `Your records from the earlier install could not be copied in (${reason(err)}). They are safe where they were. ` +
         `Check that the earlier database is running (in Terminal: brew services start postgresql@16), then open this app again. ` +
         `To start with an empty app instead, delete ${o.home.movingIn}.`,
       { cause: err },
@@ -68,18 +68,18 @@ async function moveIn(connect: Connect, o: RecordsOptions): Promise<void> {
   }
 }
 
-async function save(connect: Connect, o: RecordsOptions, reason: string): Promise<string> {
+async function save(connect: Connect, o: RecordsOptions, why: string): Promise<string> {
   const sql = connect(o.database);
   try {
-    return await writeBackup(sql, o.home.backups, reason, o);
+    return await writeBackup(sql, o.home.backups, why, o);
   } finally {
     await close(sql);
   }
 }
 
-export async function backUp(connect: Connect, o: RecordsOptions, reason: string): Promise<string> {
-  const file = await save(connect, o, reason);
-  prune(o.home.backups);
+export async function backUp(connect: Connect, o: RecordsOptions, why: string): Promise<string> {
+  const file = await save(connect, o, why);
+  prune(o.home.backups, o.log);
   return file;
 }
 
@@ -89,18 +89,49 @@ export class NotSaved extends Error {}
 /** Goes back to a backup, after making one of what is there now. */
 export async function restore(file: string, connect: Connect, o: RecordsOptions): Promise<void> {
   await save(connect, o, "before restore").catch((err) => {
-    throw new NotSaved((err as Error).message, { cause: err });
+    throw new NotSaved(reason(err), { cause: err });
   });
   await restoreBackup(file, connect, o);
-  prune(o.home.backups, file); // Not before: the file can be the oldest of them.
+  prune(o.home.backups, o.log, file); // Not before: the file can be the oldest of them.
 }
 
-/** Puts the records in `from` where the owner's are, and those in the folder `aside`, each with its key. */
-export function changePlaces(from: Home, home: Home, aside: string): void {
+/** The records and their key. A key still on its way in belongs to the records it came with. */
+const PARTS = ["key", "key.incoming", "data"];
+/** Notes which parts were in the owner's folder and which in `restoring`, before any of them moves. */
+const noteOf = (home: Home) => path.join(home.restoring, "changing.json");
+/** The data goes last, so once that has moved everything has. */
+const halfway = (home: Home) => existsSync(noteOf(home)) && existsSync(path.join(home.restoring, "data"));
+
+/** Puts the records in `restoring` where the owner's are, and those in the folder `aside`, each with its key: all of it, or nothing. */
+export function changePlaces(home: Home, aside: string): void {
+  const there = (folder: string) => PARTS.filter((part) => existsSync(path.join(folder, part)));
   mkdirSync(aside, { mode: 0o700 });
-  for (const part of ["key", "data"] as const) {
-    if (existsSync(home[part])) renameSync(home[part], path.join(aside, part));
-    renameSync(from[part], home[part]);
+  writeFileSync(noteOf(home), JSON.stringify({ aside, had: there(home.root), brought: there(home.restoring) }), { flush: true });
+  try {
+    for (const part of PARTS) {
+      if (existsSync(path.join(home.root, part))) renameSync(path.join(home.root, part), path.join(aside, part));
+      if (existsSync(path.join(home.restoring, part))) renameSync(path.join(home.restoring, part), path.join(home.root, part));
+    }
+  } catch (err) {
+    putBack(home);
+    throw err;
+  }
+}
+
+/** Takes back a change of places cut short, by an error or by the computer stopping, so that what was there opens as it was. */
+export function putBack(home: Home): void {
+  if (!halfway(home)) return;
+  const { aside, had, brought } = JSON.parse(readFileSync(noteOf(home), "utf8")) as { aside: string; had: string[]; brought: string[] };
+  const move = (part: string, from: string, to: string) => existsSync(path.join(from, part)) && !existsSync(path.join(to, part)) && renameSync(path.join(from, part), path.join(to, part));
+  for (const part of PARTS) {
+    if (brought.includes(part)) move(part, home.root, home.restoring);
+    if (had.includes(part)) move(part, aside, home.root);
+  }
+  rmSync(noteOf(home));
+  try {
+    rmdirSync(aside);
+  } catch {
+    // Never by force: only an empty folder may go.
   }
 }
 
@@ -111,6 +142,7 @@ export function changePlaces(from: Home, home: Home, aside: string): void {
  */
 export async function startOver(file: string, bin: string, o: RecordsOptions): Promise<string> {
   const { home } = o;
+  putBack(home);
   rmSync(home.restoring, { recursive: true, force: true });
   try {
     const fresh = openHome(home.restoring);
@@ -123,10 +155,10 @@ export async function startOver(file: string, bin: string, o: RecordsOptions): P
       await database.stop();
     }
     const aside = path.join(home.root, nameFor(new Date(), "set aside"));
-    changePlaces(fresh, home, aside);
+    changePlaces(home, aside);
     return aside;
   } finally {
-    rmSync(home.restoring, { recursive: true, force: true });
+    if (!halfway(home)) tidy(home.restoring, o.log); // Or the next start puts back what could not be put back here.
   }
 }
 

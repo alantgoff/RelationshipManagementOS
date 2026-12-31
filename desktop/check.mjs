@@ -119,9 +119,11 @@ async function people(page) {
 const backups = (home, why) => readdirSync(path.join(home, "backups")).filter((f) => f.endsWith(`${why}.backup`));
 const shot = (page, name) => page.screenshot({ path: path.join(results, `${name}.png`) });
 
-/** Waits for the window to be on the server the app has just started, which may be at another port. */
-async function backAgain(what, { page, home }, since) {
-  const started = () => readFileSync(path.join(home, "logs/app.log"), "utf8").split(since).slice(1).join(since).match(/Ready at (\S+)\n/g)?.at(-1);
+const logOf = (home) => readFileSync(path.join(home, "logs/app.log"), "utf8");
+
+/** Waits for the window to be on the server the app has just started, which may be at another port. The log counts `from` where it stood before. */
+async function backAgain(what, { page, home }, since, from) {
+  const started = () => logOf(home).slice(from).split(since).slice(1).join(since).match(/Ready at (\S+)\n/g)?.at(-1);
   await waitFor(what, started);
   await page.waitForURL(`${started().trim().split(" ").at(-1)}/`);
   await expect(page.getByRole("heading", { level: 1, name: "This week" })).toBeVisible({ timeout: 30_000 });
@@ -129,9 +131,10 @@ async function backAgain(what, { page, home }, since) {
 
 /** Restores through the menu, then waits for the app to be back. */
 async function restore(running, file) {
+  const from = logOf(running.home).length;
   await answerDialogs(running.app, file);
   await choose(running.app, "restore");
-  await backAgain("the restore", running, `Restored ${file}`);
+  await backAgain("the restore", running, "Restored ", from);
 }
 
 async function waitFor(what, test, every = 100) {
@@ -163,7 +166,7 @@ const contents = () => readdirSync(bundle, { recursive: true }).sort().map((f) =
 
 const home = path.join(scratch, "RelationshipOS");
 const asBuilt = contents();
-const appLog = () => readFileSync(path.join(home, "logs/app.log"), "utf8");
+const appLog = () => logOf(home);
 let running;
 try {
   await proves("a first launch reaches This week with no Postgres, Node or Homebrew on the path", async () => {
@@ -346,8 +349,9 @@ try {
   await proves("it says so when its server stops by itself, and starts it again", async () => {
     running = await launch(home);
     await answerDialogs(running.app);
+    const from = appLog().length;
     process.kill(serverOf(running), "SIGKILL");
-    await backAgain("it to start again", running, "The server stopped by itself");
+    await backAgain("it to start again", running, "The server stopped by itself", from);
     must((await asked(running.app))[0].startsWith("Relationship OS stopped working"), String(await asked(running.app)));
     must((await people(running.page)).includes("Priya Before"), "the person is gone");
     running.pids = [...running.pids, ...family(running.pids[0], home)];
@@ -447,12 +451,11 @@ try {
   await proves("so does a lost key, with the database gone the same way", async () => {
     await answerDialogs(running.app, path.join(home, "backups", backups(home, "by hand")[0]));
     const [database] = readFileSync(path.join(home, "data/postmaster.pid"), "utf8").split("\n");
-    const since = appLog().length;
+    const from = appLog().length;
     renameSync(path.join(home, "key"), path.join(scratch, "lost key"));
     for (const pid of family(Number(database), home)) process.kill(pid, "SIGKILL");
     process.kill(serverOf(running), "SIGKILL");
-    await waitFor("the app to be back", () => /Restored [^]*Ready at/.test(appLog().slice(since)));
-    await running.page.waitForURL(/^http/);
+    await backAgain("the restore", running, "Restored ", from);
     await comesBack("is missing", 2); // Set aside as well, but without a key it is not counted.
     running.pids = family(running.pids[0], home);
     await quit(running);

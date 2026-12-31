@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { accessSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -56,6 +56,9 @@ function family(root, home) {
   }
   return [...found];
 }
+
+/** The app's own server, by its parent: a name alone could be anyone's. */
+const serverOf = ({ pids: [app] }) => processes().find((p) => p.ppid === app && /next-server|keeper\.js/.test(p.command)).pid;
 
 async function allGone(pids, within = 15_000) {
   for (const until = Date.now() + within; Date.now() < until; await sleep(100)) if (!pids.some(alive)) return;
@@ -131,8 +134,8 @@ async function restore(running, file) {
   await backAgain("the restore", running, `Restored ${file}`);
 }
 
-async function waitFor(what, test) {
-  for (const until = Date.now() + 30_000; Date.now() < until; await sleep(100)) if (await test()) return;
+async function waitFor(what, test, every = 100) {
+  for (const until = Date.now() + 30_000; Date.now() < until; await sleep(every)) if (await test()) return;
   throw new Error(`waited for ${what}`);
 }
 
@@ -313,11 +316,12 @@ try {
 
   await proves("killed in the middle of a restore, it leaves nothing running or lying about, and loses nothing", async () => {
     const before = appLog().length;
+    const saved = backups(home, "before restore").length;
+    const pids = family(running.pids[0], home);
     await answerDialogs(running.app, path.join(home, "backups", backups(home, "by hand")[0]));
     await choose(running.app, "restore");
-    await waitFor("the restore to begin", () => appLog().slice(before).includes("Restoring your records"));
-    await sleep(200);
-    const pids = family(running.pids[0], home);
+    // What is there has just been backed up, so the backup is now going into a new database: the only moment that counts, and a short one.
+    await waitFor("the restore to begin", () => backups(home, "before restore").length > saved, 2);
     process.kill(running.pids[0], "SIGKILL");
     await allGone(pids);
     must(!appLog().slice(before).includes("Restored"), "it had finished, so this proves nothing");
@@ -342,8 +346,7 @@ try {
   await proves("it says so when its server stops by itself, and starts it again", async () => {
     running = await launch(home);
     await answerDialogs(running.app);
-    const server = processes().find((p) => p.ppid === running.pids[0] && /next-server|keeper\.js/.test(p.command));
-    process.kill(server.pid, "SIGKILL");
+    process.kill(serverOf(running), "SIGKILL");
     await backAgain("it to start again", running, "The server stopped by itself");
     must((await asked(running.app))[0].startsWith("Relationship OS stopped working"), String(await asked(running.app)));
     must((await people(running.page)).includes("Priya Before"), "the person is gone");
@@ -422,22 +425,37 @@ try {
     await quit(running);
   });
 
-  await proves("records that will not open after a power cut offer a backup, and open with it", async () => {
-    let kept = setAside().length;
-    for (const [lost, says] of [["data/global/pg_control", "starting its database"], ["key", "is missing"]]) {
-      running = await launch(home);
-      for (const pid of family(running.pids[0], home)) process.kill(pid, "SIGKILL");
-      await allGone(running.pids);
-      must(existsSync(path.join(home, "data/postmaster.pid")), "the database had time to tidy up");
-      rmSync(path.join(home, lost));
-      running = await launch(home, { file: path.join(home, "backups", backups(home, "by hand")[0]) });
-      const said = await asked(running.app);
-      must(said.length === 2 && said[0].startsWith("Relationship OS could not start") && said[0].includes(says), `without ${lost}: ${said}`);
-      must((await people(running.page)).includes("Priya Before"), "the person did not come back");
-      kept += lost === "key" ? 0 : 1; // Set aside too, but without the key it is not counted.
-      must(setAside().length === kept && !existsSync(path.join(home, "restoring")), `in the folder: ${readdirSync(home)}`);
-      await quit(running);
-    }
+  /** Whether the owner is told why, and going back to a backup then opens the app. */
+  async function comesBack(why, kept) {
+    const said = await asked(running.app);
+    must(said.some((m) => m.startsWith("Relationship OS could not start") && m.includes(why)) && said.at(-1).startsWith("Go back to this backup?"), `asked: ${said}`);
+    must((await people(running.page)).includes("Priya Before"), "the person did not come back");
+    must(setAside().length === kept && !existsSync(path.join(home, "restoring")), `in the folder: ${readdirSync(home)}`);
+  }
+
+  await proves("a database that will not start after a power cut offers a backup, and opens with it", async () => {
+    running = await launch(home);
+    const pids = family(running.pids[0], home);
+    for (const pid of pids) process.kill(pid, "SIGKILL");
+    await allGone(pids);
+    must(existsSync(path.join(home, "data/postmaster.pid")), "the database had time to tidy up, so this proves nothing");
+    rmSync(path.join(home, "data/global/pg_control"));
+    running = await launch(home, { file: path.join(home, "backups", backups(home, "by hand")[0]) });
+    await comesBack("starting its database", 2);
+  });
+
+  await proves("so does a lost key, with the database gone the same way", async () => {
+    await answerDialogs(running.app, path.join(home, "backups", backups(home, "by hand")[0]));
+    const [database] = readFileSync(path.join(home, "data/postmaster.pid"), "utf8").split("\n");
+    const since = appLog().length;
+    renameSync(path.join(home, "key"), path.join(scratch, "lost key"));
+    for (const pid of family(Number(database), home)) process.kill(pid, "SIGKILL");
+    process.kill(serverOf(running), "SIGKILL");
+    await waitFor("the app to be back", () => /Restored [^]*Ready at/.test(appLog().slice(since)));
+    await running.page.waitForURL(/^http/);
+    await comesBack("is missing", 2); // Set aside as well, but without a key it is not counted.
+    running.pids = family(running.pids[0], home);
+    await quit(running);
   });
 
   await proves("nothing was written into the app itself, which would break its signature", () => {
